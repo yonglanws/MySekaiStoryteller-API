@@ -179,7 +179,8 @@ interface ChatCompletionResponse {
  * OpenAI Chat Completions 客户端。
  *
  * 密钥只从 apiKeyEnv 指定的环境变量读取；没有密钥时不发 Authorization
- * （本机 Ollama / vLLM 等通常不需要）。网络错误、429、5xx 自动退避重试。
+ * （本机 Ollama / vLLM 等通常不需要）。网络错误、429、5xx 自动退避重试；
+ * 配置 fallbackModels 时主模型重试耗尽后自动落到备用模型。
  */
 export class LlmClient {
   private readonly config: LlmSettings
@@ -194,6 +195,20 @@ export class LlmClient {
     return this.config.model
   }
 
+  /** 主模型 + 备用模型去重后的请求链；model 为空或重复时自动剔除 */
+  get modelChain(): string[] {
+    const seen = new Set<string>()
+    const chain: string[] = []
+    for (const entry of [this.config.model, ...(this.config.fallbackModels ?? [])]) {
+      const name = entry.trim()
+      if (name && !seen.has(name)) {
+        seen.add(name)
+        chain.push(name)
+      }
+    }
+    return chain
+  }
+
   get enabled(): boolean {
     return this.config.enabled && this.config.model.trim().length > 0
   }
@@ -202,12 +217,43 @@ export class LlmClient {
     return (process.env[this.config.apiKeyEnv] ?? '').trim()
   }
 
+  /**
+   * 按模型链发起请求：主模型重试耗尽后依次落到 fallbackModels。
+   * 用户主动中断与鉴权错误（401/403，同一 apiKeyEnv 换模型也无效）不换模型直接抛。
+   */
   async chat(messages: ChatMessage[], options: ChatOptions = {}): Promise<ChatResult> {
     if (!this.enabled) {
       throw new LlmError('LLM is disabled or llm.model is empty', null, false)
     }
     if (messages.length === 0) throw new LlmError('LLM messages are empty', null, false)
 
+    const chain = this.modelChain
+    let lastError: LlmError | null = null
+    for (let index = 0; index < chain.length; index++) {
+      try {
+        return await this.chatWithModel(chain[index], messages, options)
+      } catch (error) {
+        const candidate =
+          error instanceof LlmError
+            ? error
+            : new LlmError(error instanceof Error ? error.message : String(error), null, true)
+        lastError = candidate
+        if (options.signal?.aborted) throw candidate
+        if (candidate.status === 401 || candidate.status === 403) throw candidate
+        if (index >= chain.length - 1) throw candidate
+        this.logger.warn(
+          `[AI] 模型 ${chain[index]} 请求失败，切换备用模型 ${chain[index + 1]}：${candidate.message}`
+        )
+      }
+    }
+    throw lastError ?? new LlmError('LLM request failed', null, true)
+  }
+
+  private async chatWithModel(
+    model: string,
+    messages: ChatMessage[],
+    options: ChatOptions = {}
+  ): Promise<ChatResult> {
     const url = `${this.config.baseUrl.replace(/\/+$/, '')}/chat/completions`
     const apiKey = this.apiKey
     const jsonRequested = options.json === true
@@ -239,7 +285,7 @@ export class LlmClient {
         })
         const body: Record<string, unknown> = {
           ...this.config.extraBody,
-          model: this.config.model,
+          model,
           messages: serializedMessages,
           temperature: options.temperature ?? this.config.temperature,
           max_tokens: options.maxTokens ?? this.config.maxTokens,
@@ -345,7 +391,7 @@ export class LlmClient {
           }
           if (finishReason === 'length') {
             this.logger.warn(
-              `[AI] LLM ${parsed.model ?? this.config.model} truncated with finish_reason=length (max_tokens=${maxTokens})`
+              `[AI] LLM ${parsed.model ?? model} truncated with finish_reason=length (max_tokens=${maxTokens})`
             )
           }
           const latencyMs = Date.now() - startedAt
@@ -357,12 +403,12 @@ export class LlmClient {
               }
             : null
           this.logger.debug(
-            `[AI] LLM ${parsed.model ?? this.config.model} ok in ${latencyMs}ms` +
+            `[AI] LLM ${parsed.model ?? model} ok in ${latencyMs}ms` +
               (usage?.totalTokens ? `, ${usage.totalTokens} tokens` : '')
           )
           return {
             content: typeof content === 'string' ? content : '',
-            model: parsed.model ?? this.config.model,
+            model: parsed.model ?? model,
             usage,
             latencyMs,
             ...(finishReason ? { finishReason } : {}),

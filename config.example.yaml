@@ -207,6 +207,8 @@ llm:
   baseUrl: https://api.openai.com/v1   # 服务根地址，不要重复写 /chat/completions（env: MSS_LLM_BASE_URL）
   apiKeyEnv: MSS_LLM_API_KEY      # 读取密钥的环境变量名（env: MSS_LLM_API_KEY_ENV）
   model: gpt-4.1-mini             # 模型名（env: MSS_LLM_MODEL）
+  fallbackModels: []              # 主模型重试耗尽后依次兜底的备用模型，共用 baseUrl/apiKeyEnv；
+                                  # 例：[deepseek-v3.2] —— 主渠道额度耗尽时自动落到备用渠道（env: MSS_LLM_FALLBACK_MODELS，逗号分隔）
   temperature: 0.85               # 台词创作温度（env: MSS_LLM_TEMPERATURE）
   maxTokens: 8192                 # 单轮输出上限（env: MSS_LLM_MAX_TOKENS）
   timeoutMs: 120000               # 单次 LLM 请求超时（env: MSS_LLM_TIMEOUT_MS）

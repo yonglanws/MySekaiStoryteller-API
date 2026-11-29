@@ -295,6 +295,9 @@ async function bootstrap(): Promise<void> {
       llm: {
         enabled: llmClient.enabled,
         model: config.llm.model,
+        ...(config.llm.fallbackModels.length > 0
+          ? { fallbackModels: config.llm.fallbackModels }
+          : {}),
         ...(authed ? { baseUrl: config.llm.baseUrl } : {}),
         pipeline: config.llm.pipeline,
         agentMaxSteps: config.llm.agentMaxSteps,

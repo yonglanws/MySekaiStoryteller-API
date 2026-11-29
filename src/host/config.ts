@@ -356,6 +356,12 @@ const LlmSchema = z.object({
   baseUrl: z.string().default('https://api.openai.com/v1'),
   apiKeyEnv: z.string().default('MSS_LLM_API_KEY'),
   model: z.string().default('gpt-4.1-mini'),
+  /**
+   * 主模型请求失败（重试耗尽，鉴权错误除外）后依次兜底的备用模型。
+   * 与主模型共用 baseUrl / apiKeyEnv，适合 new-api 场景：
+   * 主渠道额度耗尽时自动落到登记了备用模型名的渠道。
+   */
+  fallbackModels: z.array(z.string()).default([]),
   temperature: z.number().default(0.85),
   maxTokens: z.number().default(8192),
   timeoutMs: z.number().default(120_000),
@@ -828,6 +834,11 @@ function applyEnvOverrides(
   if (env.MSS_LLM_BASE_URL) config.llm.baseUrl = env.MSS_LLM_BASE_URL
   if (env.MSS_LLM_API_KEY_ENV) config.llm.apiKeyEnv = env.MSS_LLM_API_KEY_ENV
   if (env.MSS_LLM_MODEL) config.llm.model = env.MSS_LLM_MODEL
+  if (env.MSS_LLM_FALLBACK_MODELS) {
+    config.llm.fallbackModels = env.MSS_LLM_FALLBACK_MODELS.split(',')
+      .map((entry) => entry.trim())
+      .filter(Boolean)
+  }
   if (env.MSS_LLM_TEMPERATURE) {
     const v = parseFloat(env.MSS_LLM_TEMPERATURE)
     if (Number.isFinite(v)) config.llm.temperature = v

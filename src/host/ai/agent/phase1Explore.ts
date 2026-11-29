@@ -466,6 +466,7 @@ export async function runAgenticStoryGeneration(
     baseUrl: '',
     apiKeyEnv: '',
     model: options.llm.model,
+    fallbackModels: [],
     temperature: 0.85,
     maxTokens: 8192,
     timeoutMs: 120_000,
