@@ -3,6 +3,15 @@ import * as FakeTimers from '@sinonjs/fake-timers'
 import { FRAME_MS, STORY_FPS } from '../../../../common/official/timing'
 import { ExportLogger } from './ExportLogger'
 
+/** 假时钟计时器里这份步进要用的字段；其余字段不依赖。 */
+interface FakeTimerEntry {
+  id: number
+  callAt: number
+  createdAt: number
+  func?: (...args: unknown[]) => void
+  args?: unknown[]
+}
+
 /**
  * 虚拟时钟控制器（fast 导出模式核心）。
  *
@@ -31,6 +40,8 @@ export class VirtualClockController {
   private readonly realNow: () => number
   /** 安装前的真实 setTimeout（TTS 等待等不能走虚拟时钟） */
   private readonly nativeSetTimeout: typeof setTimeout
+  /** 已推进的故事步数。整数毫秒按累计步数取，不能按单次调用重数。 */
+  private storyStepsTaken = 0
 
   constructor() {
     this.realNow = performance.now.bind(performance)
@@ -70,6 +81,7 @@ export class VirtualClockController {
       })
       this.clock = installedClock
       this.wasTickerStarted = wasStarted
+      this.storyStepsTaken = 0
       this.resetTickerTimebase()
 
       // 不再 start()：Ticker 的 rAF 会按假时钟 16ms 的频率回调，破坏固定 1/60 步进。
@@ -113,30 +125,32 @@ export class VirtualClockController {
   }
 
   /**
-   * 检测假时钟内是否有在 `deadline` 之前到期的计时器。
-   * 无到期计时器时可以同步 `clock.tick(FRAME_MS)`，省掉 `tickAsync` 的微任务往返。
+   * 这一步开始前就排好、且到期点不超过 `deadline` 的计时器。
+   * `tickAsync(FRAME_MS)` 做不到这个区分：它在回调的微任务里看到新注册的
+   * `setTimeout(0)`（假时钟在 tick 期间把它记成 1ms）会当场再跑一次，
+   * 开场每个瞬时片段因此多走 2 个故事步（实测 8 步 = 133ms）。
    */
-  private hasDueTimer(deadline: number): boolean {
-    const clockWithTimers = this.clock as unknown as {
-      timers?: Record<string, { callAt?: number }>
-    } | null
+  /** 第 `count` 个故事步结束时的整数毫秒：16,33,50,67,83,100…，30 步正好 500。 */
+  private storyMillis(count: number): number {
+    return Math.round((count * 1000) / 60)
+  }
+
+  private timersDueBy(deadline: number): FakeTimerEntry[] {
+    const clockWithTimers = this.clock as unknown as { timers?: Map<number, FakeTimerEntry> } | null
     const timers = clockWithTimers?.timers
-    if (!timers || typeof timers !== 'object') return true
-    for (const id in timers) {
-      const entry = timers[id]
-      if (entry && typeof entry.callAt === 'number' && entry.callAt <= deadline) {
-        return true
-      }
+    if (!timers || typeof timers.values !== 'function') return []
+    const due: FakeTimerEntry[] = []
+    for (const entry of timers.values()) {
+      if (entry && typeof entry.callAt === 'number' && entry.callAt <= deadline) due.push(entry)
     }
-    return false
+    due.sort((a, b) => a.callAt - b.callAt)
+    return due
   }
 
   /**
-   * 推进 `steps` 个固定 1/60 故事步；每步只调用一次 Ticker.shared.update，
-   * 并保证 elapsedMS 精确为 1000/60（与真实 rAF 的 16.00ms 脱钩）。
-   *
-   * 性能优化：`onStep` 返回 `false` 且本步无到期计时器时跳过 64 轮微任务空转
-   * （常规剧情中 ~98% 的帧没有定时器或动画收尾事件，跳过空转显著降低 tickMs）。
+   * 推进 `steps` 个固定 1/60 故事步；每步只调用一次 Ticker.shared.update。
+   * 虚拟时刻取最近的整数毫秒（16,17,16,17,17…），30 步正好 500ms。
+   * 直接 `tick(1000/60)` 时 30 步只有 499ms，正好落在帧边界的等待会被算到下一帧。
    */
   async advanceStorySteps(
     steps: number,
@@ -145,22 +159,66 @@ export class VirtualClockController {
     if (!this.clock) throw new Error('Virtual clock not installed')
     const count = Math.max(0, Math.floor(steps))
     const ticker = Ticker.shared as Ticker & { lastTime: number }
+    const clockWithHeap = this.clock as unknown as {
+      timers?: Map<number, FakeTimerEntry>
+      timerHeap?: { remove: (timer: FakeTimerEntry) => void }
+    }
     for (let i = 0; i < count; i++) {
-      const dueTimer = this.hasDueTimer(this.clock.now + FRAME_MS + 1e-6)
-      if (dueTimer) {
-        await this.clock.tickAsync(FRAME_MS)
-      } else {
-        this.clock.tick(FRAME_MS)
+      const startNow = this.clock.now
+      this.storyStepsTaken += 1
+      const target = this.storyMillis(this.storyStepsTaken)
+      // 有时长的计时器只认步进前就排好的：tickAsync 会把这一步里才注册的
+      // setTimeout(500) 当场跑掉，短剧本每条瞬时片段因此多 33ms。
+      // setTimeout(0) 例外。假时钟在 tick 期间把它记成 1ms，而它表达的是
+      // 「这一帧的续体」；不在本帧触发的话，瞬时片段的启动会整体晚一帧。
+      const due = this.timersDueBy(target + 1e-6)
+      const fired = new Set<number>()
+      while (true) {
+        let entry = due.find((candidate) => !fired.has(candidate.id))
+        if (!entry) {
+          entry = this.timersDueBy(this.clock.now + 1e-6).find(
+            (candidate) => !fired.has(candidate.id) && candidate.callAt - candidate.createdAt <= 1
+          )
+        }
+        if (!entry || !clockWithHeap.timers?.has(entry.id)) {
+          if (!entry) break
+          fired.add(entry.id)
+          continue
+        }
+        fired.add(entry.id)
+        const delayMs = entry.callAt - entry.createdAt
+        // callAt 用 parseInt(delay) 截断了不足 1ms 的余量。delay=500 在 166.667
+        // 注册会落到 666 而不是 667，30 步的 500ms 保持因此少 1 帧。
+        const dueAt =
+          delayMs <= 1
+            ? Math.round(entry.createdAt)
+            : Math.min(target, Math.round(entry.createdAt + delayMs))
+        if (dueAt > this.clock.now) this.clock.tick(dueAt - this.clock.now)
+        clockWithHeap.timerHeap?.remove(entry)
+        clockWithHeap.timers.delete(entry.id)
+        // tick() 结束会清掉 duringTick。回调里的 setTimeout(0) 必须仍被记成 1ms，
+        // 才算「本帧续体」；标志要在推进时刻之后再设。
+        const clockState = this.clock as unknown as { duringTick: boolean }
+        clockState.duringTick = true
+        try {
+          entry.func?.apply(null, entry.args ?? [])
+        } finally {
+          clockState.duringTick = false
+        }
+        // 回调的第一层续体（Promise resolve）要在本帧内安顿。
+        await new Promise<void>((resolve) => {
+          this.nativeSetTimeout(resolve, 0)
+        })
       }
+      if (this.clock.now < target) this.clock.tick(target - this.clock.now)
       const now = this.clock.now
-      // 强制本次 update 的 elapsedMS = FRAME_MS，不受上一次 rAF/update 影响
-      ticker.lastTime = now - FRAME_MS
+      ticker.lastTime = now - (target - Math.round(startNow))
       ticker.update(now)
       const stepChanged = onStep?.(now)
       // 仅在本步有计时器触发或动画完成（或旧调用方未返回布尔值）时冲刷深层微任务链；
       // handler.resolve() 之后还有 runSnippet/finally/.then 多层续体，LayoutClear 串
       // delay→hide→move，64 次微任务可确保结束时间落在同一故事帧（0ms 漂移）。
-      if (dueTimer || stepChanged !== false) {
+      if (fired.size > 0 || stepChanged !== false) {
         for (let k = 0; k < 64; k++) await Promise.resolve()
       }
     }

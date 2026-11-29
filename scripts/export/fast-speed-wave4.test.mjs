@@ -411,12 +411,12 @@ test('VirtualClockController advances exact 1/60 steps with one Ticker.update pe
   await vc.advanceStorySteps(5, (now) => stepTimes.push(now))
   assert.equal(updates.length, 5, 'one ticker update per story step')
   assert.equal(stepTimes.length, 5)
-  for (const update of updates) {
-    assert.ok(
-      Math.abs(update.elapsed - 1000 / 60) < 1e-9,
-      `expected 1/60s elapsed per update, got ${update.elapsed}`
-    )
-  }
+  // 虚拟时刻取最近的整数毫秒（16,17,17,16,17），5 步合计 83ms。
+  // 直接累加 1000/60 时 30 步只有 499ms，落在帧边界的等待会被算到下一帧。
+  assert.deepEqual(
+    updates.map((update) => update.elapsed),
+    [17, 16, 17, 17, 16]
+  )
   // 非整除帧率：25fps 每 25 帧 60 步，单帧步数按余量循环 2,2,3,2,3
   const stepsFor = (frame) => Math.floor((frame * 60) / 25) - Math.floor(((frame - 1) * 60) / 25)
   assert.deepEqual([1, 2, 3, 4, 5].map(stepsFor), [2, 2, 3, 2, 3])

@@ -420,6 +420,69 @@ test('VirtualClockController skips idle microtask spin while still firing timers
   vc.uninstall()
 })
 
+test('a story step never fires a timer that the step itself just registered', async (t) => {
+  const fakeTicker = {
+    started: false,
+    autoStart: false,
+    lastTime: -1,
+    update(now) {
+      this.lastTime = now
+    },
+    start() {},
+    stop() {}
+  }
+  let loader
+  loader = createRendererLoader(
+    new Map([
+      ['pixi.js', { Ticker: { shared: fakeTicker } }],
+      [
+        '@sinonjs/fake-timers',
+        {
+          install: (cfg) => FakeTimers.withGlobal(loader.context).install(cfg)
+        }
+      ]
+    ]),
+    { performance }
+  )
+  const { VirtualClockController } = loader.load('managers/video-export/VirtualClockController.ts')
+  const vc = new VirtualClockController()
+  t.after(() => vc.uninstall())
+  vc.install()
+
+  // 开场第一个片段要等到故事帧 10（167ms）。旧 tickAsync 会把 166.667 进位到
+  // 183ms，BlackOut 的起点因此晚 8 个故事帧。
+  let wokeAt = -1
+  const waiting = new Promise((resolve) => {
+    loader.context.setTimeout(() => {
+      wokeAt = vc.now()
+      resolve(undefined)
+    }, 167)
+  })
+  const pump = (async () => {
+    while (wokeAt < 0) await vc.advanceStorySteps(1, () => false)
+  })()
+  await waiting
+  await pump
+  assert.equal(wokeAt, 167, `a 167ms wait must land on story frame 10, got ${wokeAt}`)
+
+  // 片段启动的 await 里才注册的计时器属于后续故事步。tickAsync 会在同一步里
+  // 把它也触发（500ms 实测变成 516ms，短剧本每条瞬时片段 +33ms）。
+  let firedAt = -1
+  let armedAt = -1
+  loader.context.setTimeout(() => {
+    armedAt = vc.now()
+    loader.context.setTimeout(() => {
+      firedAt = vc.now()
+    }, 500)
+  }, 0)
+  await vc.advanceStorySteps(1, () => false)
+  assert.equal(armedAt, 167, `the nested timer must be armed on story frame 10, got ${armedAt}`)
+  assert.equal(firedAt, -1, 'a timer armed during a step must not fire in that same step')
+  await vc.advanceStorySteps(30, () => false)
+  assert.equal(firedAt, 667, `500ms from 167ms is story frame 40, got ${firedAt}`)
+  vc.uninstall()
+})
+
 test('exportDiagnostics report includes size, average Mbps, and realtime multiplier', async (t) => {
   const dir = await mkdtemp(path.join(tmpdir(), 'mss-diag-perf-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
