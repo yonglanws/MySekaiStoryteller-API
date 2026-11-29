@@ -362,6 +362,13 @@ const LlmSchema = z.object({
    * 主渠道额度耗尽时自动落到登记了备用模型名的渠道。
    */
   fallbackModels: z.array(z.string()).default([]),
+  /**
+   * 按模型覆盖/追加 extraBody：键为模型名（主模型与 fallbackModels 链上所有模型都可配），
+   * 命中该模型时浅合并进请求体，同名键以这里为准，其余模型仍用全局 extraBody。
+   * 例：主模型 gemini 用 reasoning_effort: medium，兜底 mimo 单独用 high：
+   * modelExtraBody: { "mimo-v2.6-pro": { reasoning_effort: high } }
+   */
+  modelExtraBody: z.record(z.string(), z.record(z.string(), z.unknown())).default({}),
   temperature: z.number().default(0.85),
   maxTokens: z.number().default(8192),
   timeoutMs: z.number().default(120_000),
@@ -895,6 +902,23 @@ function applyEnvOverrides(
       const parsed = JSON.parse(env.MSS_LLM_EXTRA_BODY) as unknown
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
         config.llm.extraBody = parsed as Record<string, unknown>
+      }
+    } catch {
+      // 非法 JSON 忽略，保持配置里的值
+    }
+  }
+  if (env.MSS_LLM_MODEL_EXTRA_BODY) {
+    try {
+      const parsed = JSON.parse(env.MSS_LLM_MODEL_EXTRA_BODY) as unknown
+      if (
+        parsed &&
+        typeof parsed === 'object' &&
+        !Array.isArray(parsed) &&
+        Object.values(parsed).every(
+          (entry) => entry && typeof entry === 'object' && !Array.isArray(entry)
+        )
+      ) {
+        config.llm.modelExtraBody = parsed as Record<string, Record<string, unknown>>
       }
     } catch {
       // 非法 JSON 忽略，保持配置里的值

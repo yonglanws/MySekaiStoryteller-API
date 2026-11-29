@@ -217,6 +217,12 @@ export class LlmClient {
     return (process.env[this.config.apiKeyEnv] ?? '').trim()
   }
 
+  /** 全局 extraBody 叠加 modelExtraBody 中该模型的覆盖（浅合并，同名键以按模型配置为准） */
+  private extraBodyFor(model: string): Record<string, unknown> {
+    const overrides = this.config.modelExtraBody?.[model]
+    return overrides ? { ...this.config.extraBody, ...overrides } : this.config.extraBody
+  }
+
   /**
    * 按模型链发起请求：主模型重试耗尽后依次落到 fallbackModels。
    * 用户主动中断与鉴权错误（401/403，同一 apiKeyEnv 换模型也无效）不换模型直接抛。
@@ -284,7 +290,7 @@ export class LlmClient {
           return msg
         })
         const body: Record<string, unknown> = {
-          ...this.config.extraBody,
+          ...this.extraBodyFor(model),
           model,
           messages: serializedMessages,
           temperature: options.temperature ?? this.config.temperature,

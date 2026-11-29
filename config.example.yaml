@@ -224,6 +224,8 @@ llm:
   targetMinutes: 3                # 提示词里的目标成片时长（env: MSS_LLM_TARGET_MINUTES）
   systemPrompt: ""                # single 覆盖内置系统提示词；staged 追加到每段系统提示词（env: MSS_LLM_SYSTEM_PROMPT）
   extraBody: {}                   # 原样并入请求体，例如 {"thinking":{"type":"disabled"}}（env: MSS_LLM_EXTRA_BODY）
+  modelExtraBody: {}              # 按模型覆盖 extraBody：键为模型名，命中时浅合并、同名键以这里为准（env: MSS_LLM_MODEL_EXTRA_BODY，JSON）
+                                  # 例：主模型与兜底模型思考档位不同 → {"mimo-v2.6-pro":{"reasoning_effort":"high"}}
   personaDirs: [personas/pjsk]    # 角色人格目录（*.md / *.txt）；省略时默认自动加载仓库内置 personas/pjsk（58 份 PJSK 角色人格）
                                   # 追加目录如 [personas/pjsk, /path/to/custom] 可叠加并覆盖同名角色；设为 [] 或 MSS_LLM_PERSONA_DIRS=none 可禁用
                                   # （env: MSS_LLM_PERSONA_DIRS，逗号分隔；长人设自动提取核心机制/语言与风格/人际关系/核心禁忌进入对白提示词）
