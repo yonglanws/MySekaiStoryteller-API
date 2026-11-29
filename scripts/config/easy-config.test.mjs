@@ -442,7 +442,10 @@ test('config.example.yaml parses cleanly, preserves key defaults, and has zero p
   )
   assert.ok(!/[A-Za-z]:\\/.test(rawText), 'must not contain Windows local drive paths')
   assert.ok(
-    !/(?:\/Users\/|\/home\/[^/\s]+\/Desktop|[\\/]桌面[\\/]|\\Desktop\\|mzkbot)/i.test(rawText),
+    // mzkbot 只在作为路径段出现时才算个人路径（水印文案 "QQBot mzkbot生成" 不受影响）
+    !/(?:\/Users\/|\/home\/[^/\s]+\/Desktop|[\\/]桌面[\\/]|\\Desktop\\|(?:[\\/]|^)mzkbot(?:[\\/]|$))/i.test(
+      rawText
+    ),
     'must not contain personal desktop paths'
   )
 
