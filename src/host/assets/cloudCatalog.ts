@@ -298,6 +298,13 @@ async function cloudModelActions(
     }
   }
 
+  // 空动作包必须显式告警：目录为空时生成端无候选动作，剧本会静默写成整场站桩。
+  if (bundles.length > 0 && motions.size === 0) {
+    onProgress(
+      `云端模型 ${entry.id} 的动作包为空（${[...new Set(bundles)].join('、')}），该角色将没有可用身体动作；生成端只能写成站桩`
+    )
+  }
+
   return {
     path: cloudPath,
     motions: [...motions].sort(),

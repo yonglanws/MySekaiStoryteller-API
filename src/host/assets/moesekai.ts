@@ -1349,6 +1349,12 @@ export async function downloadModel(
     ...existingMotions,
     ...motions
   }
+  const finalMotionNames = Object.keys(model3.FileReferences.Motions ?? {})
+  if (finalMotionNames.length === 0 && requiredBundles.length > 0) {
+    progress(
+      `模型 ${entry.id} 的动作包 ${requiredBundles.join('、')} 未提供任何可用动作，模型没有动作定义（该角色将只能站桩）`
+    )
+  }
   atomicWrite(modelJsonPath, JSON.stringify(model3, null, 2))
   atomicWrite(
     path.join(destDir, MOTION_BUNDLES_SIDECAR),

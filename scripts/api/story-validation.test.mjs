@@ -1482,3 +1482,88 @@ test('C2: calm-scene restraint trims excess camera/shake/opening PlaceInfo, enri
   const motionBeats = story.snippets.filter((s) => s.type === 'Motion').length
   assert.ok(motionBeats >= 4, `expected enriched pre-Talk Motion beats, got ${motionBeats}`)
 })
+
+test('warns when an on-stage actor has no motions available to fill', () => {
+  const view = new CatalogView({
+    models: [
+      {
+        id: 1,
+        name: '青柳冬弥',
+        shortName: '冬弥',
+        path: '12touya/12touya_normal/12touya_normal.model3.json',
+        motions: [],
+        facials: ['face_normal_01'],
+        defaultMotion: '',
+        defaultFacial: 'face_normal_01'
+      }
+    ],
+    images: ['bg_classroom.jpg'],
+    imageDetails: [{ file: 'bg_classroom.jpg', name: '教室', description: '放学后的教室' }],
+    voices: [],
+    bgm: ['bgm00003.mp3'],
+    bgmDetails: [{ file: 'bgm00003.mp3', name: '日常', description: '轻松的日常场景' }]
+  })
+  const talks = []
+  for (let i = 0; i < 6; i++) {
+    talks.push({
+      type: 'Talk',
+      wait: false,
+      delay: 0,
+      data: {
+        speaker: '冬弥',
+        content: `第 ${i + 1} 句台词。`,
+        ttsText: '',
+        modelId: 1
+      }
+    })
+  }
+  const story = {
+    models: [
+      {
+        id: 1,
+        model: '12touya/12touya_normal/12touya_normal.model3.json',
+        normal_scale: 2.1,
+        small_scale: 1.8,
+        anchor: 0.5
+      }
+    ],
+    images: [{ id: 1, image: 'bg_classroom.jpg' }],
+    snippets: [
+      { type: 'ChangeLayoutMode', wait: false, delay: 0, data: { mode: 'Normal' } },
+      {
+        type: 'LayoutAppear',
+        wait: true,
+        delay: 0,
+        data: {
+          modelId: 1,
+          from: { side: 'Left', offset: -100 },
+          to: { side: 'Left', offset: 0 },
+          motion: '',
+          facial: 'face_normal_01',
+          facialFirst: true,
+          moveSpeed: 'Normal'
+        }
+      },
+      ...talks,
+      { type: 'HideTalk', wait: true, delay: 0.2 },
+      {
+        type: 'LayoutClear',
+        wait: true,
+        delay: 0.1,
+        data: {
+          modelId: 1,
+          from: { side: 'Left', offset: 0 },
+          to: { side: 'Center', offset: 100 },
+          moveSpeed: 'Normal'
+        }
+      },
+      { type: 'BlackOut', wait: true, delay: 0, data: { duration: 600 } }
+    ]
+  }
+
+  const { warnings } = validateAndFixStory(story, view)
+  assert.ok(
+    warnings.some((warning) => warning.includes('没有可用身体动作可补')),
+    `expected an explicit zero-motion warning, got: ${warnings.join(' | ')}`
+  )
+})

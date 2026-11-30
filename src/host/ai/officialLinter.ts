@@ -2123,6 +2123,7 @@ function ensureEveryActorHasBodyMotion(
   if (zeroIds.length === 0) return
 
   let fixedActors = 0
+  const unfixable: number[] = []
   const pendingInserts: Array<{ afterIdx: number; snippet: JsonRecord }> = []
 
   for (const mid of zeroIds) {
@@ -2149,7 +2150,10 @@ function ensureEveryActorHasBodyMotion(
         },
         view
       )
-      if (!motion) continue
+      if (!motion) {
+        unfixable.push(mid)
+        continue
+      }
 
       if (cleanTalk.clashesAppearIdx !== null) {
         const app = snippets[cleanTalk.clashesAppearIdx]
@@ -2212,7 +2216,11 @@ function ensureEveryActorHasBodyMotion(
           }
         })
         fixedActors += 1
+      } else {
+        unfixable.push(mid)
       }
+    } else {
+      unfixable.push(mid)
     }
   }
 
@@ -2226,6 +2234,16 @@ function ensureEveryActorHasBodyMotion(
   if (fixedActors > 0) {
     warn(
       `[Linter] 已为 ${fixedActors} 名零动作在场角色补充贴合语境的身体动作（消除 actor_zero_motions）`
+    )
+  }
+
+  if (unfixable.length > 0) {
+    const labels = [...new Set(unfixable)].map((id) => {
+      const model = view.modelById(id)
+      return model ? `${model.shortName ?? model.name}(${id})` : String(id)
+    })
+    warn(
+      `[Linter] ${labels.length} 名零动作在场角色没有可用身体动作可补：${labels.join('、')}——动作目录为空或动作均不可自动选用，请检查对应模型的动作包（否则成片会站桩）`
     )
   }
 }
