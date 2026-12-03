@@ -21,6 +21,8 @@ import {
   buildDialoguePolishPrompt,
   buildDialogueRepairPrompt,
   buildDialogueLengthPrompt,
+  applyDirectionDensityPatch,
+  buildDirectionDensityPrompt,
   buildDirectionPrompt,
   buildDirectionRepairPrompt,
   buildDirectorReviewPrompt,
@@ -1393,19 +1395,16 @@ export class StoryWriter {
       try {
         const densityRepair = await runStage(
           'direction-density',
-          buildDirectionRepairPrompt(
-            view,
-            plan,
-            dialogue,
-            promptOptions,
-            directionRaw,
-            staging,
-            `-上一轮只有 ${Math.round(beforeCoverage * 100)}% 的台词带身体动作（motion），整场接近站桩。\n` +
-              `-必须为下列句子补上贴合语境的 \`motion\`（动作名取自对应角色清单）：${missingIds.join('、')}\n` +
-              '-已带动作的句子保持原样，不要删改；仍然禁止同一句同时给说话者与听者身体动作。'
-          )
+          buildDirectionDensityPrompt(view, plan, dialogue, missingIds)
         )
-        const denser = normalizeDirection(parseStageJson(densityRepair), view, plan, dialogue)
+        // 只补缺失行、确定性并回原方向：让模型整篇重写时会把已有动作丢掉（实测 34%→32%）
+        const denser = applyDirectionDensityPatch(
+          direction,
+          parseStageJson(densityRepair),
+          view,
+          plan,
+          dialogue
+        )
         const afterCoverage = motionCoverage(denser)
         if (denser.lines.length > 0 && afterCoverage > beforeCoverage) {
           this.logger.info(

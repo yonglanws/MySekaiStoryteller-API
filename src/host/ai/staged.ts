@@ -79,6 +79,8 @@ export { buildStagingPrompt, fallbackStaging, normalizeStaging } from './staged/
 export {
   buildDirectionPrompt,
   buildDirectionRepairPrompt,
+  buildDirectionDensityPrompt,
+  applyDirectionDensityPatch,
   normalizeDirection,
   fallbackDirection
 } from './staged/direction'

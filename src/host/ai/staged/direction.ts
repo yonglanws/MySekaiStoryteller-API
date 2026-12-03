@@ -254,12 +254,104 @@ ${raw.slice(0, 4000)}
   }
 }
 
+/**
+ * 动作密度定向补演（只补缺动作的句子，确定性合并）。
+ *
+ * 不复用完整 direction 提示词：让模型整篇重写时经常把已有动作也丢掉（实测 34%→32%），
+ * 这里只发缺失行的 id/说话人/台词 + 该角色的动作清单，模型只回 { id, motion }，
+ * 由 applyDirectionDensityPatch 决定性地并回原方向，已有动作一律不动。
+ */
+export function buildDirectionDensityPrompt(
+  view: CatalogView,
+  plan: StagedCastPlan,
+  dialogue: StagedDialogue,
+  missingIds: string[]
+): StagedMessages {
+  const missing = new Set(missingIds)
+  const byId = new Map(dialogue.lines.map((line) => [line.id, line]))
+  const lineLines = missingIds
+    .map((id) => {
+      const line = byId.get(id)
+      if (!line) return ''
+      const emotion = line.emotion ? `〔${line.emotion}〕` : ''
+      return `- ${line.id} ${line.speaker}${emotion}：${formatDialogueLineForPrompt(line.content)}`
+    })
+    .filter(Boolean)
+    .join('\n')
+  const motionLines = plan.cast
+    .map((member) => {
+      const model = view.modelById(member.modelId)
+      const names = model ? view.promptMotions(model) : []
+      return `${member.name}(${member.modelId})：${names.length ? names.join('，') : '（无）'}`
+    })
+    .join('\n')
+  const exampleId = missingIds[0] ?? dialogue.lines[0]?.id ?? 'l1'
+  return {
+    system: [
+      '你是 Project SEKAI 的演技导演。只做一件事：给指定的台词补一个贴合语境的句首（at=0）身体动作。',
+      '不要改写台词，不要输出表情/听者/背景，不要解释。只输出 {"lines":[{"id":"l1","motion":"动作名"}]} 形式的 JSON 对象。'
+    ].join('\n'),
+    user: `## 需要补动作的台词（共 ${missingIds.length} 句）
+${lineLines}
+
+## 可用动作（必须使用对应角色的完整名称）
+${motionLines}
+
+## 要求
+- 每句只给 1 个 \`motion\`，动作语义必须贴合该句台词与语气（点头/摇头/叹气/思考/前倾/局促等）。
+- 入场首句若已由 LayoutAppear 带动作，给克制的小动作或 \`nod\` 类即可。
+- 同一角色连续多句不要重复同一个动作超过 2 次。
+- 只覆盖上面列出的 ${missing.size} 个 id，不要输出其它行。
+
+## 输出 JSON
+${JSON.stringify({ lines: [{ id: exampleId, motion: plan.cast[0] ? (view.exampleMotion(plan.cast[0].modelId) || 'nod') : 'nod' }] }, null, 2)}
+
+只输出 JSON 对象本身，不要 markdown 或解释。`
+  }
+}
+
+/** 把密度补演结果确定性并回原方向；返回合并后的方向与提升后的覆盖率（不降低原稿）。 */
+export function applyDirectionDensityPatch(
+  direction: StagedDirection,
+  raw: unknown,
+  view: CatalogView,
+  plan: StagedCastPlan,
+  dialogue: StagedDialogue
+): StagedDirection {
+  const doc = isRecord(raw) ? raw : {}
+  const items = Array.isArray(raw)
+    ? raw
+    : Array.isArray(doc.lines)
+      ? doc.lines
+      : Array.isArray(doc.direction)
+        ? doc.direction
+        : []
+  const byId = new Map(direction.lines.map((entry) => [entry.id, entry]))
+  const lineById = new Map(dialogue.lines.map((line) => [line.id, line]))
+  let patched = 0
+  for (const item of items) {
+    if (!isRecord(item)) continue
+    const id = str(item.id ?? item.lineId ?? item.line).trim()
+    const line = lineById.get(id)
+    if (!line) continue
+    const speaker = plan.cast.find((member) => member.name === line.speaker)
+    if (!speaker) continue
+    const motion = view.canonicalAnimation(speaker.modelId, 'motion', str(item.motion ?? item.action))
+    if (!motion) continue
+    const existing = byId.get(id)
+    if (existing?.motion || existing?.beats?.some((beat) => beat.motion)) continue
+    byId.set(id, { ...(existing ?? { id }), id, motion })
+    patched += 1
+  }
+  if (patched === 0) return direction
+  return { ...direction, lines: [...byId.values()] }
+}
+
 function resolveDirectionListener(
   view: CatalogView,
   plan: StagedCastPlan,
   speaker: StagedCastMember,
-  value: unknown
-): StagedListenerAction | undefined {
+  value: unknown): StagedListenerAction | undefined {
   const item = isRecord(value) ? value : { modelId: value }
   const model = resolveModel(
     view,
