@@ -483,6 +483,61 @@ test('a story step never fires a timer that the step itself just registered', as
   vc.uninstall()
 })
 
+test('a self re-arming 0ms timer cannot trap a story step in an infinite drain', async (t) => {
+  const fakeTicker = {
+    started: false,
+    autoStart: false,
+    lastTime: -1,
+    update(now) {
+      this.lastTime = now
+    },
+    start() {},
+    stop() {}
+  }
+  let loader
+  loader = createRendererLoader(
+    new Map([
+      ['pixi.js', { Ticker: { shared: fakeTicker } }],
+      [
+        '@sinonjs/fake-timers',
+        {
+          install: (cfg) => FakeTimers.withGlobal(loader.context).install(cfg)
+        }
+      ]
+    ]),
+    { performance }
+  )
+  const { VirtualClockController, SAME_FRAME_TIMER_CAP } = loader.load(
+    'managers/video-export/VirtualClockController.ts'
+  )
+  const vc = new VirtualClockController()
+  t.after(() => vc.uninstall())
+  vc.install()
+
+  // 0ms 轮询在假时钟里永远看不到时间前进：回调每次触发都再排一个 0ms。
+  // 排空循环必须有上限，否则帧泵会永远卡在这一个故事步里（线上实测 40 分钟无帧）。
+  let arms = 0
+  const arm = () => {
+    arms += 1
+    loader.context.setTimeout(arm, 0)
+  }
+  loader.context.setTimeout(arm, 0)
+  const startedAt = Date.now()
+  await vc.advanceStorySteps(1, () => false)
+  assert.ok(
+    Date.now() - startedAt < 30_000,
+    'advanceStorySteps must resolve even when a 0ms timer re-arms itself'
+  )
+  assert.ok(arms > 0, 'the self re-arming timer must actually run')
+  assert.ok(
+    arms <= SAME_FRAME_TIMER_CAP + 8,
+    `same-frame drain must be capped (arms=${arms}, cap=${SAME_FRAME_TIMER_CAP})`
+  )
+  // 下一步仍能正常推进（剩余计时器留到后续步，不丢不裂）
+  await vc.advanceStorySteps(1, () => false)
+  vc.uninstall()
+})
+
 test('exportDiagnostics report includes size, average Mbps, and realtime multiplier', async (t) => {
   const dir = await mkdtemp(path.join(tmpdir(), 'mss-diag-perf-'))
   t.after(() => rm(dir, { recursive: true, force: true }))

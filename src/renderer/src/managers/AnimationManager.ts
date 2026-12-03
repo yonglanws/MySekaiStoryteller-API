@@ -2,6 +2,7 @@ import { Ticker, UPDATE_PRIORITY } from 'pixi.js'
 import getSubLogger from '../utils/Logger'
 import { ILogObj, Logger } from 'tslog'
 import { FRAME_MS } from '../../../common/official/timing'
+import { resetExportMotionLoads } from './video-export/ExportMotionLoadGate'
 
 /**
  * 帧步进：导出模式按真实 elapsed 推进（最多 1 秒），预览模式最多 250ms。
@@ -55,6 +56,7 @@ export default class AnimationManager {
     if (!enabled) {
       this.exportEncodeFPS = 60
       this.exportStepHandlers.clear()
+      resetExportMotionLoads()
     }
   }
 

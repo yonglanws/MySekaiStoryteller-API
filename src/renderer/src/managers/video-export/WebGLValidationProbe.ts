@@ -22,13 +22,21 @@ export interface ValidationProbeLogger {
   error: (message: string, data?: unknown) => void
 }
 
-async function requestAnimationFrameOnce(): Promise<void> {
+async function requestAnimationFrameOnce(timeoutMs = 2000): Promise<void> {
   if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') {
     await new Promise((resolve) => setTimeout(resolve, 0))
     return
   }
-  return new Promise((resolve) => {
-    window.requestAnimationFrame(() => resolve(undefined))
+  // rAF 可能被后台节流或暂停；预热帧等不到就放行，不能卡死导出准备阶段。
+  await new Promise<void>((resolve) => {
+    let settled = false
+    const finish = (): void => {
+      if (settled) return
+      settled = true
+      resolve()
+    }
+    window.requestAnimationFrame(finish)
+    setTimeout(finish, timeoutMs)
   })
 }
 

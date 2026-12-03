@@ -80,7 +80,10 @@ export default class StoryManager {
         model.initialize(model_data)
 
         // Cue timing must not include a first-use network fetch, especially under the virtual clock.
+        // 剧本没写 motion 时 LayoutAppear 会按模型 id 挑一个身体动作；那个名字不在 cue 里，
+        // 不在这里预热的话，准备阶段会在虚拟时钟里等它下载，音轨整体被拖后而画面仍按计划帧走。
         const actionNames = actionNamesByModel.get(model_data.id) ?? new Set<string>()
+        for (const name of model.entryMotionCandidates()) actionNames.add(name)
         await Promise.all(
           Array.from(actionNames, (name) => model.internalModel.motionManager.loadMotion(name, 0))
         )
