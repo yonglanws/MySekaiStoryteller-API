@@ -12,6 +12,9 @@ interface FakeTimerEntry {
   args?: unknown[]
 }
 
+/** 单个故事步内允许排空的同帧续体上限；正常动画远低于此，超出说明有 0ms 轮询死等。 */
+export const SAME_FRAME_TIMER_CAP = 1024
+
 /**
  * 虚拟时钟控制器（fast 导出模式核心）。
  *
@@ -42,6 +45,24 @@ export class VirtualClockController {
   private readonly nativeSetTimeout: typeof setTimeout
   /** 已推进的故事步数。整数毫秒按累计步数取，不能按单次调用重数。 */
   private storyStepsTaken = 0
+  /** 故事步耗时分解（真实墙钟毫秒，用于定位导出瓶颈） */
+  private readonly stepProfile = {
+    steps: 0,
+    tickerMs: 0,
+    timerMs: 0,
+    sameFrameAwaitMs: 0,
+    flushMs: 0,
+    onStepMs: 0
+  }
+
+  /** 读取并清零故事步耗时分解 */
+  takeStepProfile(): typeof this.stepProfile {
+    const snapshot = { ...this.stepProfile }
+    for (const key of Object.keys(this.stepProfile) as Array<keyof typeof this.stepProfile>) {
+      this.stepProfile[key] = 0
+    }
+    return snapshot
+  }
 
   constructor() {
     this.realNow = performance.now.bind(performance)
@@ -164,6 +185,7 @@ export class VirtualClockController {
       timerHeap?: { remove: (timer: FakeTimerEntry) => void }
     }
     for (let i = 0; i < count; i++) {
+      const stepStart = this.realNow()
       const startNow = this.clock.now
       this.storyStepsTaken += 1
       const target = this.storyMillis(this.storyStepsTaken)
@@ -173,7 +195,18 @@ export class VirtualClockController {
       // 「这一帧的续体」；不在本帧触发的话，瞬时片段的启动会整体晚一帧。
       const due = this.timersDueBy(target + 1e-6)
       const fired = new Set<number>()
+      const timersStart = this.realNow()
+      // 同帧续体（回调里再排的 ≤1ms 定时器）必须排空，但绝不能无限：
+      // 0ms 轮询在假时钟里永远看不到时间前进，会把自己无限重排。超限就停在本步，
+      // 剩余计时器留给下一故事步，宁可动画晚一帧也不让帧泵死在这一步里。
+      let sameFrameFires = 0
       while (true) {
+        if (++sameFrameFires > SAME_FRAME_TIMER_CAP) {
+          this.logger.warn(
+            `同帧续体超过 ${SAME_FRAME_TIMER_CAP} 次仍未排空（疑似 0ms 轮询死等），本步停止排空`
+          )
+          break
+        }
         let entry = due.find((candidate) => !fired.has(candidate.id))
         if (!entry) {
           entry = this.timersDueBy(this.clock.now + 1e-6).find(
@@ -206,21 +239,32 @@ export class VirtualClockController {
           clockState.duringTick = false
         }
         // 回调的第一层续体（Promise resolve）要在本帧内安顿。
+        const awaitStart = this.realNow()
         await new Promise<void>((resolve) => {
           this.nativeSetTimeout(resolve, 0)
         })
+        this.stepProfile.sameFrameAwaitMs += this.realNow() - awaitStart
       }
+      this.stepProfile.timerMs += this.realNow() - timersStart
       if (this.clock.now < target) this.clock.tick(target - this.clock.now)
       const now = this.clock.now
       ticker.lastTime = now - (target - Math.round(startNow))
+      const tickerStart = this.realNow()
       ticker.update(now)
+      this.stepProfile.tickerMs += this.realNow() - tickerStart
+      const onStepStart = this.realNow()
       const stepChanged = onStep?.(now)
+      this.stepProfile.onStepMs += this.realNow() - onStepStart
+      this.stepProfile.steps += 1
       // 仅在本步有计时器触发或动画完成（或旧调用方未返回布尔值）时冲刷深层微任务链；
       // handler.resolve() 之后还有 runSnippet/finally/.then 多层续体，LayoutClear 串
       // delay→hide→move，64 次微任务可确保结束时间落在同一故事帧（0ms 漂移）。
       if (fired.size > 0 || stepChanged !== false) {
+        const flushStart = this.realNow()
         for (let k = 0; k < 64; k++) await Promise.resolve()
+        this.stepProfile.flushMs += this.realNow() - flushStart
       }
+      void stepStart
     }
   }
 

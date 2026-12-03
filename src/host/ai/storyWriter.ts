@@ -29,6 +29,7 @@ import {
   buildPersonaCriticPrompt,
   buildQuickCastPrompt,
   buildStagingPrompt,
+  buildSharedContextPrefix,
   composeStory,
   condenseDialogue,
   countDialogueChars,
@@ -103,6 +104,13 @@ const DEFAULT_TALK_INAPP_ASSETS = [
 
 const TTS_TRANSLATE_CHUNK_SIZE = 12
 const TTS_TRANSLATE_CONCURRENCY = 4
+
+/**
+ * 表演设计的身体动作覆盖率下限（带 motion 的台词占比）。
+ * 低于它就追加一次定向补演；官方基线约 78% 台词带 1 个动作、22% 允许静止，
+ * 这里取一半作为「明显站桩」的分界，避免对本来就克制的剧本过度加戏。
+ */
+const DIRECTION_MIN_MOTION_COVERAGE = 0.5
 
 export interface GenerateStoryOptions {
   prompt: string
@@ -639,7 +647,8 @@ export class StoryWriter {
       this.logger.info(`[AI] 生成剧本（${mode}）round ${round + 1}/${rounds + 1}`)
       const result = await this.llm.chat(messages, {
         json: true,
-        signal: options.signal
+        signal: options.signal,
+        stage: mode === 'chat' ? 'chat' : 'single'
       })
       raw = result.content
       usage = result.usage
@@ -774,6 +783,8 @@ export class StoryWriter {
     let usage: ChatUsage | null = exploreResult?.usage ?? null
     let model = this.llm.model
     let latencyMs = exploreResult?.latencyMs ?? 0
+    /** 选角确定后填充：各阶段共用的稳定前缀（提升上游提示词缓存命中率） */
+    let sharedPrefix = ''
 
     const runStage = async (
       stage: string,
@@ -783,10 +794,14 @@ export class StoryWriter {
       this.logger.info(`[AI] staged: ${stage}`)
       const result = await this.llm.chat(
         [
-          { role: 'system', content: messages.system },
+          {
+            role: 'system',
+            // 稳定前缀放最前面：同一批阶段共享同一段 token，前缀缓存才有机会命中。
+            content: [sharedPrefix, messages.system].filter(Boolean).join('\n\n')
+          },
           { role: 'user', content: messages.user }
         ],
-        { json: true, signal: options.signal, temperature: stageOptions.temperature }
+        { json: true, signal: options.signal, temperature: stageOptions.temperature, stage, cacheKey: sharedPrefix }
       )
       stages.push({
         stage,
@@ -859,6 +874,14 @@ export class StoryWriter {
     if (!plan.understanding) {
       this.logger.warn('[AI] cast 阶段没有返回深度理解，台词阶段将只依赖用户原文与官方参考')
     }
+
+    // 选角锁定后生成各阶段共用的稳定前缀（逐字节一致，供上游前缀缓存命中）
+    sharedPrefix = buildSharedContextPrefix(plan, {
+      scene: prompt,
+      personas,
+      targetMinutes
+    })
+    this.logger.info(`[AI] 共享上下文前缀 ${sharedPrefix.length} 字符（${plan.cast.length} 名角色）`)
 
     // 选角锁定后立刻在后台预热 Live2D 模型与初始背景/BGM，与后续对话/调度/表演/终审阶段完全重叠
     emitAssetsPlanned(options, {
@@ -1066,7 +1089,14 @@ export class StoryWriter {
     if (this.settings.polishDialogue === true || explore) {
       const lintContext = { ...plan, personas: lintPersonas }
       let lintBefore = lintDialogueFidelity(dialogue, lintContext)
-      if (this.settings.polishDialogue === true && lintBefore.shouldPolish) {
+      // 两轮台词改写（反套路润色 + 人设 Critic）合并成一轮：
+      // 人设 Critic 的提示词已经带上 lint 问题清单，先跑润色再跑 Critic 只是让同一批句子被改两遍，
+      // 多花一整轮 LLM 时间却几乎不带来额外收益。
+      const willRunCritic =
+        explore &&
+        this.settings.polishDialogue !== false &&
+        (resolvedCastPersonas.length > 0 || lintBefore.issues.length > 0)
+      if (!willRunCritic && this.settings.polishDialogue === true && lintBefore.shouldPolish) {
         try {
           const polishResult = await runStage(
             'dialogue-polish',
@@ -1107,12 +1137,8 @@ export class StoryWriter {
         }
       }
 
-      // 统一探索模式（且有人设或剩余问题时）运行靶向「人设 Critic 审校」
-      if (
-        explore &&
-        this.settings.polishDialogue !== false &&
-        (resolvedCastPersonas.length > 0 || lintBefore.issues.length > 0)
-      ) {
+      // 统一探索模式（且有人设或剩余问题时）运行靶向「人设 Critic 审校」（已含 lint 问题清单）
+      if (willRunCritic) {
         try {
           const criticResult = await runStage(
             'dialogue-persona-critic',
@@ -1190,11 +1216,19 @@ export class StoryWriter {
         if (!voicePlan) {
           markStageFailed('没有返回可用的语音导演指令', 'emotion')
           warnings.push('语音导演标注不可用，整场使用默认情绪')
+        } else if (voicePlan.size < dialogue.lines.length) {
+          // 部分覆盖不再整场丢弃：缺口由 stabilizeEmotions 按相邻句继承补齐。
+          warnings.push(
+            `语音导演只覆盖 ${voicePlan.size}/${dialogue.lines.length} 句，其余按相邻情绪继承`
+          )
         }
       } catch (error) {
         if (options.signal?.aborted) throw error
         const message = errorMessage(error)
         details.push(`语音导演：${message}`)
+        // 保留栈首行，便于下次直接定位（此前只有一句 TypeError 文本，无从下手）。
+        const stackHead = error instanceof Error ? (error.stack ?? '').split('\n').slice(1, 3).join(' | ') : ''
+        this.logger.warn(`[AI] 语音导演阶段异常：${message}${stackHead ? ` @ ${stackHead}` : ''}`)
         warnings.push(`语音导演失败，整场使用默认情绪：${message}`)
       }
 
@@ -1331,6 +1365,64 @@ export class StoryWriter {
       direction = fallbackDirection(view, plan)
     }
 
+    // ---- 4.2 动作密度兜底 -----------------------------------------------------------------------------------
+    // 思考型模型（minimax / mimo 等）经常「想得多、写得稀」：整场只有零星几句带身体动作，
+    // 成片就是站桩。这里只对缺动作的句子做一次定向补演，提示词小、耗时可控。
+    const motionCoverage = (dir: StagedDirection): number => {
+      const lines = dialogue?.lines ?? []
+      if (lines.length === 0) return 1
+      const byId = new Map(dir.lines.map((entry) => [entry.id, entry]))
+      const withMotion = lines.filter((line) => {
+        const entry = byId.get(line.id)
+        return Boolean(entry?.motion || entry?.beats?.some((beat) => Boolean(beat.motion)))
+      }).length
+      return withMotion / lines.length
+    }
+    const beforeCoverage = motionCoverage(direction)
+    if (beforeCoverage < DIRECTION_MIN_MOTION_COVERAGE && dialogue.lines.length >= 6) {
+      const byId = new Map(direction.lines.map((entry) => [entry.id, entry]))
+      const missingIds = dialogue.lines
+        .filter((line) => {
+          const entry = byId.get(line.id)
+          return !entry?.motion && !entry?.beats?.some((beat) => Boolean(beat.motion))
+        })
+        .map((line) => line.id)
+      warnings.push(
+        `表演动作密度偏低（${Math.round(beforeCoverage * 100)}%），已请求定向补演 ${missingIds.length} 句`
+      )
+      try {
+        const densityRepair = await runStage(
+          'direction-density',
+          buildDirectionRepairPrompt(
+            view,
+            plan,
+            dialogue,
+            promptOptions,
+            directionRaw,
+            staging,
+            `-上一轮只有 ${Math.round(beforeCoverage * 100)}% 的台词带身体动作（motion），整场接近站桩。\n` +
+              `-必须为下列句子补上贴合语境的 \`motion\`（动作名取自对应角色清单）：${missingIds.join('、')}\n` +
+              '-已带动作的句子保持原样，不要删改；仍然禁止同一句同时给说话者与听者身体动作。'
+          )
+        )
+        const denser = normalizeDirection(parseStageJson(densityRepair), view, plan, dialogue)
+        const afterCoverage = motionCoverage(denser)
+        if (denser.lines.length > 0 && afterCoverage > beforeCoverage) {
+          this.logger.info(
+            `[AI] direction-density 采纳：动作覆盖 ${Math.round(beforeCoverage * 100)}% -> ${Math.round(afterCoverage * 100)}%`
+          )
+          direction = denser
+        } else {
+          this.logger.info(
+            `[AI] direction-density 未提升（${Math.round(beforeCoverage * 100)}% -> ${Math.round(afterCoverage * 100)}%），保留原稿`
+          )
+        }
+      } catch (error) {
+        if (options.signal?.aborted) throw error
+        details.push(`动作密度补演：${errorMessage(error)}`)
+      }
+    }
+
     // ---- 4.5 收取并行翻译结果 ------------------------------------------------------------------------------
     // 背景翻译在情绪与舞台调度之前已经启动，通常在此前就已完成；这里只做等待与写入。
     let ttsTranslated = 0
@@ -1402,9 +1494,19 @@ export class StoryWriter {
 
     // ---- 5.5 单一轻量导演终审（合并演技审计 + 仅问题句局部推荐 onlyIssues + 外科 operations 修补） ----------
     let stagedDirectorReview: DirectorReviewRecord | undefined
+    // 终审是整条流水线里最贵的一步之一（实测常比 direction 本身还慢）。
+    // 成稿已经满足动作密度、情绪覆盖且校验无告警时跳过；显式传 directorReview 仍可强制执行。
+    const storyWarnings = validated.warnings ?? []
+    const reviewNeeded =
+      storyWarnings.length > 0 ||
+      motionCoverage(direction) < 0.6 ||
+      validated.story.snippets.filter((s) => s.type === 'Talk').length === 0
     const shouldRunDirectorReview =
       options.directorReview ??
-      (this.settings.polishDialogue === true && dialogue.lines.length >= 12)
+      (this.settings.polishDialogue === true && dialogue.lines.length >= 12 && reviewNeeded)
+    if (!shouldRunDirectorReview && this.settings.polishDialogue === true) {
+      this.logger.info('[AI] 成稿已满足密度/情绪与校验要求，跳过 director-review')
+    }
     if (shouldRunDirectorReview) {
       try {
         const reviewHints = buildLocalizedDirectorReviewHints(validated.story, view, targetMinutes)
@@ -1710,7 +1812,7 @@ export class StoryWriter {
           { role: 'system', content: system },
           { role: 'user', content: userContent }
         ],
-        { temperature: 0.3, signal }
+        { temperature: 0.3, signal, stage: 'tts-translate' }
       )
       return data
     }

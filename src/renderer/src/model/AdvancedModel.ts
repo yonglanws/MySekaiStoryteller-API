@@ -5,6 +5,7 @@ import {
   MotionPriority
 } from 'pixi-live2d-display-advanced'
 import AnimationManager from '../managers/AnimationManager'
+import { beginExportMotionLoad, endExportMotionLoad } from '../managers/video-export/ExportMotionLoadGate'
 import PositionRel from '../types/PositionRel'
 import { CharacterAction, ModelData } from '../../../common/types/Story'
 import { VisualEffectManager } from '../managers/VisualEffectManager'
@@ -169,7 +170,19 @@ export default class AdvancedModel extends Live2DModel {
   private mouthOpenIndices = new Map<string, number>()
   /** 本帧要画进网格的开度；null 表示没有口型覆盖。 */
   private pendingMouthOpen: number | null = null
-  private mouthUpdateHooked = false
+  /** coreModel.update() 是否已被本模型接管（口型写入 + 顶点更新抑制共用） */
+  private coreUpdateHooked = false
+  /** 导出 prepareOnly / 分段快进期间抑制顶点重算（不渲染的步骤不需要） */
+  private vertexUpdateSuppressed = false
+  /** 诊断计数：核心 update 实际执行/被抑制的次数（导出瓶颈定位用） */
+  private static readonly vertexUpdateStats = { ran: 0, skipped: 0 }
+
+  public static takeVertexUpdateStats(): { ran: number; skipped: number } {
+    const snapshot = { ...AdvancedModel.vertexUpdateStats }
+    AdvancedModel.vertexUpdateStats.ran = 0
+    AdvancedModel.vertexUpdateStats.skipped = 0
+    return snapshot
+  }
   private mouthParamCount = 0
   private mouthFormParamId: string | null = null
   private mouthFormIndex = -1
@@ -672,15 +685,42 @@ export default class AdvancedModel extends Live2DModel {
     // 先写一次：没有真实 update 循环的调用方（测试）也能读到开度。
     // 真正绘制时在 coreModel.update() 之前再用 pending 值覆盖动作张嘴。
     this.writeMouthOpeningNow(open)
-    if (this.mouthUpdateHooked) return
+    this.ensureCoreUpdateHook()
+  }
+
+  /**
+   * 统一接管 `coreModel.update()`：口型写入与「顶点更新抑制」共用同一个 hook。
+   *
+   * `coreModel.update()` 是 Cubism 里最贵的一步（按当前参数重算全部 drawable 顶点），
+   * 而它只在**真正要绘制**的那一刻才有意义。导出时 prepareOnly / 分段快进会推进成千上万个
+   * 不渲染的故事步，这些步骤里重算顶点纯属浪费（55 上实测整段 prepare 因此多花 11 分钟）。
+   * 抑制期间动作、物理、姿势仍然照常推进（`isFinished()` 等时间轴语义不变），
+   * 下一个要渲染的帧会恢复正常 update，顶点缓冲在那一帧重新算齐。
+   */
+  private ensureCoreUpdateHook(): void {
+    if (this.coreUpdateHooked) return
+    const core = this.internalModel?.coreModel as { update?: () => void } | undefined
+    if (!core || typeof core.update !== 'function') return
     const original = core.update
     core.update = () => {
+      if (this.vertexUpdateSuppressed) {
+        AdvancedModel.vertexUpdateStats.skipped += 1
+        return
+      }
+      AdvancedModel.vertexUpdateStats.ran += 1
       if (this.pendingMouthOpen !== null) {
         this.writeMouthOpeningNow(this.pendingMouthOpen)
       }
       return original.call(core)
     }
-    this.mouthUpdateHooked = true
+    this.coreUpdateHooked = true
+  }
+
+  /** 导出快进/准备阶段抑制顶点重算；渲染帧之前必须恢复。 */
+  public setVertexUpdateSuppressed(suppressed: boolean): void {
+    if (this.vertexUpdateSuppressed === suppressed) return
+    this.vertexUpdateSuppressed = suppressed
+    if (suppressed) this.ensureCoreUpdateHook()
   }
 
   /**
@@ -1674,6 +1714,29 @@ export default class AdvancedModel extends Live2DModel {
     return Boolean(groups && groups[name])
   }
 
+  /**
+   * 动作文件是否已经进缓存。`hasMotion` 只看定义是否存在：`motionGroups[name]`
+   * 在 setupMotions 时就被建成空数组，index 0 仍是空的。对这种名字调用
+   * `loadMotion` 会走真实 XHR；虚拟时钟已经安装时，这段等待会被算进片段时长。
+   */
+  public isMotionCached(name: string): boolean {
+    if (!name) return false
+    return this.loadedMotion(name) != null
+  }
+
+  /** 入场兜底可能选中的身体动作。剧本经常只写表情，这些名字不会出现在 cue 里。 */
+  public entryMotionCandidates(): string[] {
+    const allRaw = this.listBodyMotionDefinitions()
+    if (!allRaw.length) return this.defaultMotionName ? [this.defaultMotionName] : []
+    const nonStanding = allRaw.filter((name) => !MODEL_PREFIX_STANDING_RE.test(name))
+    const basePool = nonStanding.length ? nonStanding : allRaw
+    const normalFamily = basePool.filter((name) => motionFamilyKey(name) === 'w-normal')
+    const pool = normalFamily.length >= 2 ? normalFamily : basePool
+    const names = new Set(pool)
+    if (this.defaultMotionName) names.add(this.defaultMotionName)
+    return [...names]
+  }
+
   private loadedMotion(name: string): unknown {
     const groups = this.internalModel?.motionManager?.motionGroups as
       | Record<string, unknown[]>
@@ -1716,9 +1779,9 @@ export default class AdvancedModel extends Live2DModel {
       await this.applyFacial(this.defaultFacialName, true, traceSnippetIndex)
     }
     const motion = this.pickEntryMotion(traceSnippetIndex ?? 0)
-    // 只启动已预加载的动作。兜底动作不在剧本 cue 里，StoryManager 不会预载；
-    // 对缺失/未缓存的动作调用 loadMotion 会卡住整次导出（最小剧本空 motion 实测）。
-    if (motion && this.hasMotion(motion)) {
+    // 只启动已经进缓存的动作。定义存在不等于文件已下载：虚拟时钟安装后
+    // loadMotion 的 XHR 会把这段等待算进片段时长，准备阶段的音轨跟着被拖后。
+    if (motion && this.isMotionCached(motion)) {
       await this.applyMotion(
         motion,
         true,
@@ -1959,185 +2022,192 @@ export default class AdvancedModel extends Live2DModel {
       return
     }
     const manager = internal.parallelMotionManager[channel]
-    // 同一个表情或身体动作已经在播时，官方 PlayableAnimator 不会产生可见变化；
-    // 重新 startMotion 还会触发误报 interrupted 或与 MotionState 的 reservation 打架。直接视为已应用。
-    const isSameActiveCue =
-      channel === 1 ? name === this.currentFacialName : name === this.currentBodyMotion
-    const channelIsActivelyVisible =
-      (manager.playing && !manager.isFinished()) || (channel === 1 && this.hasActiveHeldEntry(1))
-    if (isSameActiveCue && channelIsActivelyVisible) {
-      if (this.oneShotWaitDepth > 0) {
-        this.syncMotionLoopFlag(this.loadedMotion(name))
+    const uncachedDuringExport =
+      AnimationManager.isExporting() && !this.isMotionCached(name)
+    if (uncachedDuringExport) beginExportMotionLoad()
+    try {
+      // 同一个表情或身体动作已经在播时，官方 PlayableAnimator 不会产生可见变化；
+      // 重新 startMotion 还会触发误报 interrupted 或与 MotionState 的 reservation 打架。直接视为已应用。
+      const isSameActiveCue =
+        channel === 1 ? name === this.currentFacialName : name === this.currentBodyMotion
+      const channelIsActivelyVisible =
+        (manager.playing && !manager.isFinished()) || (channel === 1 && this.hasActiveHeldEntry(1))
+      if (isSameActiveCue && channelIsActivelyVisible) {
+        if (this.oneShotWaitDepth > 0) {
+          this.syncMotionLoopFlag(this.loadedMotion(name))
+        }
+        motionTrace.record({
+          at: requestedAt,
+          modelId: this.metadata.id,
+          snippetIndex: traceSnippetIndex,
+          channel,
+          name,
+          event: 'skipped',
+          reason: channel === 1 ? 'same facial already active' : 'same body motion already active'
+        })
+        return
       }
-      motionTrace.record({
-        at: requestedAt,
-        modelId: this.metadata.id,
-        snippetIndex: traceSnippetIndex,
-        channel,
-        name,
-        event: 'skipped',
-        reason: channel === 1 ? 'same facial already active' : 'same body motion already active'
-      })
-      return
-    }
-    // Invalidate older asynchronous reservations without stopping the currently playing clip.
-    manager.state.setReserved(undefined, undefined, 0)
-    const motion = await internal.motionManager.loadMotion(name, 0)
-    if (motion) {
-      this.syncMotionLoopFlag(motion)
-      if (channel === 1) this.collectFacialCurveIds(motion)
-    }
-    const loadedAt = performance.now()
-    if (
-      !motion ||
-      this.destroyed ||
-      this.actionSignal.aborted ||
-      signal?.aborted ||
-      generation !== this.channelGeneration[channel] ||
-      (canApply && !canApply())
-    ) {
+      // Invalidate older asynchronous reservations without stopping the currently playing clip.
+      manager.state.setReserved(undefined, undefined, 0)
+      const motion = await internal.motionManager.loadMotion(name, 0)
+      if (motion) {
+        this.syncMotionLoopFlag(motion)
+        if (channel === 1) this.collectFacialCurveIds(motion)
+      }
+      const loadedAt = performance.now()
+      if (
+        !motion ||
+        this.destroyed ||
+        this.actionSignal.aborted ||
+        signal?.aborted ||
+        generation !== this.channelGeneration[channel] ||
+        (canApply && !canApply())
+      ) {
+        motionTrace.record({
+          at: loadedAt,
+          modelId: this.metadata.id,
+          snippetIndex: traceSnippetIndex,
+          channel,
+          name,
+          event: 'skipped',
+          loadMs: Math.max(0, loadedAt - requestedAt),
+          reason: !motion
+            ? 'motion not found'
+            : generation !== this.channelGeneration[channel]
+              ? 'superseded by a newer cue'
+              : 'aborted or target hidden'
+        })
+        if (channel === 0 && !motion && !this.destroyed) {
+          // 模型没有这个身体动作：官方先 OnFinishMotion、再 Sleep()，之后不会再唤醒。
+          missingBodyMotionBlink(
+            this.blinkState,
+            this.currentBodyMotion ? this.isMotionLooping(this.currentBodyMotion) : false
+          )
+        }
+        return
+      }
+      const clipDurationMs = this.motionClipDurationMs(motion)
       motionTrace.record({
         at: loadedAt,
         modelId: this.metadata.id,
         snippetIndex: traceSnippetIndex,
         channel,
         name,
-        event: 'skipped',
+        event: 'loaded',
         loadMs: Math.max(0, loadedAt - requestedAt),
-        reason: !motion
-          ? 'motion not found'
-          : generation !== this.channelGeneration[channel]
-            ? 'superseded by a newer cue'
-            : 'aborted or target hidden'
+        clipDurationMs
       })
-      if (channel === 0 && !motion && !this.destroyed) {
-        // 模型没有这个身体动作：官方先 OnFinishMotion、再 Sleep()，之后不会再唤醒。
-        missingBodyMotionBlink(
-          this.blinkState,
-          this.currentBodyMotion ? this.isMotionLooping(this.currentBodyMotion) : false
-        )
+      if (channel === 0) {
+        this.bodyIgnoredParamIds = [...ignoredParamIds]
+        const eyeOpenIds = this.eyeParameterIds().slice(0, 2)
+        const ignoresEyeOpen = eyeOpenIds.some((id) => ignoredParamIds.includes(id))
+        this.bodyAllowEyeOverride = !ignoresEyeOpen
+        if (
+          this.currentBodyMotion &&
+          this.currentBodyMotion !== name &&
+          manager.playing &&
+          !manager.isFinished()
+        ) {
+          if (loadedAt < this.currentBodyStartedAt) this.currentBodyStartedAt = loadedAt
+          motionTrace.record({
+            at: loadedAt,
+            modelId: this.metadata.id,
+            snippetIndex: traceSnippetIndex,
+            channel: 0,
+            name: this.currentBodyMotion,
+            event: 'interrupted',
+            playedMs: Math.max(0, loadedAt - this.currentBodyStartedAt),
+            clipDurationMs: this.currentBodyClipDurationMs,
+            previous: name
+          })
+        }
+        // 官方 `ChangeMotionCore` 结尾无条件 `Sleep()`：任何身体动作切换都停住自动眨眼，
+        // 只有非循环 clip 越过结尾时 `OnFinishMotion` 才 `WakeUp()`。
+        bodyMotionChangedBlink(this.blinkState)
       }
-      return
-    }
-    const clipDurationMs = this.motionClipDurationMs(motion)
-    motionTrace.record({
-      at: loadedAt,
-      modelId: this.metadata.id,
-      snippetIndex: traceSnippetIndex,
-      channel,
-      name,
-      event: 'loaded',
-      loadMs: Math.max(0, loadedAt - requestedAt),
-      clipDurationMs
-    })
-    if (channel === 0) {
-      this.bodyIgnoredParamIds = [...ignoredParamIds]
-      const eyeOpenIds = this.eyeParameterIds().slice(0, 2)
-      const ignoresEyeOpen = eyeOpenIds.some((id) => ignoredParamIds.includes(id))
-      this.bodyAllowEyeOverride = !ignoresEyeOpen
-      if (
-        this.currentBodyMotion &&
-        this.currentBodyMotion !== name &&
-        manager.playing &&
-        !manager.isFinished()
-      ) {
-        if (loadedAt < this.currentBodyStartedAt) this.currentBodyStartedAt = loadedAt
+      // 官方 PlayableAnimator 是交叉淡化，不是先 stopAll 清空旧姿势。
+      // 分支顺序与 `ScenarioModel.ChangeMotionCore` 一致：
+      // body force&&first → 0、same_category → 0.125、force → 0、否则 clip FadeInTime/0.5；
+      // facial force → 0、否则 clip FadeInTime（缺省 0.25）。
+      const clipFadeIn = this.clipFadeInSeconds(name)
+      const bodyForce = channelOptions?.bodyForce ?? this.firstBodyCue
+      const facialForce = channelOptions?.facialForce ?? this.facialForceNext
+      const fadeSeconds =
+        channel === 0
+          ? bodyBlendSeconds(this.currentBodyMotion, name, {
+              force: bodyForce,
+              first: this.firstBodyCue || !this.currentBodyMotion,
+              clipFadeIn
+            })
+          : facialBlendSeconds(facialForce, clipFadeIn)
+      this.channelFadeSeconds[channel] = fadeSeconds
+      // 官方 `PlayableAnimator.ChangeAnimation(..., rewind: true)` 对已播完定格的同名身体动作
+      // 仍会以 0.125s 重播；pixi `MotionState.reserve` 会因 currentGroup === name 拒绝，
+      // 这里在已通过活跃去重检查后清空 currentGroup/Index，让同名身体动作可以重播。
+      if (channel === 0) {
+        const motionState = manager.state as unknown as {
+          currentGroup?: string
+          currentIndex?: number
+          currentPriority?: number
+        }
+        if (motionState && motionState.currentGroup === name && motionState.currentIndex === 0) {
+          motionState.currentGroup = undefined
+          motionState.currentIndex = undefined
+          motionState.currentPriority = 0
+        }
+      }
+      const invalidateReservation = (): void => {
+        if (generation === this.channelGeneration[channel] && !this.destroyed) {
+          manager.state.setReserved(undefined, undefined, 0)
+        }
+      }
+      signal?.addEventListener('abort', invalidateReservation, { once: true })
+      try {
+        const started = await manager.startMotion(name, 0, MotionPriority.FORCE)
+        const startedAt = performance.now()
         motionTrace.record({
-          at: loadedAt,
+          at: startedAt,
           modelId: this.metadata.id,
           snippetIndex: traceSnippetIndex,
-          channel: 0,
-          name: this.currentBodyMotion,
-          event: 'interrupted',
-          playedMs: Math.max(0, loadedAt - this.currentBodyStartedAt),
-          clipDurationMs: this.currentBodyClipDurationMs,
-          previous: name
+          channel,
+          name,
+          event: started ? 'started' : 'skipped',
+          loadMs: Math.max(0, startedAt - requestedAt),
+          clipDurationMs,
+          fadeMs: Math.round(fadeSeconds * 1000),
+          // 同一个表情或动作已经播完但仍是 current group/index 时，manager 也会拒绝
+          // 重新 startMotion；视觉上没有变化，不应算成“拒绝”。
+          reason: started
+            ? undefined
+            : channel === 1 && name === this.currentFacialName
+              ? 'same facial already active'
+              : channel === 0 && name === this.currentBodyMotion
+                ? 'same body motion already active'
+                : 'motion manager refused the cue'
         })
-      }
-      // 官方 `ChangeMotionCore` 结尾无条件 `Sleep()`：任何身体动作切换都停住自动眨眼，
-      // 只有非循环 clip 越过结尾时 `OnFinishMotion` 才 `WakeUp()`。
-      bodyMotionChangedBlink(this.blinkState)
-    }
-    // 官方 PlayableAnimator 是交叉淡化，不是先 stopAll 清空旧姿势。
-    // 分支顺序与 `ScenarioModel.ChangeMotionCore` 一致：
-    // body force&&first → 0、same_category → 0.125、force → 0、否则 clip FadeInTime/0.5；
-    // facial force → 0、否则 clip FadeInTime（缺省 0.25）。
-    const clipFadeIn = this.clipFadeInSeconds(name)
-    const bodyForce = channelOptions?.bodyForce ?? this.firstBodyCue
-    const facialForce = channelOptions?.facialForce ?? this.facialForceNext
-    const fadeSeconds =
-      channel === 0
-        ? bodyBlendSeconds(this.currentBodyMotion, name, {
-            force: bodyForce,
-            first: this.firstBodyCue || !this.currentBodyMotion,
-            clipFadeIn
-          })
-        : facialBlendSeconds(facialForce, clipFadeIn)
-    this.channelFadeSeconds[channel] = fadeSeconds
-    // 官方 `PlayableAnimator.ChangeAnimation(..., rewind: true)` 对已播完定格的同名身体动作
-    // 仍会以 0.125s 重播；pixi `MotionState.reserve` 会因 currentGroup === name 拒绝，
-    // 这里在已通过活跃去重检查后清空 currentGroup/Index，让同名身体动作可以重播。
-    if (channel === 0) {
-      const motionState = manager.state as unknown as {
-        currentGroup?: string
-        currentIndex?: number
-        currentPriority?: number
-      }
-      if (motionState && motionState.currentGroup === name && motionState.currentIndex === 0) {
-        motionState.currentGroup = undefined
-        motionState.currentIndex = undefined
-        motionState.currentPriority = 0
-      }
-    }
-    const invalidateReservation = (): void => {
-      if (generation === this.channelGeneration[channel] && !this.destroyed) {
-        manager.state.setReserved(undefined, undefined, 0)
-      }
-    }
-    signal?.addEventListener('abort', invalidateReservation, { once: true })
-    try {
-      const started = await manager.startMotion(name, 0, MotionPriority.FORCE)
-      const startedAt = performance.now()
-      motionTrace.record({
-        at: startedAt,
-        modelId: this.metadata.id,
-        snippetIndex: traceSnippetIndex,
-        channel,
-        name,
-        event: started ? 'started' : 'skipped',
-        loadMs: Math.max(0, startedAt - requestedAt),
-        clipDurationMs,
-        fadeMs: Math.round(fadeSeconds * 1000),
-        // 同一个表情或动作已经播完但仍是 current group/index 时，manager 也会拒绝
-        // 重新 startMotion；视觉上没有变化，不应算成“拒绝”。
-        reason: started
-          ? undefined
-          : channel === 1 && name === this.currentFacialName
-            ? 'same facial already active'
-            : channel === 0 && name === this.currentBodyMotion
-              ? 'same body motion already active'
-              : 'motion manager refused the cue'
-      })
-      if (started && channel === 0) {
-        this.currentBodyMotion = name
-        this.currentBodySnippetIndex = traceSnippetIndex ?? -1
-        this.currentBodyStartedAt = startedAt
-        this.currentBodyClipDurationMs = clipDurationMs
-        this.bodyFinishReported = false
-        this.firstBodyCue = false
-        if (name !== this.defaultMotionName && this.recentBodyMotions.at(-1) !== name) {
-          this.recentBodyMotions.push(name)
-          if (this.recentBodyMotions.length > 6) this.recentBodyMotions.shift()
+        if (started && channel === 0) {
+          this.currentBodyMotion = name
+          this.currentBodySnippetIndex = traceSnippetIndex ?? -1
+          this.currentBodyStartedAt = startedAt
+          this.currentBodyClipDurationMs = clipDurationMs
+          this.bodyFinishReported = false
+          this.firstBodyCue = false
+          if (name !== this.defaultMotionName && this.recentBodyMotions.at(-1) !== name) {
+            this.recentBodyMotions.push(name)
+            if (this.recentBodyMotions.length > 6) this.recentBodyMotions.shift()
+          }
         }
-      }
-      if (started && channel === 1) {
-        if (channelOptions?.facialForce === undefined) {
-          this.facialForceNext = false
+        if (started && channel === 1) {
+          if (channelOptions?.facialForce === undefined) {
+            this.facialForceNext = false
+          }
+          this.currentFacialName = name
         }
-        this.currentFacialName = name
+      } finally {
+        signal?.removeEventListener('abort', invalidateReservation)
       }
     } finally {
-      signal?.removeEventListener('abort', invalidateReservation)
+      if (uncachedDuringExport) endExportMotionLoad()
     }
   }
 

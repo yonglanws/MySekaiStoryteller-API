@@ -1,5 +1,6 @@
+import { createHash } from 'node:crypto'
 import { ILogObj, Logger } from 'tslog'
-import type { LlmSettings } from '../config'
+import type { LlmSettings, LlmStageOverride } from '../config'
 
 export interface LlmToolDefinition {
   type: 'function'
@@ -36,6 +37,16 @@ export interface ChatOptions {
   /** OpenAI 兼容 function/tool calling 工具定义 */
   tools?: LlmToolDefinition[]
   toolChoice?: 'auto' | 'none' | 'required' | { type: 'function'; function: { name: string } }
+  /**
+   * 流水线阶段名（如 cast / dialogue / emotion / direction / tts-translate）。
+   * 命中 llm.stageModels 时按阶段切换模型、思考档位与 token 上限；未命中则用全局配置。
+   */
+  stage?: string
+  /**
+   * 提示词缓存键的种子：同一次生成里各阶段共用同一段稳定前缀时传同一个值
+   * （storyWriter 传共享上下文前缀），prompt_cache_key 才会一致。
+   */
+  cacheKey?: string
 }
 
 export interface ChatUsage {
@@ -185,6 +196,10 @@ interface ChatCompletionResponse {
 export class LlmClient {
   private readonly config: LlmSettings
   private readonly logger: Logger<ILogObj>
+  private readonly responseCache = new Map<
+    string,
+    { result: ChatResult; storedAt: number; expiresAt: number }
+  >()
 
   constructor(config: LlmSettings, logger: Logger<ILogObj>) {
     this.config = config
@@ -197,16 +212,39 @@ export class LlmClient {
 
   /** 主模型 + 备用模型去重后的请求链；model 为空或重复时自动剔除 */
   get modelChain(): string[] {
+    return this.chainFor()
+  }
+
+  /** 阶段覆盖：精确阶段名优先，其次 '*' 通配；都没有则返回 null（用全局配置） */
+  private stageOverride(stage?: string): LlmStageOverride | null {
+    if (!stage) return null
+    const table = this.config.stageModels ?? {}
+    return table[stage] ?? table['*'] ?? null
+  }
+
+  /** 指定阶段的模型链：阶段模型优先，其后接全局 fallbackModels（阶段自带 fallbackModels 追加在最前） */
+  chainFor(stage?: string): string[] {
+    const override = this.stageOverride(stage)
+    const entries = [
+      override?.model ?? this.config.model,
+      ...(override?.fallbackModels ?? []),
+      ...(this.config.fallbackModels ?? [])
+    ]
     const seen = new Set<string>()
     const chain: string[] = []
-    for (const entry of [this.config.model, ...(this.config.fallbackModels ?? [])]) {
-      const name = entry.trim()
+    for (const entry of entries) {
+      const name = (entry ?? '').trim()
       if (name && !seen.has(name)) {
         seen.add(name)
         chain.push(name)
       }
     }
     return chain
+  }
+
+  /** 阶段覆盖表（/health 透传用，只回阶段名，不回密钥类字段） */
+  get stageNames(): string[] {
+    return Object.keys(this.config.stageModels ?? {})
   }
 
   get enabled(): boolean {
@@ -217,10 +255,29 @@ export class LlmClient {
     return (process.env[this.config.apiKeyEnv] ?? '').trim()
   }
 
-  /** 全局 extraBody 叠加 modelExtraBody 中该模型的覆盖（浅合并，同名键以按模型配置为准） */
-  private extraBodyFor(model: string): Record<string, unknown> {
-    const overrides = this.config.modelExtraBody?.[model]
-    return overrides ? { ...this.config.extraBody, ...overrides } : this.config.extraBody
+  /**
+   * 全局 extraBody 叠加 modelExtraBody 中该模型的覆盖，再叠加阶段覆盖（优先级：阶段 > 按模型 > 全局）。
+   */
+  private extraBodyFor(model: string, stage?: string): Record<string, unknown> {
+    const modelOverrides = this.config.modelExtraBody?.[model]
+    const stageOverrides = this.stageOverride(stage)?.extraBody
+    return {
+      ...this.config.extraBody,
+      ...(modelOverrides ?? {}),
+      ...(stageOverrides ?? {})
+    }
+  }
+
+  /** 稳定的提示词前缀指纹：同一次生成里各阶段共用同一 system 前缀时指纹一致，用于 prompt_cache_key */
+  private stablePrefixKey(messages: ChatMessage[], cacheKey?: string): string {
+    const head =
+      cacheKey && cacheKey.length > 0
+        ? cacheKey
+        : messages
+            .slice(0, 2)
+            .map((message) => `${message.role}:${(message.content ?? '').slice(0, 4000)}`)
+            .join('\n')
+    return createHash('sha1').update(head).digest('hex').slice(0, 32)
   }
 
   /**
@@ -233,11 +290,50 @@ export class LlmClient {
     }
     if (messages.length === 0) throw new LlmError('LLM messages are empty', null, false)
 
-    const chain = this.modelChain
+    const cache = this.config.responseCache
+    const cacheKey =
+      cache?.enabled === true
+        ? createHash('sha1')
+            .update(
+              JSON.stringify({
+                chain: this.chainFor(options.stage),
+                stage: options.stage ?? '',
+                messages,
+                temperature: options.temperature ?? null,
+                maxTokens: options.maxTokens ?? null,
+                json: options.json === true
+              })
+            )
+            .digest('hex')
+        : null
+    if (cacheKey) {
+      const hit = this.responseCache.get(cacheKey)
+      if (hit && hit.expiresAt > Date.now()) {
+        this.logger.info(
+          `[AI] 阶段 ${options.stage ?? '-'} 命中响应缓存（${hit.result.model}，${Date.now() - hit.storedAt}ms 前写入）`
+        )
+        return { ...hit.result, latencyMs: 0 }
+      }
+      if (hit) this.responseCache.delete(cacheKey)
+    }
+
+    const chain = this.chainFor(options.stage)
     let lastError: LlmError | null = null
     for (let index = 0; index < chain.length; index++) {
       try {
-        return await this.chatWithModel(chain[index], messages, options)
+        const result = await this.chatWithModel(chain[index], messages, options)
+        if (cacheKey && cache) {
+          if (this.responseCache.size >= cache.maxEntries) {
+            const oldest = this.responseCache.keys().next().value
+            if (oldest) this.responseCache.delete(oldest)
+          }
+          this.responseCache.set(cacheKey, {
+            result,
+            storedAt: Date.now(),
+            expiresAt: Date.now() + cache.ttlMs
+          })
+        }
+        return result
       } catch (error) {
         const candidate =
           error instanceof LlmError
@@ -279,10 +375,27 @@ export class LlmClient {
 
       try {
         const hasTools = Boolean(options.tools && options.tools.length > 0)
-        const serializedMessages = messages.map((message) => {
+        const stageOverride = this.stageOverride(options.stage)
+        const stageMaxTokens = stageOverride?.maxTokens ?? this.config.maxTokens
+        const maxTokens = options.maxTokens ?? stageMaxTokens
+        const promptCache = this.config.promptCache ?? { style: 'off' }
+        const serializedMessages = messages.map((message, index) => {
           const msg: Record<string, unknown> = {
             role: message.role,
             content: message.content ?? ''
+          }
+          // Anthropic 风格前缀缓存：把 system 拆成带 cache_control 的文本块，
+          // 各阶段共用的稳定前缀（见 storyWriter 的 sharedPrefix）就能整段命中缓存。
+          if (
+            promptCache.style === 'anthropic' &&
+            index === 0 &&
+            message.role === 'system' &&
+            typeof message.content === 'string' &&
+            message.content.length > 0
+          ) {
+            msg.content = [
+              { type: 'text', text: message.content, cache_control: { type: 'ephemeral' } }
+            ]
           }
           if (message.tool_calls?.length) msg.tool_calls = message.tool_calls
           if (message.tool_call_id) msg.tool_call_id = message.tool_call_id
@@ -290,12 +403,16 @@ export class LlmClient {
           return msg
         })
         const body: Record<string, unknown> = {
-          ...this.extraBodyFor(model),
+          ...this.extraBodyFor(model, options.stage),
           model,
           messages: serializedMessages,
-          temperature: options.temperature ?? this.config.temperature,
-          max_tokens: options.maxTokens ?? this.config.maxTokens,
+          temperature: options.temperature ?? stageOverride?.temperature ?? this.config.temperature,
+          max_tokens: maxTokens,
           stream: false
+        }
+        if (promptCache.style === 'openai') {
+          // OpenAI 兼容上游：prompt_cache_key 只影响缓存路由，不改语义。
+          body.prompt_cache_key = this.stablePrefixKey(messages, options.cacheKey)
         }
         if (hasTools) {
           body.tools = options.tools
@@ -362,7 +479,6 @@ export class LlmClient {
           } catch (error) {
             throw new LlmError(`${url}: invalid JSON response: ${String(error)}`, null, true)
           }
-          const maxTokens = options.maxTokens ?? this.config.maxTokens
           const choice = parsed.choices?.[0]
           const finishReason = choice?.finish_reason
           const rawToolCalls = choice?.message?.tool_calls

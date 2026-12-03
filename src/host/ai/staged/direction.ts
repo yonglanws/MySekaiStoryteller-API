@@ -235,15 +235,18 @@ export function buildDirectionRepairPrompt(
   dialogue: StagedDialogue,
   options: StagedPromptOptions,
   previous: unknown,
-  staging?: StagedStaging
+  staging?: StagedStaging,
+  issue?: string
 ): StagedMessages {
   const base = buildDirectionPrompt(view, plan, dialogue, options, staging)
   const raw = typeof previous === 'string' ? previous : JSON.stringify(previous)
   return {
     system: base.system,
     user: `${base.user}\n\n## 上一轮的问题
-上一轮没有给出任何可用的表演设计：lines 必须逐条引用台词稿里的 id，并且至少给出一项
-motion、facial 或 listener。动作/表情必须来自对应角色的清单。
+${
+  issue ??
+  '-上一轮没有给出任何可用的表演设计：lines 必须逐条引用台词稿里的 id，并且至少给出一项\nmotion、facial 或 listener。动作/表情必须来自对应角色的清单。'
+}
 上一轮的输出开头如下：
 ${raw.slice(0, 4000)}
 

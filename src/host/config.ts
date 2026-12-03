@@ -369,6 +369,52 @@ const LlmSchema = z.object({
    * modelExtraBody: { "mimo-v2.6-pro": { reasoning_effort: high } }
    */
   modelExtraBody: z.record(z.string(), z.record(z.string(), z.unknown())).default({}),
+  /**
+   * 按流水线阶段覆盖模型与思考档位：键为阶段名（cast / dialogue / dialogue-polish /
+   * dialogue-persona-critic / emotion / staging / direction / director-review / tts-translate 等），
+   * 也可用 '*' 作为所有阶段的通配默认；精确阶段名优先于 '*'。
+   * 阶段模型之后仍接全局 fallbackModels，所以「某阶段换快模型、失败落回兜底」开箱即用。
+   * 例：机械阶段交给快模型，创作阶段留给主模型：
+   * stageModels:
+   *   tts-translate: { model: deepseek-v4.1-flash, extraBody: { reasoning_effort: medium }, maxTokens: 8192 }
+   *   '*': { extraBody: { reasoning_effort: high } }
+   */
+  stageModels: z
+    .record(
+      z.string(),
+      z.object({
+        model: z.string().optional(),
+        fallbackModels: z.array(z.string()).default([]),
+        extraBody: z.record(z.string(), z.unknown()).default({}),
+        maxTokens: z.number().int().positive().optional(),
+        temperature: z.number().optional()
+      })
+    )
+    .default({}),
+  /**
+   * 上游提示词缓存：
+   * - off：不发任何缓存字段（默认，兼容性最好）
+   * - openai：发 prompt_cache_key（稳定前缀指纹），OpenAI 兼容上游用它做缓存路由
+   * - anthropic：把 system 拆成带 cache_control 的文本块，Anthropic 系渠道可整段命中
+   * 真正决定命中率的是「各阶段共用同一段稳定前缀」，见 storyWriter 的 sharedPrefix。
+   */
+  promptCache: z
+    .object({
+      style: z.enum(['off', 'openai', 'anthropic']).default('off')
+    })
+    .default({ style: 'off' }),
+  /**
+   * 宿主侧响应缓存（默认关闭）：完全相同的请求（模型链 + 阶段 + 消息 + 采样参数）
+   * 在 ttlMs 内直接复用上次结果。适合重试/重跑同一步骤；
+   * 想用同一 prompt 换一版剧本时必须保持关闭。
+   */
+  responseCache: z
+    .object({
+      enabled: z.boolean().default(false),
+      ttlMs: z.number().int().positive().default(600_000),
+      maxEntries: z.number().int().positive().default(64)
+    })
+    .default({ enabled: false, ttlMs: 600_000, maxEntries: 64 }),
   temperature: z.number().default(0.85),
   maxTokens: z.number().default(8192),
   timeoutMs: z.number().default(120_000),
@@ -482,6 +528,7 @@ export type RagAdaptiveSettings = z.infer<typeof RagAdaptiveSchema>
 export type RagRerankSettings = z.infer<typeof RagRerankSchema>
 export type RagSettings = z.infer<typeof RagSchema>
 export type LlmSettings = z.infer<typeof LlmSchema>
+export type LlmStageOverride = LlmSettings['stageModels'][string]
 export type AssetsSettings = z.infer<typeof AssetsSchema>
 
 export interface HostConfig {
@@ -922,6 +969,50 @@ function applyEnvOverrides(
       }
     } catch {
       // 非法 JSON 忽略，保持配置里的值
+    }
+  }
+  if (env.MSS_LLM_STAGE_MODELS) {
+    try {
+      const parsed = JSON.parse(env.MSS_LLM_STAGE_MODELS) as unknown
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const table: Record<string, LlmStageOverride> = {}
+        for (const [stage, raw] of Object.entries(parsed as Record<string, unknown>)) {
+          if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue
+          const entry = raw as Record<string, unknown>
+          const override: LlmStageOverride = {
+            fallbackModels: Array.isArray(entry.fallbackModels)
+              ? entry.fallbackModels.map((name) => String(name))
+              : [],
+            extraBody:
+              entry.extraBody && typeof entry.extraBody === 'object' && !Array.isArray(entry.extraBody)
+                ? (entry.extraBody as Record<string, unknown>)
+                : {}
+          }
+          if (typeof entry.model === 'string' && entry.model.trim()) override.model = entry.model
+          if (typeof entry.maxTokens === 'number' && Number.isFinite(entry.maxTokens)) {
+            override.maxTokens = Math.floor(entry.maxTokens)
+          }
+          if (typeof entry.temperature === 'number' && Number.isFinite(entry.temperature)) {
+            override.temperature = entry.temperature
+          }
+          table[stage] = override
+        }
+        config.llm.stageModels = table
+      }
+    } catch {
+      // 非法 JSON 忽略，保持配置里的值
+    }
+  }
+  if (env.MSS_LLM_PROMPT_CACHE) {
+    const style = env.MSS_LLM_PROMPT_CACHE.toLowerCase()
+    if (style === 'off' || style === 'openai' || style === 'anthropic') {
+      config.llm.promptCache = { style }
+    }
+  }
+  if (env.MSS_LLM_RESPONSE_CACHE !== undefined && env.MSS_LLM_RESPONSE_CACHE.trim() !== '') {
+    config.llm.responseCache = {
+      ...config.llm.responseCache,
+      enabled: parseEnvBool(env.MSS_LLM_RESPONSE_CACHE)
     }
   }
   if (env.MSS_RAG_ENABLED !== undefined) {

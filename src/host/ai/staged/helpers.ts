@@ -3,6 +3,7 @@ import type { CatalogModel } from '../../resources/resourceCatalog'
 import * as corpusExamplesMod from '../corpusExamples'
 import * as personasMod from '../personas'
 import {
+  actingPersonaPrompt,
   extractPairwiseAddressBook,
   inferUnitFromText,
   normalizePjskTerminology,
@@ -567,6 +568,64 @@ export function formatWorldviewCueBlock(ragContext?: RagRetrieveResult | null): 
     .filter(Boolean)
     .join('\n')
   return compact ? `\n## 场景与设定补充线索（仅用于核对环境/道具/氛围）\n${compact}\n` : ''
+}
+
+/**
+ * 本次生成各阶段共用的稳定上下文前缀（拼在每个阶段 system 提示词最前面）。
+ *
+ * 目的有两个：
+ * 1. **缓存命中**：上游的提示词缓存（DeepSeek 自动前缀缓存、OpenAI 自动缓存、
+ *    Anthropic cache_control）都按「从第一条消息起的连续相同前缀」命中。把场景、
+ *    选角、人设摘要与全局硬规则固定成逐字节一致的前缀，11 个阶段就能共享同一段缓存，
+ *    而不必每次重算这 1~2k token。
+ * 2. **一致性**：各阶段看到同一份选角/锚点，减少阶段之间角色名与 modelId 漂移。
+ *
+ * 只依赖选角结果与场景描述（生成过程中不再变化），因此天然稳定；
+ * 不要往里塞阶段名、时间戳或任何随机内容。
+ */
+export function buildSharedContextPrefix(
+  plan: StagedCastPlan,
+  options: { scene: string; personas: PersonaEntry[]; targetMinutes: number },
+  personaCharBudget = 420
+): string {
+  const contextText = `${options.scene}\n${plan.event}\n${plan.logline}`
+  const castLines = plan.cast
+    .map((member) => {
+      const persona = resolveMemberPersona(options.personas, member, undefined, contextText)
+      const acting = persona
+        ? truncateAtSentence(actingPersonaPrompt(persona, personaCharBudget), personaCharBudget)
+        : ''
+      return `- ${member.name}（modelId=${member.modelId}）${member.role ? ` — ${member.role}` : ''}${
+        acting ? `\n  ${acting.replace(/\n+/g, ' ')}` : ''
+      }`
+    })
+    .join('\n')
+
+  return [
+    '【本场公共上下文（所有阶段共用，不要复述、只按它执行）】',
+    `场景：${options.scene}`,
+    plan.event ? `小事件：${plan.event}` : '',
+    plan.logline ? `一句话：${plan.logline}` : '',
+    `目标成片时长：约 ${options.targetMinutes} 分钟`,
+    '出场角色（名字与 modelId 固定，禁止增删或改名）：',
+    castLines,
+    formatDirectingAnchorBlock(plan).trim(),
+    '【全局硬规则】',
+    '- 只输出 JSON 对象本身，不要 markdown 代码块或解释文字。',
+    '- 台词稿逐字引用 id，禁止改写、增删台词。',
+    '- 角色名与 modelId 必须来自上面的出场角色；动作/表情只能用对应角色的清单。',
+    '- 行号只能引用台词稿里出现过的 id，越界 id 会被直接丢弃。'
+  ]
+    .filter(Boolean)
+    .join('\n')
+}
+
+function truncateAtSentence(text: string, limit: number): string {
+  const clean = text.trim()
+  if (clean.length <= limit) return clean
+  const slice = clean.slice(0, limit)
+  const stop = Math.max(slice.lastIndexOf('。'), slice.lastIndexOf('；'), slice.lastIndexOf('\n'))
+  return (stop >= limit * 0.5 ? slice.slice(0, stop + 1) : slice).trim()
 }
 
 // ---------------------------------------------------------------------------

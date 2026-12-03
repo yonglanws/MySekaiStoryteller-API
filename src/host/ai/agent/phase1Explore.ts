@@ -265,7 +265,7 @@ export async function runPhase1Exploration(
             ]
           : nativeMessages,
         isLast
-          ? { json: true, temperature: 0.3, signal }
+          ? { json: true, temperature: 0.3, signal, stage: 'explore' }
           : { tools: definitions, toolChoice: 'auto', temperature: 0.3, signal }
       )
       agentSteps += 1
@@ -380,7 +380,7 @@ export async function runPhase1Exploration(
                 }
               ]
             : reactMessages,
-          { json: true, temperature: 0.3, signal }
+          { json: true, temperature: 0.3, signal, stage: 'explore' }
         )
         agentSteps += 1
         stages.push({
@@ -468,6 +468,9 @@ export async function runAgenticStoryGeneration(
     model: options.llm.model,
     fallbackModels: [],
     modelExtraBody: {},
+    stageModels: {},
+    promptCache: { style: 'off' as const },
+    responseCache: { enabled: false, ttlMs: 600_000, maxEntries: 64 },
     temperature: 0.85,
     maxTokens: 8192,
     timeoutMs: 120_000,

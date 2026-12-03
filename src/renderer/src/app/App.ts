@@ -926,6 +926,14 @@ export class App {
   }
 
   /**
+   * 导出期开关「顶点更新抑制」：prepareOnly 与分段快进只推进模拟、不绘制，
+   * 这些步骤里重算 Cubism 顶点缓冲是纯浪费（55 上实测整段 prepare 因此多花约 11 分钟）。
+   */
+  public setExportVertexUpdateSuppressed(suppressed: boolean): void {
+    this.layerModel?.setVertexUpdateSuppressed?.(suppressed)
+  }
+
+  /**
    * 判断当前虚拟时刻是否存在逐帧动画、口型同步、粒子/特写遮罩或可见未遮挡 Live2D 角色。
    * 只有全部静止（例如纯黑幕过渡后等待、无立绘纯字幕停留）才允许静帧跳过渲染，
    * 绝不冻结任何可见角色的眨眼、呼吸、物理摆动或口型动画。

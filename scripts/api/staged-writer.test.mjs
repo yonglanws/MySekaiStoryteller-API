@@ -427,6 +427,10 @@ test('staged pipeline runs emotion and staging concurrently before passing full 
     ...directionReply,
     lines: nineDialogue.lines.map((line, i) => ({
       id: line.id,
+      // 覆盖大多数句子，避免触发「动作密度偏低」的定向补演（本用例只验证并发顺序）
+      ...(i % 3 === 2
+        ? {}
+        : { motion: line.speaker === '瑞希' ? 'w-normal-nod01' : 'e-normal-sigh01' }),
       facial: i % 2 === 0 ? 'face_smile_01' : 'face_normal_01'
     }))
   }

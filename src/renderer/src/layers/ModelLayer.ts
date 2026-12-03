@@ -142,6 +142,19 @@ export default class ModelLayer extends BaseLayer {
     }) as AdvancedModel | undefined
   }
 
+  /**
+   * 导出期批量开关「顶点更新抑制」：prepareOnly 与分段快进只推进模拟、不绘制，
+   * 这些步骤里重算 Cubism 顶点缓冲是纯浪费（见 AdvancedModel.setVertexUpdateSuppressed）。
+   */
+  public setVertexUpdateSuppressed(suppressed: boolean): void {
+    for (const child of this.layerContainer.children) {
+      const model = child as AdvancedModel
+      if (model && typeof model.setVertexUpdateSuppressed === 'function') {
+        model.setVertexUpdateSuppressed(suppressed)
+      }
+    }
+  }
+
   /** 返回当前处于显示状态的所有模型（用于 `900000` 齐声唇型同步）。 */
   public getVisibleModels(): AdvancedModel[] {
     return this.layerContainer.children.filter((child) => {

@@ -44,7 +44,8 @@ export type {
 export {
   resolveMemberPersona,
   resolveCastPersonas,
-  formatCanonGroundingBrief
+  formatCanonGroundingBrief,
+  buildSharedContextPrefix
 } from './staged/helpers'
 export {
   buildCastPrompt,

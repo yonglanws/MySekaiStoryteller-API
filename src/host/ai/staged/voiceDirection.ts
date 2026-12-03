@@ -27,6 +27,15 @@ const VOICE_SPECIAL_SPEED_MAX = 1.18
 
 const VOICE_SPECIAL_SCENE_MAX_RATIO = 0.15
 
+/**
+ * 语音导演结果的最低覆盖率。
+ *
+ * 低于它视为「基本没给」，整场退回默认情绪；高于它就保留已有标注，
+ * 缺口由 stabilizeEmotions 按相邻句继承补齐——保住真实情绪弧光，
+ * 而不是像以前那样因为覆盖不足（或一条越界 id）把整场标注全部丢掉。
+ */
+export const VOICE_DIRECTION_MIN_COVERAGE = 0.3
+
 const clampVoiceSpeed = (value: number, special: boolean): number =>
   Math.min(
     special ? VOICE_SPECIAL_SPEED_MAX : VOICE_NORMAL_SPEED_MAX,
@@ -155,12 +164,25 @@ ${JSON.stringify(example, null, 2)}
   }
 }
 
+/**
+ * 解析模型给出的行号。
+ *
+ * 必须做边界校验：模型偶尔会写出剧本里不存在的行号（如 43 句剧本给出 `l44` / `l99`），
+ * 越界索引会让 `lines[index]` 变成 undefined，随后读 `line.content` 直接抛
+ * `Cannot read properties of undefined (reading 'content')`，整场语音导演标注被丢弃。
+ */
 const emotionIndex = (value: unknown, lines: StagedDialogueLine[]): number => {
   const text = str(value).trim()
   if (!text) return -1
+  const exact = lines.findIndex((line) => line.id === text)
+  if (exact >= 0) return exact
   const idMatch = /^l?(\d+)$/i.exec(text)
-  if (idMatch) return Number(idMatch[1]) - 1
-  return lines.findIndex((line) => line.id === text)
+  if (idMatch) {
+    const index = Number(idMatch[1]) - 1
+    if (Number.isInteger(index) && index >= 0 && index < lines.length) return index
+    return -1
+  }
+  return -1
 }
 
 function specialScenePriority(line: StagedDialogueLine, entry: StagedVoiceDirectionLine): number {
@@ -201,10 +223,12 @@ export function normalizeVoiceDirectionPlan(
 
   const result = new Map<string, StagedVoiceDirectionLine>()
   const putEntry = (
-    line: StagedDialogueLine,
+    line: StagedDialogueLine | undefined,
     item: Record<string, unknown>,
     emotion: string
   ): void => {
+    // 越界/空洞行号一律丢弃，绝不让单条脏数据把整个语音导演阶段炸掉。
+    if (!line) return
     const rawCaption = str(item.ttsCaption ?? item.caption ?? item.delivery).trim()
     const ttsCaption = sanitizeIrodoriCaption(rawCaption) || undefined
     const rawSpecialScene =
@@ -245,28 +269,39 @@ export function normalizeVoiceDirectionPlan(
   for (const item of itemsRaw) {
     if (typeof item === 'string') continue
     if (!isRecord(item)) continue
-    const rawEmotion = str(item.emotion ?? item.label ?? item.tone).trim()
-    const validEmotion = allowed.size === 0 ? rawEmotion : allowed.has(rawEmotion) ? rawEmotion : ''
-    const hasRichFields = Boolean(str(item.ttsCaption ?? item.caption ?? item.delivery).trim())
-    if (!validEmotion && !hasRichFields) continue
+    try {
+      const rawEmotion = str(item.emotion ?? item.label ?? item.tone).trim()
+      const validEmotion = allowed.size === 0 ? rawEmotion : allowed.has(rawEmotion) ? rawEmotion : ''
+      const hasRichFields = Boolean(str(item.ttsCaption ?? item.caption ?? item.delivery).trim())
+      if (!validEmotion && !hasRichFields) continue
 
-    if (item.from !== undefined || item.to !== undefined) {
-      const from = emotionIndex(item.from, dialogue.lines)
-      const to = emotionIndex(item.to, dialogue.lines)
-      if (from < 0 || to < 0 || to < from) continue
-      for (let index = from; index <= Math.min(to, dialogue.lines.length - 1); index++) {
+      if (item.from !== undefined || item.to !== undefined) {
+        const from = emotionIndex(item.from, dialogue.lines)
+        let to = emotionIndex(item.to, dialogue.lines)
+        if (from < 0) continue
+        if (to < 0) {
+          // 区间右端越界（如 to: "l999"）按「一直覆盖到最后一句」处理，而不是整段丢弃。
+          const rawTo = Number(str(item.to).trim().replace(/^l/i, ''))
+          to = Number.isFinite(rawTo) && rawTo - 1 > from ? dialogue.lines.length - 1 : -1
+        }
+        if (to < from) continue
+        for (let index = from; index <= Math.min(to, dialogue.lines.length - 1); index++) {
+          putEntry(dialogue.lines[index], item, validEmotion)
+        }
+        continue
+      }
+      const id = str(item.id ?? item.lineId ?? item.line).trim()
+      const index = emotionIndex(id, dialogue.lines)
+      if (index >= 0) {
         putEntry(dialogue.lines[index], item, validEmotion)
       }
+    } catch {
+      // 单条脏数据（形状异常/越界）只丢这一条，不影响其余标注。
       continue
-    }
-    const id = str(item.id ?? item.lineId ?? item.line).trim()
-    const index = emotionIndex(id, dialogue.lines)
-    if (index >= 0) {
-      putEntry(dialogue.lines[index], item, validEmotion)
     }
   }
 
-  if (result.size < Math.ceil(dialogue.lines.length * 0.6)) return null
+  if (result.size < Math.ceil(dialogue.lines.length * VOICE_DIRECTION_MIN_COVERAGE)) return null
 
   // 确定性限制 ttsSpecialScene 比例 <= 15%
   const maxSpecial = Math.floor(dialogue.lines.length * VOICE_SPECIAL_SCENE_MAX_RATIO)
@@ -306,7 +341,7 @@ export function normalizeEmotionPlan(
   for (const [id, entry] of voicePlan) {
     if (entry.emotion) result.set(id, entry.emotion)
   }
-  if (result.size < Math.ceil(dialogue.lines.length * 0.6)) return null
+  if (result.size < Math.ceil(dialogue.lines.length * VOICE_DIRECTION_MIN_COVERAGE)) return null
   return result
 }
 

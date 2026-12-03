@@ -298,6 +298,8 @@ async function bootstrap(): Promise<void> {
         ...(config.llm.fallbackModels.length > 0
           ? { fallbackModels: config.llm.fallbackModels }
           : {}),
+        ...(llmClient.stageNames.length > 0 ? { stageModels: llmClient.stageNames } : {}),
+        promptCache: config.llm.promptCache.style,
         ...(authed ? { baseUrl: config.llm.baseUrl } : {}),
         pipeline: config.llm.pipeline,
         agentMaxSteps: config.llm.agentMaxSteps,

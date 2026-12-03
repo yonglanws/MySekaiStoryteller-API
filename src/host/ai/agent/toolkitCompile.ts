@@ -402,7 +402,7 @@ export async function executeCompileDialogueWorkflow(
                       content: buildEmotionPrompt(plan, dialogue, stagePromptOpts).user
                     }
                   ],
-                  { json: true, temperature: 0.25, signal }
+                  { json: true, temperature: 0.25, signal, stage: 'emotion' }
                 )
                 .catch((error) => {
                   if (signal?.aborted) throw error
@@ -421,7 +421,7 @@ export async function executeCompileDialogueWorkflow(
                   content: buildStagingPrompt(view, plan, dialogue, stagePromptOpts).user
                 }
               ],
-              { json: true, signal }
+              { json: true, signal, stage: 'staging' }
             )
             .catch((error) => {
               if (signal?.aborted) throw error
@@ -460,7 +460,7 @@ export async function executeCompileDialogueWorkflow(
             { role: 'system', content: dirPrompt.system },
             { role: 'user', content: dirPrompt.user }
           ],
-          { json: true, signal }
+          { json: true, signal, stage: 'direction' }
         )
         const parsedDir = normalizeDirection(extractJson(dirRes.content), view, plan, dialogue)
         if (parsedDir.lines.length > 0) direction = parsedDir

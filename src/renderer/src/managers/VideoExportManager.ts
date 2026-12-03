@@ -1,5 +1,11 @@
 import { App } from '../app/App'
 import AnimationManager from './AnimationManager'
+import {
+  EXPORT_MOTION_LOAD_TIMEOUT_MS,
+  isExportMotionLoadPending,
+  resetExportMotionLoads,
+  waitForExportMotionLoads
+} from './video-export/ExportMotionLoadGate'
 import { Ticker } from 'pixi.js'
 import {
   ExportLogger,
@@ -75,6 +81,17 @@ export interface ExportProgress {
 
 type ProgressCallback = (progress: ExportProgress) => void
 type InternalProgressCallback = (progress: ExtendedExportProgress) => void
+
+/**
+ * 导出停滞守卫：帧泵连续这么久无任何故事步/帧进展就显式失败。
+ * 所有已知的无界等待（动作加载、TTS 就绪、阶段信令）都比它短，走到这里
+ * 说明出现了未知卡点——宁可让任务失败重试，也不允许永久空转堵死队列。
+ */
+const EXPORT_STALL_LIMIT_MS = 300_000
+/** 单条台词 TTS 就绪等待上限；超时按无语音继续（wav 已生成但页面没收到就绪信号的竞态）。 */
+const EXPORT_TTS_READY_TIMEOUT_MS = 120_000
+/** 舞台就绪信令上限；超时后放行进入帧泵，由停滞守卫兜底。 */
+const EXPORT_STAGE_READY_TIMEOUT_MS = 120_000
 
 interface TalkSnippetLike {
   content: string
@@ -1046,6 +1063,14 @@ export default class VideoExportManager {
     let pumpPaused = false
     let pumpDone = false
     let pumpResumeResolve: (() => void) | null = null
+    // 片段循环每次 await 都会把控制权交回帧泵。准备阶段每帧都让出宏任务，
+    // 帧泵会在片段还没记下起点时把虚拟时钟往前推，音轨就按这个晚了的起点放，
+    // 画面仍按计划帧截。只有片段循环自己在跑时才允许推进。
+    let snippetDrivesClock = false
+    // 渲染池会复用页面：上一单取消/异常遗留的悬挂加载计数不能污染本轮帧泵，
+    // 否则本单会在第一帧前就永远等一个永远不会归零的动作加载。
+    resetExportMotionLoads()
+    this.logger.info('msst-clock-gate installed')
     const setPumpPaused = (paused: boolean): void => {
       pumpPaused = paused
       if (!paused && pumpResumeResolve) {
@@ -1055,13 +1080,38 @@ export default class VideoExportManager {
       }
     }
     const waitPumpResumed = (): Promise<void> =>
-      new Promise<void>((resolve) => {
-        if (!pumpPaused || pumpDone || this.isAborted) {
+      new Promise<void>((resolve, reject) => {
+        if ((!pumpPaused && snippetDrivesClock) || pumpDone || this.isAborted) {
           resolve()
           return
         }
-        pumpResumeResolve = resolve
+        // 片段循环若在放行前挂死（任何未覆盖的 await），泵不能无限等：
+        // 到点以明确错误中止导出，避免整单永久空转。
+        const timer = setTimeout(() => {
+          pumpResumeResolve = null
+          reject(
+            new Error(
+              `[Export] 帧泵等待片段循环放行超过 ${EXPORT_STALL_LIMIT_MS / 1000}s——导出已中止，请重试`
+            )
+          )
+        }, EXPORT_STALL_LIMIT_MS)
+        pumpResumeResolve = () => {
+          clearTimeout(timer)
+          resolve()
+        }
       })
+    // 片段循环在 await 之前把时钟交给帧泵，await 回来后立刻收回。
+    // 两次调用之间帧泵只能把已经记下的起点推到计划时刻，不能再往前空转。
+    const runWhileDrivingClock = async (step: () => Promise<void>): Promise<void> => {
+      snippetDrivesClock = true
+      setPumpPaused(false)
+      try {
+        await step()
+      } finally {
+        snippetDrivesClock = false
+        setPumpPaused(true)
+      }
+    }
 
     // 帧 0 允许在第一个片段应用之前渲染：参考成片的前 10 帧本来就是 PlayCore 预热
     // （开场黑幕/空舞台）。帧泵只等舞台初始化（开场黑幕已挂上）就放行，不再等片段开工。
@@ -1080,6 +1130,8 @@ export default class VideoExportManager {
       markStageReady()
       animationSteps.resetExportStepHandlers?.()
       animationSteps.setExportStepDriver?.(false)
+      resetExportMotionLoads()
+      snippetDrivesClock = true
       setPumpPaused(false)
       pumpDone = true
     }
@@ -1139,9 +1191,23 @@ export default class VideoExportManager {
     }
 
     let skippedStaticFrames = 0
+    /** 帧泵最近一次真实进展（通过门检查、推进了故事步）的时刻；停滞守卫据此判死。 */
+    let lastProgressAtMs = virtualClock.realTimeMs()
     const framePump = (async (): Promise<void> => {
       try {
-        await stageReady
+        // 舞台就绪信令丢失（页面侧初始化异常）时不能无限等：超时放行进入帧泵，
+        // 由停滞守卫在 EXPORT_STALL_LIMIT_MS 内显式失败。
+        await Promise.race([
+          stageReady,
+          new Promise<void>((resolve) =>
+            setTimeout(() => {
+              this.logger.warn(
+                `[Export] 舞台就绪等待超过 ${EXPORT_STAGE_READY_TIMEOUT_MS / 1000}s，继续进入帧泵`
+              )
+              resolve()
+            }, EXPORT_STAGE_READY_TIMEOUT_MS)
+          )
+        ])
         let hasRenderedFrame = false
         let prevWasVisuallyActive = true
         let prevSceneSig = ''
@@ -1161,11 +1227,55 @@ export default class VideoExportManager {
         }
         while (!shouldStop()) {
           this.checkAborted()
-          if (pumpPaused && !pumpDone) {
+          const stalledForMs = virtualClock.realTimeMs() - lastProgressAtMs
+          if (stalledForMs > EXPORT_STALL_LIMIT_MS) {
+            throw new Error(
+              `[Export] 帧泵停滞 ${(stalledForMs / 1000).toFixed(0)}s 无进展` +
+                `（prepareOnly=${segmentPrepareOnly}, paused=${pumpPaused},` +
+                ` snippetDrivesClock=${snippetDrivesClock},` +
+                ` motionLoadPending=${isExportMotionLoadPending()}）——导出已中止，请重试`
+            )
+          }
+          if ((pumpPaused || !snippetDrivesClock) && !pumpDone) {
             await waitPumpResumed()
             continue
           }
+          // 准备阶段不渲染，但必须让出宏任务，否则片段循环挂上的 setTimeout
+          // 永远排不进假时钟。让出发生在步进之前：片段循环可能就在这一次让出里
+          // 收回时钟（瞬时 ChangeBgm / 换布局没有自己的计时器）。若仍先步进，
+          // 每次让出都会白走一帧，开场 4 个瞬时片段就是 8 个故事帧（133ms）。
+          const prepareOnlyFrame =
+            segmentPrepareOnly || frameIndex < startFrame || (endFrame >= 0 && frameIndex >= endFrame)
+          if (prepareOnlyFrame) {
+            await yieldMacrotask()
+            if ((pumpPaused || !snippetDrivesClock) && !pumpDone) {
+              continue
+            }
+          }
+          // 未缓存的动作文件走真实 XHR。虚拟时间在下载完成前继续走，会把等待写进
+          // 片段时间戳；准备阶段按这个时间戳混音，画面仍按计划帧数截断，音画就分开了。
+          if (isExportMotionLoadPending()) {
+            const loadWaitStart = virtualClock.realTimeMs()
+            const released = await waitForExportMotionLoads(EXPORT_MOTION_LOAD_TIMEOUT_MS)
+            ttsWaitMs += virtualClock.realTimeMs() - loadWaitStart
+            if (!released) {
+              this.logger.warn(
+                `[Export] 动作加载等待超过 ${EXPORT_MOTION_LOAD_TIMEOUT_MS / 1000}s，已强制放行帧泵；个别片段的时间戳可能失真`
+              )
+            }
+            continue
+          }
           const frameStart = virtualClock.realTimeMs()
+          lastProgressAtMs = frameStart
+
+          // 本帧是否真的要出图：prepareOnly 与分段快进只推进模拟、不绘制，
+          // 这些步骤里 Cubism 重算顶点缓冲是纯浪费，抑制掉（渲染帧之前自动恢复）。
+          const shouldRenderFrame =
+            !segmentPrepareOnly &&
+            frameIndex >= startFrame &&
+            (endFrame < 0 || frameIndex < endFrame)
+          ;(this.app as unknown as { setExportVertexUpdateSuppressed?: (v: boolean) => void })
+            .setExportVertexUpdateSuppressed?.(!shouldRenderFrame)
 
           // 成片帧 n 就是故事帧 n：先推进到 floor(n×60/fps)，再渲染该帧的模拟结果。
           // 60fps 时帧 0 在 0 个故事步之后渲染（PlayCore 预热帧也在成片里）。
@@ -1173,11 +1283,6 @@ export default class VideoExportManager {
           const baseStoryStep = videoStoryStep
           const storyTween = storyFrameTweenForVideoFrame(frameIndex, encodeFps)
           await advanceToStoryStep(baseStoryStep)
-
-          const shouldRenderFrame =
-            !segmentPrepareOnly &&
-            frameIndex >= startFrame &&
-            (endFrame < 0 || frameIndex < endFrame)
 
           if (shouldRenderFrame) {
             const localFrame = frameIndex - startFrame
@@ -1319,8 +1424,6 @@ export default class VideoExportManager {
                 }
               }
             }
-          } else {
-            await yieldMacrotask()
           }
 
           frameIndex++
@@ -1416,7 +1519,9 @@ export default class VideoExportManager {
           }
         }
         if (snippetHasPreFence(snippet)) {
-          await this.app.snippetStrategyManager?.waitForPreFence?.(snippet)
+          await runWhileDrivingClock(async () => {
+            await this.app.snippetStrategyManager?.waitForPreFence?.(snippet)
+          })
           await flushPendingTimestamps()
         }
 
@@ -1504,13 +1609,30 @@ export default class VideoExportManager {
         } else if (ttsEnabled && talkData) {
           const ttsReadyNow = concurrentPipeline.isTTSReady(i)
           if (!ttsReadyNow) {
+            snippetDrivesClock = false
             setPumpPaused(true)
           }
           const ttsWaitStart = virtualClock.realTimeMs()
+          let ttsWaitTimedOut = false
           const ttsResult =
             ttsReadyNow && typeof concurrentPipeline.getTTSResult === 'function'
               ? concurrentPipeline.getTTSResult(i)
-              : await concurrentPipeline.waitForTTSReady(i)
+              : await Promise.race([
+                  concurrentPipeline.waitForTTSReady(i),
+                  // 就绪信令丢失（竞态/页面复用）时不能无限等：按无语音继续，
+                  // 时间线回落到官方计划时长，导出保持可完成。
+                  new Promise<null>((resolve) =>
+                    setTimeout(() => {
+                      ttsWaitTimedOut = true
+                      resolve(null)
+                    }, EXPORT_TTS_READY_TIMEOUT_MS)
+                  )
+                ])
+          if (ttsWaitTimedOut) {
+            this.logger.warn(
+              `[Export] snippets[${i}] TTS 就绪等待超过 ${EXPORT_TTS_READY_TIMEOUT_MS / 1000}s，按无语音继续`
+            )
+          }
           if (!ttsReadyNow) {
             ttsWaitMs += virtualClock.realTimeMs() - ttsWaitStart
           }
@@ -1562,6 +1684,7 @@ export default class VideoExportManager {
           this.lipSync.prewarmReady(snippets, concurrentPipeline, i + 1, 3)
 
           if (pumpError) {
+            snippetDrivesClock = true
             setPumpPaused(false)
             throw pumpError
           }
@@ -1570,6 +1693,7 @@ export default class VideoExportManager {
           const needsDecodeWait =
             !this.lipSync.hasCachedEnvelope(i) && Boolean(audioEntry?.audioBuffer)
           if (needsDecodeWait && !pumpPaused) {
+            snippetDrivesClock = false
             setPumpPaused(true)
           }
           await this.lipSync.prepareForTalk(
@@ -1582,6 +1706,7 @@ export default class VideoExportManager {
             audioEntry.pcmData = decodedPcm
           }
           if (pumpPaused) {
+            snippetDrivesClock = true
             setPumpPaused(false)
           }
         } else if (isTalk && talkData) {
@@ -1651,11 +1776,6 @@ export default class VideoExportManager {
         if (isSegmentWorker && plannedDelayStartMs >= segEndTimelineMs) {
           break
         }
-        const waitForPlannedStartMs = timelineStartMs + plannedDelayStartMs - virtualClock.now()
-        if (waitForPlannedStartMs > 0.5 && !this.isAborted) {
-          await AnimationManager.delay(Math.max(0, waitForPlannedStartMs - 0.001))
-        }
-
         if (isTalk) {
           this.app.currentTalkStartedAtMs = 0
           timestampRecorder.markSnippetStart(i, snippet.type, {
@@ -1663,8 +1783,21 @@ export default class VideoExportManager {
             content: talkData?.content
           })
         }
-
         const snippetStartedAtMs = performance.now()
+        const waitForPlannedStartMs = timelineStartMs + plannedDelayStartMs - virtualClock.now()
+        this.logger.info('snippet cursor before', {
+          index: i,
+          type: snippet.type,
+          virtualMs: Math.round(snippetStartedAtMs),
+          plannedDelayStartMs: Math.round(plannedDelayStartMs),
+          waitMs: Math.round(waitForPlannedStartMs),
+          storyStep
+        })
+        if (waitForPlannedStartMs > 0.5 && !this.isAborted) {
+          await runWhileDrivingClock(() =>
+            AnimationManager.delay(Math.max(0, waitForPlannedStartMs - 0.001))
+          )
+        }
         // 启动若晚于 plan 的 delayStart，BaseSnippet 只补到 plan act 的剩余 delay，
         // 防止开场初始化/上一片段抖动把 act 整体推后。timeline 的 0 点是故事帧 10，
         // 所以这里用 timeline 坐标系（可能为负，不能 clamp 掉预热帧）。
@@ -1682,7 +1815,13 @@ export default class VideoExportManager {
           delayOverrideMs,
           actWallMs
         )
-        await snippetSetup
+        await runWhileDrivingClock(() => snippetSetup)
+        this.logger.info('snippet cursor after', {
+          index: i,
+          type: snippet.type,
+          virtualMs: Math.round(performance.now()),
+          storyStep
+        })
         const hasAsyncTaskTracker =
           typeof this.app.snippetStrategyManager?.getLastLaunchedTask === 'function'
         const launchedTask = hasAsyncTaskTracker
@@ -1735,6 +1874,7 @@ export default class VideoExportManager {
       snippetLoopDone = true
 
       if (isSegmentWorker && segmentRange) {
+        snippetDrivesClock = true
         setPumpPaused(false)
         pumpDone = true
         await framePump
@@ -1860,7 +2000,9 @@ export default class VideoExportManager {
       }
 
       // 官方 WaitAllFinished + 开场黑幕收尾 + 0.25s 停留 + 0.25s BGM/黑幕淡出。
-      await this.app.snippetStrategyManager?.settleBackgroundSnippets?.()
+      await runWhileDrivingClock(async () => {
+        await this.app.snippetStrategyManager?.settleBackgroundSnippets?.()
+      })
       await flushPendingTimestamps()
       // 开场黑幕与片尾黑幕可以并行：在这里等它会把片尾起点推迟到 0.5s，
       // 短剧本的 ending envelope 因此被多算若干帧。让帧泵继续推进即可。
@@ -1950,6 +2092,7 @@ export default class VideoExportManager {
       )
       // 先解除暂停并标记片段播放完毕，帧泵看到目标帧就停；否则收尾黑幕
       // 结束时帧泵会多拍 1 帧。
+      snippetDrivesClock = true
       setPumpPaused(false)
       pumpDone = true
 
@@ -2166,6 +2309,29 @@ export default class VideoExportManager {
           wallMs: Math.round(virtualClock.realTimeMs() - realStart),
           avgPumpFps: 0
         }
+        // prepare 阶段耗时分解：ticker.update（Live2D 模拟）/ 定时器 / 同帧续体 / 微任务冲刷 / 步进订阅
+        const stepProfile = virtualClock.takeStepProfile?.()
+        if (stepProfile) {
+          timings.steps = stepProfile.steps
+          timings.stepTickerMs = Math.round(stepProfile.tickerMs)
+          timings.stepTimerMs = Math.round(stepProfile.timerMs)
+          timings.stepAwaitMs = Math.round(stepProfile.sameFrameAwaitMs)
+          timings.stepFlushMs = Math.round(stepProfile.flushMs)
+          timings.stepOnStepMs = Math.round(stepProfile.onStepMs)
+        }
+        const vertexStats = (
+          await import('../model/AdvancedModel')
+        ).default.takeVertexUpdateStats?.()
+        if (vertexStats) {
+          timings.coreUpdateRan = vertexStats.ran
+          timings.coreUpdateSkipped = vertexStats.skipped
+        }
+        this.logger.info(
+          `[Export] prep 分解：steps=${stepProfile?.steps ?? 0} ticker=${Math.round(stepProfile?.tickerMs ?? 0)}ms ` +
+            `timer=${Math.round(stepProfile?.timerMs ?? 0)}ms await=${Math.round(stepProfile?.sameFrameAwaitMs ?? 0)}ms ` +
+            `flush=${Math.round(stepProfile?.flushMs ?? 0)}ms onStep=${Math.round(stepProfile?.onStepMs ?? 0)}ms ` +
+            `coreUpdate ran=${vertexStats?.ran ?? 0} skipped=${vertexStats?.skipped ?? 0}`
+        )
         const prepResult: ExportResult = {
           success: true,
           duration: videoDurationMs / 1000,
@@ -2339,6 +2505,8 @@ export default class VideoExportManager {
       markStageReady()
       animationSteps.resetExportStepHandlers?.()
       animationSteps.setExportStepDriver?.(false)
+      resetExportMotionLoads()
+      snippetDrivesClock = true
       setPumpPaused(false)
       pumpDone = true
       sinks.encoder?.dispose()
@@ -2350,6 +2518,13 @@ export default class VideoExportManager {
       throw error
     } finally {
       this.signal?.removeEventListener('abort', abortFastWait)
+      // 顶点更新抑制只属于导出快进；无论成功/失败/取消都必须恢复，避免空闲页面的模型永久不更新顶点。
+      try {
+        ;(this.app as unknown as { setExportVertexUpdateSuppressed?: (v: boolean) => void })
+          .setExportVertexUpdateSuppressed?.(false)
+      } catch {
+        /* app may already be destroyed */
+      }
       ;(
         this.app as unknown as {
           onTalkSpeechStart?: ((snippetIndex: number, wallMs: number) => void) | null
