@@ -2318,6 +2318,11 @@ export default class VideoExportManager {
           timings.stepAwaitMs = Math.round(stepProfile.sameFrameAwaitMs)
           timings.stepFlushMs = Math.round(stepProfile.flushMs)
           timings.stepOnStepMs = Math.round(stepProfile.onStepMs)
+          timings.stepScanMs = Math.round(stepProfile.scanMs)
+          timings.stepClockTickMs = Math.round(stepProfile.clockTickMs)
+          timings.stepCallbackMs = Math.round(stepProfile.callbackMs)
+          timings.stepTimerFires = stepProfile.timerFires
+          timings.stepMaxPendingTimers = stepProfile.maxPendingTimers
         }
         const vertexStats = (
           await import('../model/AdvancedModel')
@@ -2469,6 +2474,29 @@ export default class VideoExportManager {
         // 墙钟耗时保留在 timings，供性能排查；不再冒充 API 的 duration
         wallMs: Math.round(virtualClock.realTimeMs() - realStart),
         avgPumpFps: pumpMs > 0 ? Math.round((frameIndex / (pumpMs / 1000)) * 10) / 10 : 0
+      }
+      {
+        const stepProfile = virtualClock.takeStepProfile?.()
+        if (stepProfile) {
+          timings.steps = stepProfile.steps
+          timings.stepTickerMs = Math.round(stepProfile.tickerMs)
+          timings.stepTimerMs = Math.round(stepProfile.timerMs)
+          timings.stepAwaitMs = Math.round(stepProfile.sameFrameAwaitMs)
+          timings.stepFlushMs = Math.round(stepProfile.flushMs)
+          timings.stepOnStepMs = Math.round(stepProfile.onStepMs)
+          timings.stepScanMs = Math.round(stepProfile.scanMs)
+          timings.stepClockTickMs = Math.round(stepProfile.clockTickMs)
+          timings.stepCallbackMs = Math.round(stepProfile.callbackMs)
+          timings.stepTimerFires = stepProfile.timerFires
+          timings.stepMaxPendingTimers = stepProfile.maxPendingTimers
+          this.logger.info(
+            `[Export] 步进分解：steps=${stepProfile.steps} ticker=${Math.round(stepProfile.tickerMs)}ms ` +
+              `timer=${Math.round(stepProfile.timerMs)}ms（scan=${Math.round(stepProfile.scanMs)} ` +
+              `clockTick=${Math.round(stepProfile.clockTickMs)} callback=${Math.round(stepProfile.callbackMs)} ` +
+              `await=${Math.round(stepProfile.sameFrameAwaitMs)}）flush=${Math.round(stepProfile.flushMs)}ms ` +
+              `onStep=${Math.round(stepProfile.onStepMs)}ms fires=${stepProfile.timerFires} maxTimers=${stepProfile.maxPendingTimers}`
+          )
+        }
       }
 
       const result = {

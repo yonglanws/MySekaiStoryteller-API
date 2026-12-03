@@ -52,7 +52,12 @@ export class VirtualClockController {
     timerMs: 0,
     sameFrameAwaitMs: 0,
     flushMs: 0,
-    onStepMs: 0
+    onStepMs: 0,
+    scanMs: 0,
+    clockTickMs: 0,
+    callbackMs: 0,
+    timerFires: 0,
+    maxPendingTimers: 0
   }
 
   /** 读取并清零故事步耗时分解 */
@@ -62,6 +67,38 @@ export class VirtualClockController {
       this.stepProfile[key] = 0
     }
     return snapshot
+  }
+
+  /**
+   * 诊断：假时钟里 pending 定时器按「来源」聚合，定位是谁在往时钟里堆定时器。
+   * 55 实测 prepare 期间 pending 定时器涨到 1.2 万个，clock.tick 因此每步要 11ms。
+   */
+  private logPendingTimerSources(atStep: number): void {
+    const timers = (this.clock as unknown as { timers?: Map<number, FakeTimerEntry> } | null)
+      ?.timers
+    if (!timers) return
+    const histogram = new Map<string, number>()
+    for (const entry of timers.values()) {
+      let key = 'unknown'
+      try {
+        const fn = entry?.func as
+          | (Function & { name?: string; toString?: () => string })
+          | undefined
+        const source = String(fn?.toString?.() ?? '')
+          .replace(/\s+/g, ' ')
+          .slice(0, 110)
+        const type = (entry as unknown as { type?: string })?.type ?? 'timeout'
+        key = `${type} len=${fn?.length ?? '?'} ${fn?.name || 'anon'} :: ${source}`
+      } catch {
+        /* ignore */
+      }
+      histogram.set(key, (histogram.get(key) ?? 0) + 1)
+    }
+    const top = [...histogram.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6)
+    this.logger.warn(`[Export] 步 ${atStep} pending 定时器 ${timers.size} 个，来源 top${top.length}：`)
+    for (const [key, count] of top) {
+      this.logger.warn(`[Export]   ${count} × ${key}`)
+    }
   }
 
   constructor() {
@@ -104,6 +141,7 @@ export class VirtualClockController {
       this.wasTickerStarted = wasStarted
       this.storyStepsTaken = 0
       this.resetTickerTimebase()
+      this.logPendingTimerSources(0)
 
       // 不再 start()：Ticker 的 rAF 会按假时钟 16ms 的频率回调，破坏固定 1/60 步进。
       // 帧泵通过 advanceStorySteps() 显式驱动。
@@ -193,7 +231,13 @@ export class VirtualClockController {
       // setTimeout(500) 当场跑掉，短剧本每条瞬时片段因此多 33ms。
       // setTimeout(0) 例外。假时钟在 tick 期间把它记成 1ms，而它表达的是
       // 「这一帧的续体」；不在本帧触发的话，瞬时片段的启动会整体晚一帧。
+      const scanStart = this.realNow()
       const due = this.timersDueBy(target + 1e-6)
+      this.stepProfile.scanMs += this.realNow() - scanStart
+      const pendingTimers = clockWithHeap.timers?.size ?? 0
+      if (pendingTimers > this.stepProfile.maxPendingTimers) {
+        this.stepProfile.maxPendingTimers = pendingTimers
+      }
       const fired = new Set<number>()
       const timersStart = this.realNow()
       // 同帧续体（回调里再排的 ≤1ms 定时器）必须排空，但绝不能无限：
@@ -226,18 +270,25 @@ export class VirtualClockController {
           delayMs <= 1
             ? Math.round(entry.createdAt)
             : Math.min(target, Math.round(entry.createdAt + delayMs))
-        if (dueAt > this.clock.now) this.clock.tick(dueAt - this.clock.now)
+        if (dueAt > this.clock.now) {
+          // 这里只是把时间推到该定时器的到期时刻，定时器马上由下面的代码自己触发；
+          // clock.tick() 在 pending 定时器上万时每次都要全堆扫描，纯浪费。
+          ;(this.clock as unknown as { now: number }).now = dueAt
+        }
         clockWithHeap.timerHeap?.remove(entry)
         clockWithHeap.timers.delete(entry.id)
         // tick() 结束会清掉 duringTick。回调里的 setTimeout(0) 必须仍被记成 1ms，
         // 才算「本帧续体」；标志要在推进时刻之后再设。
         const clockState = this.clock as unknown as { duringTick: boolean }
         clockState.duringTick = true
+        const callbackStart = this.realNow()
         try {
           entry.func?.apply(null, entry.args ?? [])
         } finally {
           clockState.duringTick = false
         }
+        this.stepProfile.callbackMs += this.realNow() - callbackStart
+        this.stepProfile.timerFires += 1
         // 回调的第一层续体（Promise resolve）要在本帧内安顿。
         const awaitStart = this.realNow()
         await new Promise<void>((resolve) => {
@@ -246,7 +297,30 @@ export class VirtualClockController {
         this.stepProfile.sameFrameAwaitMs += this.realNow() - awaitStart
       }
       this.stepProfile.timerMs += this.realNow() - timersStart
-      if (this.clock.now < target) this.clock.tick(target - this.clock.now)
+      if (this.clock.now < target) {
+        // 本步到期计时器已经由上面的排空循环精确触发。此时若堆顶仍远在 target 之后，
+        // 再调 clock.tick() 只会走 fake-timers 的 firstTimerInRange：堆顶不在区间时它会
+        // 遍历整个堆（55 上 pending 定时器涨到 1.2 万，于是每步白扫 1.2 万条，全程 132s）。
+        // 堆顶未到期时直接把 now 推到 target，语义等价（sinon 自己也是直接赋值 clock.now），
+        // 只有确实有计时器落在 (now, target] 时才走 tick。
+        const heap = this.clock as unknown as {
+          timerHeap?: { peek?: () => FakeTimerEntry | undefined }
+          now: number
+        }
+        let pendingDue = false
+        try {
+          pendingDue = this.timersDueBy(target + 1e-6).some((entry) => !fired.has(entry.id))
+        } catch {
+          pendingDue = true
+        }
+        if (!pendingDue) {
+          heap.now = target
+        } else {
+          const tickStart = this.realNow()
+          this.clock.tick(target - this.clock.now)
+          this.stepProfile.clockTickMs += this.realNow() - tickStart
+        }
+      }
       const now = this.clock.now
       ticker.lastTime = now - (target - Math.round(startNow))
       const tickerStart = this.realNow()
@@ -256,6 +330,9 @@ export class VirtualClockController {
       const stepChanged = onStep?.(now)
       this.stepProfile.onStepMs += this.realNow() - onStepStart
       this.stepProfile.steps += 1
+      if (this.storyStepsTaken === 64 || this.storyStepsTaken === 512 || this.storyStepsTaken === 4096) {
+        this.logPendingTimerSources(this.storyStepsTaken)
+      }
       // 仅在本步有计时器触发或动画完成（或旧调用方未返回布尔值）时冲刷深层微任务链；
       // handler.resolve() 之后还有 runSnippet/finally/.then 多层续体，LayoutClear 串
       // delay→hide→move，64 次微任务可确保结束时间落在同一故事帧（0ms 漂移）。
