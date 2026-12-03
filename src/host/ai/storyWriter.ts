@@ -1497,9 +1497,11 @@ export class StoryWriter {
     // 终审是整条流水线里最贵的一步之一（实测常比 direction 本身还慢）。
     // 成稿已经满足动作密度、情绪覆盖且校验无告警时跳过；显式传 directorReview 仍可强制执行。
     const storyWarnings = validated.warnings ?? []
+    // 门槛与 direction-density 对齐（0.45）：密度只是略低于官方基线时先走便宜的定向补演，
+    // 不去付 one-shot 终审那 3~4 分钟；成稿有校验告警或近乎站桩时才需要终审。
     const reviewNeeded =
       storyWarnings.length > 0 ||
-      motionCoverage(direction) < 0.6 ||
+      motionCoverage(direction) < 0.45 ||
       validated.story.snippets.filter((s) => s.type === 'Talk').length === 0
     const shouldRunDirectorReview =
       options.directorReview ??
