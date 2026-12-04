@@ -787,28 +787,38 @@ export function lintDialogueFidelity(
       const zh = rule.zh?.trim()
       const to = rule.to?.trim()
       const from = rule.from?.trim()
-      if (!from || !to || !zh || zh === to) continue
+      // 约定称呼恰好就是名字的规则也要跑：同姓亲属之间用姓氏称呼（「天马」「日野森」）同样算误称
+      if (!from || !to || !zh) continue
       const member = cast.find((entry) => entry.name === to || entry.fullName === to)
       const toShort = member?.name ?? to
       const toFull = member?.fullName ?? to
       const familyName = member ? member.fullName.replace(member.name, '').trim() : ''
-      if (zh === toShort) continue
+      // 同姓亲属共用的姓氏：只有后面不接「家/兄妹/父母」这类家族词时才算在称呼这个人
+      const familyAsAddress =
+        familyName.length >= 2
+          ? new RegExp(
+              `${familyName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?!家|一|兄|姐|弟|妹|集团|父|母|爸|妈)`
+            )
+          : null
       for (const line of lines) {
         if (!matchesSpeakerName(line.speaker, from, cast)) continue
         if (line.content.includes(zh)) continue
-        if (
-          line.content.includes(toShort) ||
-          (toFull !== toShort && line.content.includes(toFull))
-        ) {
+        const wrongForm =
+          zh !== toShort && line.content.includes(toShort)
+            ? toShort
+            : toFull !== toShort && toFull !== zh && line.content.includes(toFull)
+              ? toFull
+              : ''
+        if (wrongForm) {
           issues.push({
             lineId: line.id,
             code: 'address_mismatch',
             severity: 'high',
-            message: `${from} 对 ${to} 的约定称呼为「${zh}」，句中误用了「${to}」`
+            message: `${from} 对 ${to} 的约定称呼为「${zh}」，句中误用了「${wrongForm}」`
           })
           continue
         }
-        if (familyName.length >= 2 && line.content.includes(familyName)) {
+        if (familyAsAddress?.test(line.content)) {
           issues.push({
             lineId: line.id,
             code: 'address_mismatch',

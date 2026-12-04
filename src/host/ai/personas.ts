@@ -1207,6 +1207,11 @@ function extractCallFromParen(
   isGroupSubject = false
 ): string {
   const withoutIncoming = parenContent
+    // 「从"日野森同学"改口直呼"雫"」只留改口之后的现在的叫法
+    .replace(
+      /^[^“"「]*从[“"「][^”"」]+[”"」][^“"「，,；;]*(?:改口|改叫|改成|改为|现在叫|如今叫)[^“"「，,；;]*/,
+      ''
+    )
     .replace(/[，,；;]\s*(?:她|他|对方)叫你[^，,；;]*/g, '')
     .replace(/[，,；;]\s*对(?:机器人|宁宁号)[^，,；;]*/g, '')
     .trim()
@@ -1280,6 +1285,38 @@ function tokenMatchesTarget(token: string, target: TargetLookup): boolean {
   return false
 }
 
+/**
+ * 宽松兜底里只认「由目标姓名构成」的称呼：可选 小/阿/老 + 名或姓 + 可选常见敬称。
+ * 人设行里夹着的关系叙述（「父亲东云慎英」「与宵崎奏几乎无单独交流」）、全名与光杆姓氏
+ * 都不算——全名只认显式「叫“全名”」写法，光杆姓氏在同姓亲人之间会张冠李戴。
+ */
+function isNameDerivedAddress(token: string, target: TargetLookup): boolean {
+  const t = token.trim()
+  if (!t || t.length > 10 || t === target.canonical || t === target.familyName) return false
+  const escapeRe = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const stems = [target.shortName, target.familyName, target.raw]
+    .filter((value): value is string => Boolean(value))
+    .map(escapeRe)
+  if (stems.length === 0) return false
+  return new RegExp(
+    `^(?:小|阿|老)?(?:${stems.join('|')})(?:同学|学姐|学长|先生|小姐|前辈|君|姐|哥|酱|亲|老师|队长|桑|さん|ちゃん|くん)?$`
+  ).test(t)
+}
+
+/** `Target叫"X"` 抓到的片段得像一个称呼：纯名字字符、不带「为/是」开头的谓语碎屑和叙述虚词。 */
+function plausibleCallToken(raw: string): boolean {
+  const t = raw.trim()
+  return (
+    t.length > 0 &&
+    t.length <= 10 &&
+    /^[\u4e00-\u9fffA-Za-z·～ー]+$/.test(t) &&
+    !/^(?:为|是|做|得|作|上|下|来|去|过|不|没|很|太|最|也|都|还|又|再|和|与|及|或|等|我|你)/.test(
+      t
+    ) &&
+    !/[的她了他它了也等都和与及或是在就没很太最]/.test(t)
+  )
+}
+
 function extractCallFromPersonaLines(
   persona: PersonaEntry,
   target: TargetLookup
@@ -1317,19 +1354,22 @@ function extractCallFromPersonaLines(
       if (zh) return { zh, note: paren }
     }
 
-    // 1b. 无括号直列称呼列表（如 `MEIKO小姐、未来、连、铃、流歌姐、KAITO先生`）
+    // 1b. 无括号直列称呼列表（如 `MEIKO小姐、未来、连、铃、流歌姐、KAITO先生`）；
+    //     条目主语里的全名（`日野森志步、天马咲希：…`）是在说谁，不是在叫谁
     if (pairMatches.length === 0) {
       const tokens = header.split(/[、，,]/).map((s) => cleanCallToken(s))
       for (const tok of tokens) {
-        if (tokenMatchesTarget(tok, target)) {
+        if (tokenMatchesTarget(tok, target) && isNameDerivedAddress(tok, target)) {
           return { zh: tok }
         }
       }
     }
   }
 
-  // 2. 回退从 `- 口语化` / `称呼...` 规则行提取
-  const callLines = lines.filter((l) => /称呼|人际关系|队外熟人|其他熟人|虚拟歌手/.test(l))
+  // 2. 回退从 `- 口语化` / `称呼...` / `叫“…”` 规则行提取
+  const callLines = lines.filter((l) =>
+    /称呼|人际关系|队外熟人|其他熟人|虚拟歌手|叫(?:她们|他们|她|他)?[“"「]/.test(l)
+  )
   for (const line of callLines) {
     // 显式 `Target叫"Call"`
     for (const key of target.matchKeys) {
@@ -1340,7 +1380,32 @@ function extractCallFromPersonaLines(
       ).exec(line)
       if (m?.[1]) {
         const cleaned = cleanCallToken(m[1])
-        if (cleaned && cleaned.length <= 10) return { zh: cleaned }
+        if (cleaned && plausibleCallToken(cleaned)) return { zh: cleaned }
+      }
+    }
+
+    // 行内直列 `LN称呼"星乃君""咲希君""望月君"` / `VBS称呼"小豆泽"（粉丝）"白石""彰人"（…）"冬弥"`，
+    // 括号里的备注跟着前一个称呼一起吃掉，不会被当成称呼
+    for (const list of line.matchAll(
+      /(?:叫|称呼|称为)(?:她们|他们|她|他|作|做)?((?:\s*[“"「][^”"」]{1,10}[”"」](?:\s*[（(][^）)]{0,80}[）)])?)+)/g
+    )) {
+      // 「初见曾叫"天马"」是过去叫法，不是现在的称呼
+      if (
+        /(?:曾|以前|早年|曾经|原本|起初|最初|过去|小时候|叫过|旧称)$/.test(
+          line.slice(Math.max(0, list.index - 4), list.index)
+        )
+      ) {
+        continue
+      }
+      for (const tok of [...list[1].matchAll(/[“"「]([^”"」]+)[”"」]/g)]
+        .map((m) => cleanCallToken(m[1]))
+        .filter(Boolean)) {
+        // 直列里的光杆姓氏（「MMJ称呼"花里""桐谷""雫"」）和全名（「固定连名带姓叫"桃井爱莉"」）都是真实叫法，照收；
+        // 同姓歧义交给调用方去歧
+        const listedForm = tok === target.familyName || tok === target.canonical
+        if ((listedForm || isNameDerivedAddress(tok, target)) && tokenMatchesTarget(tok, target)) {
+          return { zh: tok }
+        }
       }
     }
 
@@ -1352,27 +1417,56 @@ function extractCallFromPersonaLines(
         .map((s) => s.replace(/[（(][^）)]*[）)]/g, '').trim())
         .map((s) => cleanCallToken(s))
       for (const tok of tokens) {
-        if (tokenMatchesTarget(tok, target)) return { zh: tok }
+        if (tokenMatchesTarget(tok, target) && isNameDerivedAddress(tok, target)) {
+          return { zh: tok }
+        }
       }
     }
 
     // 括号举例子列表（如 `（望月同学、星乃同学...）` / `（“小咲希”“小穗波”...）`）
     const parenMatches = [...line.matchAll(/[（(]([^）)]+)[）)]/g)]
     for (const pm of parenMatches) {
+      const subject = (
+        line
+          .slice(0, pm.index)
+          .split(/[、，,；;：:]/)
+          .pop() ?? ''
+      )
+        .replace(/^[\s\-*•·>]+/, '')
+        .trim()
+      // 括号就挂在目标自己名下（`其他熟人：日野森雫（从"日野森同学"改口直呼"雫"）`）：按结构化条目读
+      if (subject === target.canonical || subject === target.raw || subject === target.shortName) {
+        const zh = extractCallFromParen(pm[1], target)
+        if (zh) return { zh, note: pm[1] }
+      }
+      // 括号挂在同姓另一位名下时（`天马司（…初见曾叫"天马"）`），里面的姓或姓+敬称是在叫那一位，只认带目标名的称呼
+      const sameFamilySubject =
+        subject !== target.canonical &&
+        target.familyName.length >= 2 &&
+        subject.startsWith(target.familyName)
+      const accepts = (tok: string): boolean =>
+        isNameDerivedAddress(tok, target) &&
+        tokenMatchesTarget(tok, target) &&
+        (!sameFamilySubject || (Boolean(target.shortName) && tok.includes(target.shortName)))
       const quoted = [...pm[1].matchAll(/[“"「]([^”"」]+)[”"」]/g)].map((m) => cleanCallToken(m[1]))
       for (const tok of quoted) {
-        if (tokenMatchesTarget(tok, target)) return { zh: tok }
+        if (accepts(tok)) return { zh: tok }
       }
       const tokens = pm[1].split(/[、，,]/).map((s) => cleanCallToken(s.replace(/等$/, '')))
       for (const tok of tokens) {
-        if (tokenMatchesTarget(tok, target)) return { zh: tok }
+        // 「神代先生/学长」这类并列写法只取第一种
+        const first = tok.split('/')[0].trim()
+        if (accepts(first)) return { zh: first }
         if (tok.length > 4) {
           const shortEsc = target.shortName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
           const famEsc = target.familyName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
           const m = new RegExp(
             `(?:小${shortEsc}|${famEsc}(?:同学|学姐|学长|小姐|先生|前辈)|${shortEsc}(?:前辈|学姐|学长|小姐|先生|君|姐|哥|亲)?)`
           ).exec(tok)
-          if (m?.[0] && tokenMatchesTarget(m[0], target)) return { zh: m[0] }
+          // 「…她是彰人姐姐」里抠出来的「彰人姐」不是称呼：命中的称呼之外最多容一个字的尾巴
+          if (m?.[0] && tok.length - m[0].length <= 1 && tokenMatchesTarget(m[0], target)) {
+            return { zh: m[0] }
+          }
         }
       }
     }
@@ -1438,7 +1532,22 @@ export function extractPairwiseAddressBook(
     }
   }
 
-  return rules
+  // 同姓亲属去歧：宽松步骤抓到的「姓 / 姓+敬称」如果出现在说话人对同姓另一位的结构化条目里，
+  // 说明那个词是在叫另一位（如「天马司（称呼"司"，初见曾叫"天马"）」里的「天马」不属于咲希）
+  return rules.filter((rule) => {
+    if (rule.note) return true
+    const target = lookups.find((lookup) => lookup.raw === rule.to)
+    if (!target?.familyName || !rule.zh.startsWith(target.familyName)) return true
+    return !rules.some(
+      (other) =>
+        other !== rule &&
+        other.from === rule.from &&
+        other.to !== rule.to &&
+        Boolean(other.note) &&
+        String(other.note).includes(rule.zh) &&
+        lookups.some((lookup) => lookup.raw === other.to && lookup.familyName === target.familyName)
+    )
+  })
 }
 
 export interface CharacterActingProfile {
