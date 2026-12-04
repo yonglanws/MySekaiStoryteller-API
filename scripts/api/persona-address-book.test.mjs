@@ -157,3 +157,35 @@ test('lintDialogueFidelity flags surname slips even when the agreed form is the 
     )
   )
 })
+
+test('lintDialogueFidelity flags honorifics glued onto a name the speaker is supposed to use bare', () => {
+  const report = lintDialogueFidelity(
+    {
+      title: '排演',
+      lines: [
+        { id: 'l1', speaker: '笑梦', content: '哇——司君这句，我鸡皮疙瘩都起来了！' },
+        { id: 'l2', speaker: '笑梦', content: '咲希酱来了吗？' },
+        { id: 'l3', speaker: '笑梦', content: '司，快追啊！小咲希往那边跑了。' },
+        { id: 'l4', speaker: '司', content: '公司的人说今天舞台要盘点道具。' }
+      ]
+    },
+    {
+      cast: [
+        { modelId: 1, name: '笑梦', fullName: '凤笑梦' },
+        { modelId: 2, name: '司', fullName: '天马司' },
+        { modelId: 3, name: '咲希', fullName: '天马咲希' }
+      ],
+      pairwiseAddress: [
+        { from: '笑梦', to: '司', zh: '司' },
+        { from: '笑梦', to: '咲希', zh: '小咲希' }
+      ]
+    }
+  )
+  const mismatches = report.issues.filter((issue) => issue.code === 'address_mismatch')
+  assert.deepEqual(
+    mismatches.map((issue) => issue.lineId),
+    ['l1', 'l2']
+  )
+  assert.ok(mismatches.some((issue) => issue.message.includes('句中却叫成了「司君」')))
+  assert.ok(mismatches.some((issue) => issue.message.includes('约定称呼为「小咲希」')))
+})

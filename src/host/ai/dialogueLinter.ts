@@ -800,8 +800,25 @@ export function lintDialogueFidelity(
               `${familyName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?!家|一|兄|姐|弟|妹|集团|父|母|爸|妈)`
             )
           : null
+      // 约定直呼其名时，名字后面多出来的敬称（「司君」「宁宁酱」）同样是误称
+      const namePlusHonorific =
+        zh === toShort
+          ? new RegExp(
+              `${toShort.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:君|酱|桑|亲|同学|前辈|学长|学姐|先生|小姐|老师)`
+            )
+          : null
       for (const line of lines) {
         if (!matchesSpeakerName(line.speaker, from, cast)) continue
+        const suffixed = namePlusHonorific?.exec(line.content)?.[0]
+        if (suffixed) {
+          issues.push({
+            lineId: line.id,
+            code: 'address_mismatch',
+            severity: 'high',
+            message: `${from} 对 ${to} 的约定称呼为「${zh}」，句中却叫成了「${suffixed}」`
+          })
+          continue
+        }
         if (line.content.includes(zh)) continue
         const wrongForm =
           zh !== toShort && line.content.includes(toShort)
