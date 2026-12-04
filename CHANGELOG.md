@@ -6,26 +6,24 @@
 
 ## v1.0.0-beta2（导出提速与 AI 流水线可控化）
 
-`v1.0.0-beta2` 是一次以**导出性能**与**AI 生成可控性**为主的迭代：修复了分段导出中 prepare 阶段的白屏空转（55 上 245s 成片从 20+ 分钟降到 4.6 分钟），并给 AI 编剧流水线补上按阶段配置、动作密度兜底与语音导演容错。
+`v1.0.0-beta2` 是一次以**导出性能**与**AI 生成可控性**为主的迭代：修复了分段导出中 prepare 阶段的白跑，并给 AI 编剧流水线补上按阶段配置、动作密度兜底与语音导演容错。
 
 ### 导出性能
 
-- **修复分段导出 prepare 阶段的白跑**：`VirtualClockController` 每个 1/60 故事步都会调用 `clock.tick()`，而 sinon fake-timers 在堆顶未到期时会遍历整个 `timerHeap`；导出期间 pending 定时器会涨到上万个，导致每步白扫上万条。现在排空本步到期定时器后直接推进 `clock.now`（sinon 自身的 `finalizeTick` 也是直接赋值），只在确实还有到期计时器时回退 `clock.tick`。
-  - 本地同一条 203s 剧本：prepare **260s → 0.45s**，两段并行渲染 **115s/235s → 56s/56s**（28.1/13.3 fps → 62.8/62.5 fps）。
-  - 生产（Intel UHD 630）245s 剧本：prepare **693s → 3.8s**，整单 **20+ 分钟 → 274 秒**；输出帧数与时长完全一致（7362 帧 / 245.4s），时间轴零漂移。
-- `timings` 新增故事步耗时分解（`steps` / `stepTickerMs` / `stepTimerMs` / `stepScanMs` / `stepClockTickMs` / `stepCallbackMs` / `stepTimerFires` / `stepMaxPendingTimers`），`stepMaxPendingTimers` 上千即可判定出现回退。
+- **修复分段导出 prepare 阶段的白跑**：`VirtualClockController` 每个 1/60 故事步都会调用 `clock.tick()`，而 sinon fake-timers 在堆顶未到期时会遍历整个 `timerHeap`；导出期间 pending 定时器数量会持续增长，导致每步白扫大量条目。现在排空本步到期定时器后直接推进 `clock.now`（sinon 自身的 `finalizeTick` 也是直接赋值），只在确实还有到期计时器时回退 `clock.tick`。同一剧本的 prepare 阶段耗时下降两个数量级以上，分段渲染帧率提升到接近实时，输出帧数与时长保持不变。
+- `timings` 新增故事步耗时分解（`steps` / `stepTickerMs` / `stepTimerMs` / `stepScanMs` / `stepClockTickMs` / `stepCallbackMs` / `stepTimerFires` / `stepMaxPendingTimers`），`stepMaxPendingTimers` 异常增大即可判定出现回退。
 - 导出期「顶点更新抑制」：`prepareOnly` 与分段快进只推进模拟、不绘制，抑制 Cubism 顶点重算，渲染帧之前恢复；导出结束强制复位。
 - 未缓存动作走真实 XHR 时不再推进虚拟时间（`ExportMotionLoadGate`），避免下载耗时写进片段时间戳。
 
 ### AI 编剧流水线
 
-- **修复语音导演（Stage 2.5）崩溃**：模型偶尔会写出剧本中不存在的行号（例如 43 句剧本给出 `l44`），越界索引使 `putEntry` 读到 `undefined` 并抛 `Cannot read properties of undefined (reading 'content')`，整个情绪标注阶段被丢弃、全场退回默认情绪。现在越界 id 直接丢弃、区间右端越界按「到最后一句」处理、单条脏数据只丢一条；覆盖率 ≥30% 即保留，缺口按相邻句继承，并输出带栈的诊断日志。
+- **修复语音导演（Stage 2.5）崩溃**：模型偶尔会写出剧本中不存在的行号（例如 43 句剧本给出 `l44`），越界索引会抛 `Cannot read properties of undefined (reading 'content')`，导致整个情绪标注阶段被丢弃、全场退回默认情绪。现在越界 id 直接丢弃、区间右端越界按「到最后一句」处理、单条脏数据只丢一条；覆盖率 ≥30% 即保留，缺口按相邻句继承，并输出带栈的诊断日志。
 - **新增 `llm.stageModels`（按阶段切换模型与思考档位）**：键为阶段名（`cast` / `dialogue` / `emotion` / `staging` / `direction` / `director-review` / `tts-translate` 等），支持 `'*'` 通配；每阶段可配 `model` / `fallbackModels` / `extraBody` / `maxTokens` / `temperature`，并支持 `MSS_LLM_STAGE_MODELS` 环境变量。
 - **新增 `llm.promptCache`**：`openai` 发送 `prompt_cache_key`，`anthropic` 将 system 包成带 `cache_control` 的文本块；各阶段共用逐字节一致的「共享上下文前缀」（场景 / 选角 / 人设摘要 / 导演锚点 / 全局硬规则），提升上游前缀缓存命中率并减少阶段间漂移。
 - **新增 `llm.responseCache`**（默认关闭）：完全相同的请求在 TTL 内复用结果。
 - **阶段合并与按需化**：`dialogue-polish` 与 `dialogue-persona-critic` 合并为一轮（Critic 提示词已包含 lint 问题）；`director-review` 仅在成稿有校验告警或动作密度低于阈值时执行；长剧本的 `emotion-repair`、空表演的 `direction-repair` 保持按需触发。
-- **动作密度定向补演**：`direction` 后若动作覆盖率低于 50%，只把缺动作的行（id / 说话人 / 台词 / 该角色动作清单）发给模型，只要求 `{ id, motion }`，再由 `applyDirectionDensityPatch` 确定性并回原方向——已有动作一律不动，非法动作名丢弃。实测同一剧本 `direction` 层覆盖 **19% → 100%**（17s / 5k token），成片 Talk 级动作 10% → 36%、LayoutAppear 带动作 51% → 97%、distinct 动作 18 → 37。
-- **模型配置**：默认主模型 `minimax-m4`，兜底 `deepseek-v4.1-flash`；`maxTokens` 32768、`timeoutMs` 240s，机械阶段（`tts-translate` 等）降档以节省思考 token。
+- **动作密度定向补演**：`direction` 后若动作覆盖率偏低，只把缺动作的行（id / 说话人 / 台词 / 该角色动作清单）发给模型，只要求 `{ id, motion }`，再由 `applyDirectionDensityPatch` 确定性并回原方向——已有动作一律不动，非法动作名丢弃。实测同一剧本 `direction` 层覆盖可补满，成片 Talk 级动作与 `LayoutAppear` 带动作比例显著提升，且只多花十余秒、数千 token。
+- **阶段档位建议**：创作阶段可保持高思考档，机械阶段（翻译、校验类）可降到低档并限制 `maxTokens`，在保持质量的同时减少思考 token 消耗；具体档位由部署方自行配置。
 
 ### 云端素材与模型诊断
 
@@ -35,7 +33,7 @@
 ### 其他
 
 - 版本号升级至 `1.0.0-beta.2`。
-- 单测：新增语音导演越界/脏数据、`stageModels` 路由与参数优先级、`promptCache`、`responseCache`、动作密度补演等用例；`npm run test:api` 全绿（250+）。
+- 单测：新增语音导演越界/脏数据、`stageModels` 路由与参数优先级、`promptCache`、`responseCache`、动作密度补演等用例，`npm run test:api` 全绿。
 
 ---
 
