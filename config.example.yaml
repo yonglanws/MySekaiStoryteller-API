@@ -226,6 +226,29 @@ llm:
   extraBody: {}                   # 原样并入请求体，例如 {"thinking":{"type":"disabled"}}（env: MSS_LLM_EXTRA_BODY）
   modelExtraBody: {}              # 按模型覆盖 extraBody：键为模型名，命中时浅合并、同名键以这里为准（env: MSS_LLM_MODEL_EXTRA_BODY，JSON）
                                   # 例：主模型与兜底模型思考档位不同 → {"mimo-v2.6-pro":{"reasoning_effort":"high"}}
+  # 按阶段覆盖模型与采样参数（env: MSS_LLM_STAGE_MODELS，JSON）：键为阶段名，'*' 为通配兜底；
+  # 可用阶段：cast / dialogue / dialogue-polish / dialogue-persona-critic / emotion / staging /
+  # direction / director-review / tts-translate 等。每阶段支持 model / fallbackModels /
+  # extraBody / maxTokens / temperature；未列出的阶段沿用顶层配置。
+  # 例：创作阶段高思考档、翻译与校验阶段降档限长
+  #   stageModels:
+  #     direction: { model: gpt-4.1-mini, extraBody: { reasoning_effort: high } }
+  #     tts-translate: { maxTokens: 4096, extraBody: { reasoning_effort: low } }
+  stageModels: {}
+  # 上游前缀缓存（env: MSS_LLM_PROMPT_CACHE）：
+  #   off = 不发送任何缓存字段（默认，兼容性最好）
+  #   openai = 发送 prompt_cache_key（稳定前缀指纹，OpenAI 兼容上游用它做缓存路由）
+  #   anthropic = 把 system 包成带 cache_control 的文本块，Anthropic 系渠道可整段命中
+  # 各阶段共用一段逐字节一致的共享上下文前缀（场景 / 选角 / 人设摘要 / 导演锚点 / 硬规则），
+  # 实际命中率取决于上游是否支持。
+  promptCache:
+    style: off
+  # 宿主侧响应缓存（env: MSS_LLM_RESPONSE_CACHE，布尔）：完全相同的请求（模型链 + 阶段 + 消息 +
+  # 采样参数）在 ttlMs 内直接复用上次结果；想用同一 prompt 换一版剧本时必须保持关闭。
+  responseCache:
+    enabled: false
+    ttlMs: 600000
+    maxEntries: 64
   personaDirs: [personas/pjsk]    # 角色人格目录（*.md / *.txt）；省略时默认自动加载仓库内置 personas/pjsk（58 份 PJSK 角色人格）
                                   # 追加目录如 [personas/pjsk, /path/to/custom] 可叠加并覆盖同名角色；设为 [] 或 MSS_LLM_PERSONA_DIRS=none 可禁用
                                   # （env: MSS_LLM_PERSONA_DIRS，逗号分隔；长人设自动提取核心机制/语言与风格/人际关系/核心禁忌进入对白提示词）
