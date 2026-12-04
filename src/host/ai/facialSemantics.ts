@@ -1199,12 +1199,51 @@ export interface MotionCompatibilityResult {
   reason?: string
 }
 
+/**
+ * 动作名里带「角色签名」的前缀（`m-tsukasa-lookdown01`、`m-rui-wink01`）。
+ * v1 男模动作集还有 `m-normal-*` / `m-cool-*` / `m-adult-*` / `m-special*` 这类通用风格前缀，
+ * 它们不是角色签名——不认出来会把整套 v1 男模动作（阿智、冬弥等）全部判成别人的动作。
+ */
+const CHARACTER_MOTION_PREFIXES = new Set([
+  'ichika',
+  'saki',
+  'honami',
+  'shiho',
+  'minori',
+  'haruka',
+  'airi',
+  'shizuku',
+  'kohane',
+  'akito',
+  'toya',
+  'touya',
+  'tsukasa',
+  'emu',
+  'nene',
+  'rui',
+  'kanade',
+  'mafuyu',
+  'ena',
+  'mizuki',
+  'miku',
+  'rin',
+  'len',
+  'luka',
+  'meiko',
+  'kaito'
+])
+
 export function isCharacterSignatureMotionAllowed(motion: string, modelPath?: string): boolean {
   const clean = motion.trim()
   if (!clean) return true
   const pathLower = (modelPath ?? '').toLowerCase()
   const charPrefix = /^m-([a-z]+)-/i.exec(clean)
-  if (charPrefix && pathLower && !pathLower.includes(charPrefix[1].toLowerCase())) {
+  if (
+    charPrefix &&
+    pathLower &&
+    CHARACTER_MOTION_PREFIXES.has(charPrefix[1].toLowerCase()) &&
+    !pathLower.includes(charPrefix[1].toLowerCase())
+  ) {
     return false
   }
   if (/wandahoi/i.test(clean) && pathLower && !/(?:13tsukasa|14emu|tsukasa|emu)/i.test(pathLower)) {

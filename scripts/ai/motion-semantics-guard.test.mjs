@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   inspectModelMotion,
+  isMotionAutoPickAllowed,
   isMotionCompatibleWithLine,
   isWavingOrBigTheatricalMotion,
   pickMoodMatchedMotion,
@@ -836,4 +837,34 @@ test('composer, actingHelpers, direction prompt, and directorReview enforce anti
   assert.equal(promoted, 0)
   const lint = enforceOfficialStoryInvariants(direct, view)
   assert.equal(lint.passed, true, `unexpected lint issues: ${lint.issues.join('; ')}`)
+})
+
+test('generic v1 male motion families are not mistaken for another character signature', () => {
+  const touyaSports = 'cloud/12touya_sports/12touya_sports_t02/12touya_sports_t02.model3.json'
+  const akitoSports = 'cloud/11akito_sports/11akito_sports_t03/11akito_sports_t03.model3.json'
+  const ruiUnit = 'cloud/16rui_unit_3.0_f_t04/16rui_unit_3.0_f_t04.model3.json'
+  const tsukasaUnit = 'cloud/13tsukasa_unit_3.0_f_t04/13tsukasa_unit_3.0_f_t04.model3.json'
+
+  // v1 男模共用 m-adult-* / m-cool-* / m-normal-* 通用动作集，不能因为路径里没有这个词就判成别人的动作
+  assert.equal(isMotionAutoPickAllowed('m-adult-angrynod03', touyaSports), true)
+  assert.equal(isMotionAutoPickAllowed('m-cool-lookdown01', touyaSports), true)
+  assert.equal(isMotionAutoPickAllowed('m-normal-nod01', akitoSports), true)
+  assert.equal(isMotionAutoPickAllowed('m-adult-nod01', akitoSports), true)
+  assert.deepEqual(
+    isMotionCompatibleWithLine({
+      motion: 'm-adult-nod01',
+      modelPath: touyaSports,
+      emotion: '平静',
+      content: '这个落点，比我写的更抓人。',
+      prevTense: false,
+      isListener: false
+    }),
+    { ok: true }
+  )
+
+  // 真正的角色签名动作仍然只归本人
+  assert.equal(isMotionAutoPickAllowed('m-tsukasa-glad01', touyaSports), false)
+  assert.equal(isMotionAutoPickAllowed('m-rui-wink01', tsukasaUnit), false)
+  assert.equal(isMotionAutoPickAllowed('m-rui-wink01', ruiUnit), true)
+  assert.equal(isMotionAutoPickAllowed('m-tsukasa-lookdown01', tsukasaUnit), true)
 })
