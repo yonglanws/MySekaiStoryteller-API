@@ -16,6 +16,7 @@ import {
 import { CURATED_SCENARIO_EFFECTS, normalizeScenarioEffectName } from '../scenarioCues'
 import {
   formatDialogueLineForPrompt,
+  formatLineSubtext,
   formatDirectingAnchorBlock,
   formatWorldviewCueBlock,
   isRecord,
@@ -86,7 +87,7 @@ export function buildStagingPrompt(
   const lineList = dialogue.lines
     .map(
       (line) =>
-        `- ${line.id}${line.sceneId ? `[${line.sceneId}]` : ''} ${line.speaker}：${formatDialogueLineForPrompt(line.content)}`
+        `- ${line.id}${line.sceneId ? `[${line.sceneId}]` : ''} ${line.speaker}：${formatDialogueLineForPrompt(line.content)}${formatLineSubtext(line)}`
     )
     .join('\n')
 

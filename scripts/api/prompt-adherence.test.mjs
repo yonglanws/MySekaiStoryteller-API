@@ -1,0 +1,392 @@
+/**
+ * 台词只留说出口的话 + 提示词贴合。
+ *
+ * - 每句 content 都会被角色语音念出来：括号里的内心独白、动作与旁白不能留在台词里，
+ *   心理活动改存进 inner（只给声演 / 表演阶段当潜台词），整句独白改成无声的「……」；
+ * - 省略号单调（所有人都以「……」开口）与丢失的用户指定台词要被 Linter 点名；
+ * - 复杂提示词（分镜式）按复杂度上浮成片时长，并把情节点 / 必用台词 / 风格基调带进台词阶段。
+ */
+import assert from 'node:assert/strict'
+import path from 'node:path'
+import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import {
+  findSpokenInnerMonologue,
+  lintDialogueFidelity,
+  splitSpokenContent,
+  stripStorySpokenParentheticals
+} from '../../out-host/host/ai/dialogueLinter.js'
+import { loadPersonas } from '../../out-host/host/ai/personas.js'
+import { CatalogView } from '../../out-host/host/ai/prompt.js'
+import {
+  buildDialoguePrompt,
+  buildPersonaCriticPrompt,
+  extractQuotedLines,
+  formatPromptAdherenceBlock,
+  normalizeCastPlan,
+  normalizeDialogue,
+  resolveStoryMinutes,
+  splitPromptBeats,
+  stripSpokenInnerMonologue
+} from '../../out-host/host/ai/staged.js'
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
+
+// 用户给出的复杂提示词：分镜式剧情，带两段引号台词
+const DETAILED_PROMPT =
+  '天马司和WxS众人在奇幻舞台排演剧本，剧本讲述一个哥哥非常爱自己妹妹，却因为家里都围着妹妹转而讨厌上妹妹。司在扮演哥哥的时候过分入戏，想起小时候家里都去带咲希看病，一直到半夜都没回来，只有司自己一个人的事情。不自觉就把主角哥哥带入自己，妹妹的名字带入了咲希。在说"讨厌妹妹，想让妹妹消失"的台词时说成了"我讨厌咲希，如果咲希消失就好了"，正好被咲希听到，随后咲希内心受到巨大打击情绪崩溃跑向了奇幻乐园的人群，司去追却被人群阻挡没法追上。随后司的内心也因为这件事产生了巨大打击陷入严重的自我怀疑。于是WxS众人决定分为两批，宁宁去寻找咲希，类和笑梦留下来陪司。在宁宁找到咲希后却发现咲希不是因为司的话难过，而是因为发现原来是因为自己经常生病害得所有人都忽视了司，而且在这段时间她和leo/need的其他人的关系也越来越远了。觉得一切都是自己的错，从而产生了想要消失的念头'
+
+const line = (id, speaker, content, extra = {}) => ({ id, speaker, content, ...extra })
+
+function makeView() {
+  const motions = ['m-tsukasa-nod01', 'm-tsukasa-angry01']
+  const facials = ['face_smile_01', 'face_sad_01']
+  const model = (id, name, shortName, cloudId, characterId, isDefault) => ({
+    id,
+    name,
+    shortName,
+    cloudId,
+    path: `cloud/${cloudId}/${cloudId}.model3.json`,
+    source: 'cloud',
+    characterId,
+    unit: 'Wonderlands×Showtime',
+    outfitCategory: '常服',
+    outfitLabel: '常服',
+    isDefault,
+    motions,
+    facials,
+    defaultMotion: 'm-tsukasa-nod01',
+    defaultFacial: 'face_smile_01'
+  })
+  return new CatalogView({
+    models: [
+      model(1013, '天马司', '司', '13tsukasa_unit', 13, true),
+      model(1002, '天马咲希', '咲希', '02saki_unit', 2, true),
+      model(1015, '草薙宁宁', '宁宁', '15nene_unit', 15, true)
+    ],
+    images: ['cloud/bg_d000201.webp'],
+    imageDetails: [
+      {
+        id: 'bg_d000201',
+        file: 'cloud/bg_d000201.webp',
+        name: '奇幻乐园·舞台',
+        description: '排练用的舞台',
+        source: 'cloud'
+      }
+    ],
+    voices: [],
+    bgm: ['cloud/bgm00053.mp3'],
+    bgmDetails: [{ file: 'cloud/bgm00053.mp3', name: '轻快日常', description: '日常' }]
+  })
+}
+
+test('splitSpokenContent keeps only the spoken words and collects inner monologue', () => {
+  assert.deepEqual(splitSpokenContent('我只是抓到感觉了，接着来！（……那天也是这么安静。）'), {
+    spoken: '我只是抓到感觉了，接着来！',
+    inner: ['……那天也是这么安静。']
+  })
+  assert.deepEqual(splitSpokenContent('（微笑）早上好啊。'), { spoken: '早上好啊。', inner: [] })
+  assert.deepEqual(splitSpokenContent('*叹气*算了吧。'), { spoken: '算了吧。', inner: [] })
+  assert.deepEqual(splitSpokenContent('……我不回去。'), { spoken: '……我不回去。', inner: [] })
+  assert.deepEqual(splitSpokenContent('（……刚才那句……是在说我吗？）'), { spoken: '', inner: ['……刚才那句……是在说我吗？'] })
+  assert.deepEqual(findSpokenInnerMonologue('（果然还是不行啊）怎么会。'), ['果然还是不行啊'])
+  assert.deepEqual(findSpokenInnerMonologue('（小声）怎么会。'), [], '音量提示是舞台动作，不算独白')
+  assert.deepEqual(findSpokenInnerMonologue('（心里一紧）怎么会。'), [], '神态提示同样不算独白（照样会被剥离）')
+})
+
+test('stripSpokenInnerMonologue moves inner thoughts out of spoken lines and silences whole-monologue lines', () => {
+  // 取自线上剧本的真实形态：夹在句尾的独白、整句独白、连续两句整句独白
+  const dialogue = {
+    title: '排演',
+    lines: [
+      line('l1', '司', '我只是抓到感觉了，接着来！（……那天也是这么安静。）'),
+      line('l2', '司', '（大家都带咲希去看病了，只剩我一个人。）（我弹着《小星星》，一直等到半夜。）', {
+        emotion: '伤心',
+        closeWindowAfter: true
+      }),
+      line('l3', '咲希', '（……刚才那句……是在说我吗？）'),
+      line('l4', '咲希', '（……不能让哥哥再担心了。）', { inner: '强撑' }),
+      line('l5', '司', '我讨厌咲希，如果咲希消失就好了。'),
+      line('l6', '司', '……'),
+      line('l7', '宁宁', '（挠头）我去找她。')
+    ]
+  }
+  const stripped = stripSpokenInnerMonologue(dialogue)
+  assert.equal(stripped.lines.length, 6, '同一角色连续两句无声反应并成一句')
+  assert.deepEqual(
+    stripped.lines.map((l) => l.id),
+    ['l1', 'l2', 'l3', 'l4', 'l5', 'l6'],
+    '行号重新连续'
+  )
+  assert.equal(stripped.lines[0].content, '我只是抓到感觉了，接着来！')
+  assert.equal(stripped.lines[0].inner, '……那天也是这么安静。')
+  assert.equal(stripped.lines[1].content, '……', '整句内心独白改成无声反应')
+  assert.equal(
+    stripped.lines[1].inner,
+    '大家都带咲希去看病了，只剩我一个人。；我弹着《小星星》，一直等到半夜。'
+  )
+  assert.equal(stripped.lines[1].emotion, '伤心')
+  assert.equal(stripped.lines[1].closeWindowAfter, true)
+  assert.equal(stripped.lines[2].speaker, '咲希')
+  assert.equal(stripped.lines[2].content, '……')
+  assert.equal(
+    stripped.lines[2].inner,
+    '……刚才那句……是在说我吗？；强撑；……不能让哥哥再担心了。',
+    '并入的无声句把潜台词一起带过来'
+  )
+  assert.equal(stripped.lines[3].content, '我讨厌咲希，如果咲希消失就好了。')
+  assert.equal(stripped.lines[4].content, '……', '原本就是无声句的原样保留')
+  assert.equal(stripped.lines[5].content, '我去找她。', '括号里的舞台动作直接丢弃')
+  for (const out of stripped.lines) {
+    assert.equal(findSpokenInnerMonologue(out.content).length, 0, out.content)
+  }
+})
+
+test('single-shot stories get the same treatment at the story level', () => {
+  const talk = (content) => ({ type: 'Talk', wait: true, delay: 0, data: { speaker: '司', content, modelId: 1013 } })
+  const story = {
+    models: [],
+    images: [],
+    snippets: [
+      { type: 'ChangeBgm', wait: false, delay: 0, data: { file: 'cloud/bgm00053.mp3' } },
+      talk('好！开始排练吧！（微笑）'),
+      talk('（……她其实也很在意吧。）'),
+      talk('我讨厌咲希，如果咲希消失就好了。'),
+      talk('……')
+    ]
+  }
+  assert.equal(stripStorySpokenParentheticals(story), 2)
+  assert.deepEqual(
+    story.snippets.filter((snippet) => snippet.type === 'Talk').map((snippet) => snippet.data.content),
+    ['好！开始排练吧！', '……', '我讨厌咲希，如果咲希消失就好了。', '……']
+  )
+})
+
+test('normalizeDialogue parses the inner subtext channel from object and string lines', () => {
+  const plan = normalizeCastPlan(
+    {
+      cast: [{ modelId: 1013, name: '司', role: '主演' }, { modelId: 1002, name: '咲希', role: '妹妹' }]
+    },
+    makeView(),
+    { scene: '司和咲希排练', personas: [], targetMinutes: 3 }
+  )
+  const dialogue = normalizeDialogue(
+    {
+      turns: [
+        {
+          speaker: '司',
+          lines: [
+            { content: '咲希，今天也一起练吧！', inner: '其实昨晚没睡好，怕被听出来\n想掩饰', closeWindowAfter: true },
+            '……嗯。',
+            { content: '（……好安静。）', inner: '心里发慌' }
+          ]
+        },
+        { speaker: '咲希', lines: [{ content: '好呀，哥哥。', thought: '其实有点担心' }] }
+      ]
+    },
+    plan,
+    120,
+    []
+  )
+  assert.equal(dialogue.lines[0].inner, '其实昨晚没睡好，怕被听出来 想掩饰')
+  assert.equal(dialogue.lines[0].closeWindowAfter, true)
+  assert.equal(dialogue.lines[1].inner, undefined)
+  assert.equal(dialogue.lines[2].inner, '心里发慌')
+  assert.equal(dialogue.lines[3].inner, '其实有点担心')
+})
+
+test('linter flags spoken inner monologue, ellipsis monotone and a missing user-specified quote', () => {
+  const monologue = lintDialogueFidelity({
+    title: 'x',
+    lines: [line('l1', '咲希', '……啊哈哈。'), line('l2', '咲希', '（……刚才那句……是在说我吗？）')]
+  })
+  const spoken = monologue.issues.filter((issue) => issue.code === 'inner_monologue_spoken')
+  assert.equal(spoken.length, 1)
+  assert.equal(spoken[0].lineId, 'l2')
+  assert.equal(spoken[0].severity, 'high')
+
+  // 线上实际比例：39% 的台词以省略号开头。超过三成时把超出常量的那部分逐条点名。
+  const weary = {
+    title: 'x',
+    lines: Array.from({ length: 10 }, (_, index) =>
+      line(`l${index + 1}`, '司', index < 4 ? '……等一下。' : `第${index}句台词。`)
+    )
+  }
+  const ellipsis = lintDialogueFidelity(weary).issues.filter((issue) => issue.code === 'ellipsis_overload')
+  assert.deepEqual(
+    ellipsis.map((issue) => issue.lineId),
+    ['l3', 'l4'],
+    '容忍两成，多余的逐条点名'
+  )
+  const balanced = {
+    title: 'x',
+    lines: [
+      line('l1', '司', '哈——哈哈哈！这听起来太有意思了！'),
+      line('l2', '咲希', '哥哥，小声一点啦。'),
+      line('l3', '司', '不愧是我！'),
+      line('l4', '咲希', '……真是的。'),
+      line('l5', '司', '走吧走吧！'),
+      line('l6', '咲希', '好～')
+    ]
+  }
+  assert.equal(
+    lintDialogueFidelity(balanced).issues.filter((issue) => issue.code === 'ellipsis_overload').length,
+    0
+  )
+
+  const plan = {
+    pairwiseAddress: undefined,
+    understanding: { quotedLines: ['我讨厌咲希，如果咲希消失就好了'], explicitRequests: [], canonHooks: [] }
+  }
+  const missing = lintDialogueFidelity(
+    { title: 'x', lines: [line('l1', '司', '我们重新排一遍吧。'), line('l2', '咲希', '好的。')] },
+    plan
+  )
+  assert.ok(missing.issues.some((issue) => issue.code === 'prompt_quote_missing'))
+  const present = lintDialogueFidelity(
+    {
+      title: 'x',
+      lines: [line('l1', '司', '我讨厌咲希……如果咲希消失就好了。'), line('l2', '咲希', '……')]
+    },
+    plan
+  )
+  assert.equal(present.issues.filter((issue) => issue.code === 'prompt_quote_missing').length, 0)
+})
+
+test('complex prompts lift the runtime budget and carry their beats, quotes and tone into the plan', () => {
+  assert.equal(resolveStoryMinutes(3, '写个咲希和司的日常'), 3)
+  assert.equal(resolveStoryMinutes(3, ''), 3)
+  assert.equal(resolveStoryMinutes(0.2, DETAILED_PROMPT), 0.2, '测试用的极短时长不上浮')
+  assert.equal(resolveStoryMinutes(3, DETAILED_PROMPT), 4.5, '分镜式提示词上浮到 1.5 倍封顶')
+  assert.equal(
+    resolveStoryMinutes(
+      3,
+      '写篇天马司的狂父ws同人，宁宁演女仆玛利亚，笑梦演女儿阿雅，类演黑衣人奥格，司演父亲阿尔弗雷德，司一开始真的以为是连亲生女儿不都不放过的变态，想要把女儿做成人偶，所以觉得自己演的怪怪的。'
+    ),
+    3.8,
+    '带角色分配的前提型提示词适度上浮'
+  )
+
+  assert.deepEqual(extractQuotedLines(DETAILED_PROMPT), [
+    '讨厌妹妹，想让妹妹消失',
+    '我讨厌咲希，如果咲希消失就好了'
+  ])
+  assert.deepEqual(extractQuotedLines('写个咲希和司的日常'), [])
+  const beats = splitPromptBeats('写个天马司双重人格文。搜索人设关系称呼')
+  assert.deepEqual(beats, ['写个天马司双重人格文'], '对 AI 说的元指令不算情节点')
+
+  // 模型漏抄 plotBeats / quotedLines 时用原文兜底
+  const plan = normalizeCastPlan(
+    {
+      title: '排演',
+      event: '司把哥哥代入了自己',
+      cast: [{ modelId: 1013, name: '司', role: '主演' }, { modelId: 1002, name: '咲希', role: '妹妹' }],
+      understanding: {
+        explicitRequests: ['咲希听到那句话'],
+        styleAnchor: '亲情催泪，从日常急转直下',
+        implicitSubtext: '',
+        relationshipDynamic: '',
+        emotionalArc: '',
+        canonHooks: [],
+        avoidList: []
+      }
+    },
+    makeView(),
+    { scene: DETAILED_PROMPT, personas: [], targetMinutes: 3 }
+  )
+  assert.equal(plan.understanding.styleAnchor, '亲情催泪，从日常急转直下')
+  assert.equal(plan.understanding.plotBeats.length, 8, '按原文句子切分，一条不漏')
+  assert.ok(plan.understanding.plotBeats.some((beat) => beat.includes('宁宁去寻找咲希')))
+  assert.deepEqual(plan.understanding.quotedLines, [
+    '讨厌妹妹，想让妹妹消失',
+    '我讨厌咲希，如果咲希消失就好了'
+  ])
+
+  const shortPlan = normalizeCastPlan(
+    {
+      cast: [{ modelId: 1013, name: '司', role: '主演' }],
+      understanding: { explicitRequests: ['日常'], implicitSubtext: 'x', canonHooks: [], avoidList: [] }
+    },
+    makeView(),
+    { scene: '写个咲希和司的日常', personas: [], targetMinutes: 3 }
+  )
+  assert.equal((shortPlan.understanding.plotBeats ?? []).length, 0, '一句话愿望不硬切成情节点')
+})
+
+test('dialogue and critic prompts carry the adherence checklist and forbid spoken inner monologue', () => {
+  const personas = loadPersonas({ personaDirs: [path.join(REPO_ROOT, 'personas', 'pjsk')], personas: [] })
+  const view = makeView()
+  const plan = normalizeCastPlan(
+    {
+      title: '排演',
+      event: '司把哥哥代入了自己',
+      logline: '一句台词伤了妹妹',
+      cast: [
+        { modelId: 1013, name: '司', role: '主演' },
+        { modelId: 1002, name: '咲希', role: '妹妹' }
+      ],
+      outline: ['日常', '入戏', '说错话', '追不上'],
+      understanding: {
+        explicitRequests: ['咲希听到那句话'],
+        styleAnchor: '亲情催泪，从日常急转直下',
+        plotBeats: ['排练开始，司入戏', '司把哥哥代入自己', '司说错了台词', '咲希跑走，司追不上'],
+        quotedLines: ['我讨厌咲希，如果咲希消失就好了'],
+        implicitSubtext: '',
+        relationshipDynamic: '',
+        emotionalArc: '',
+        canonHooks: [],
+        avoidList: []
+      }
+    },
+    view,
+    { scene: DETAILED_PROMPT, personas, targetMinutes: 4.5 }
+  )
+
+  const prompt = buildDialoguePrompt(view, plan, {
+    scene: DETAILED_PROMPT,
+    personas,
+    targetMinutes: 4.5
+  })
+  assert.ok(prompt.user.includes('台词只写说出口的话'))
+  assert.ok(prompt.user.includes('不要动不动就以「……」开口'))
+  assert.ok(prompt.user.includes('每个人听起来都必须是不同的真人'))
+  assert.ok(!prompt.user.includes('内心独白用全角括号'), '不再要求写括号内心独白')
+  assert.ok(!prompt.user.includes('（……其实昨晚改完后'), '示例里不再出现括号独白')
+  assert.ok(prompt.user.includes('## 提示词贴合清单'))
+  assert.ok(prompt.user.includes('风格基调：亲情催泪，从日常急转直下'))
+  assert.ok(prompt.user.includes('3. 司说错了台词'))
+  assert.ok(prompt.user.includes('必须原样出现的台词：「我讨厌咲希，如果咲希消失就好了」'))
+  assert.ok(prompt.user.includes('目标约 45 句'), '句数预算随时长上浮')
+  assert.ok(prompt.user.includes('像真人对话，不是轮流汇报心情'))
+
+  const block = formatPromptAdherenceBlock(plan, 45)
+  assert.ok(block.includes('平均每个约 11 句'))
+  assert.equal(formatPromptAdherenceBlock({ ...plan, understanding: undefined }, 45), '')
+
+  const dialogue = {
+    title: '排演',
+    lines: [
+      line('l1', '司', '咲希，今天也一起练吧！'),
+      line('l2', '咲希', '好呀，哥哥。', { inner: '其实有点担心哥哥的状态' })
+    ]
+  }
+  const critic = buildPersonaCriticPrompt(
+    plan,
+    dialogue,
+    { scene: DETAILED_PROMPT, view, personas },
+    [
+      {
+        lineId: 'l2',
+        code: 'inner_monologue_spoken',
+        severity: 'high',
+        message: '台词里夹了内心独白'
+      }
+    ]
+  )
+  assert.ok(critic.user.includes('## 用户原始需求'))
+  assert.ok(critic.user.includes(DETAILED_PROMPT.slice(0, 60)))
+  assert.ok(critic.user.includes('（潜台词：其实有点担心哥哥的状态）'))
+  assert.ok(critic.user.includes('台词只留说出口的话'))
+  assert.ok(critic.user.includes('贴合用户原始需求'))
+  assert.ok(critic.system.includes('"inner"'), 'Critic 可以顺带补潜台词')
+})

@@ -410,7 +410,7 @@ export const STORY_AGENT_TOOL_DEFINITIONS: LlmToolDefinition[] = [
     function: {
       name: 'validate_dialogue_draft',
       description:
-        '用规则质检器检查台词草稿：检测括号动作提示泄露、AI 抒情套话、结尾说教、齐整句长、称呼偏差与文本框溢出，同时允许正常括号心里话。',
+        '用规则质检器检查台词草稿：检测括号动作提示与内心独白泄露（每句都会被语音念出来）、AI 抒情套话、结尾说教、齐整句长、称呼偏差与文本框溢出。',
       parameters: {
         type: 'object',
         properties: {

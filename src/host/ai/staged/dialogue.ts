@@ -1,5 +1,12 @@
 import { selectUnitFewShotExcerpts } from '../corpusExamples'
-import type { DialogueLintIssue } from '../dialogueLinter'
+import {
+  findSpokenInnerMonologue,
+  isStageDirectionParenthetical,
+  splitSpokenContent,
+  type DialogueLintIssue
+} from '../dialogueLinter'
+
+export { splitSpokenContent } from '../dialogueLinter'
 import {
   GENERIC_PROFILE,
   dialoguePersonaPrompt,
@@ -17,10 +24,12 @@ import {
   formatDialogueLineForPrompt,
   formatDirectingAnchorBlock,
   formatPairwiseAddressBlock,
+  formatPromptAdherenceBlock,
   isRecord,
   lineBudget,
   mergePairwiseAddresses,
   num,
+  oneLine,
   packExcerptsCleanly,
   resolveMemberPersona,
   str,
@@ -140,11 +149,7 @@ export function buildDialoguePrompt(
       {
         scene: plan.scenes?.[0]?.id || 's1',
         speaker: a.name,
-        lines: [
-          '今天也……一起练吧。',
-          '我把副歌重新编了一下，\n你听听看？',
-          '（……其实昨晚改完后，一直有点没底。）'
-        ]
+        lines: ['今天也一起练吧。', '我把副歌重新编了一下，\n你听听看？']
       },
       ...(b && b.name !== a.name
         ? [
@@ -152,8 +157,11 @@ export function buildDialoguePrompt(
               speaker: b.name,
               lines: [
                 '诶，什么时候弄的？',
-                '……我看看。',
-                { content: '……先让我再听一遍。', closeWindowAfter: true }
+                {
+                  content: '先让我再听一遍。',
+                  inner: '其实有点没底，怕被听出昨晚没睡',
+                  closeWindowAfter: true
+                }
               ]
             }
           ]
@@ -163,7 +171,7 @@ export function buildDialoguePrompt(
             {
               scene: plan.scenes?.[1]?.id || 's1',
               speaker: c.name,
-              lines: [{ content: '……我刚到，你们已经在听新编曲了？', pauseBefore: 1.0 }]
+              lines: [{ content: '我刚到，你们已经在听新编曲了？', pauseBefore: 1.0 }]
             }
           ]
         : [])
@@ -172,6 +180,7 @@ export function buildDialoguePrompt(
 
   const minLines = Math.max(10, Math.round(budget * 0.92))
   const maxLines = Math.max(14, Math.round(budget * 1.2))
+  const adherenceBlock = formatPromptAdherenceBlock(plan, budget)
 
   return {
     system: [
@@ -194,10 +203,12 @@ ${outline}
 ${researchBriefBlock}${groundingBrief}${
       fewShotExcerpts ? `\n## 官方对白节奏样例（只学断句停顿，严禁照抄）\n${fewShotExcerpts}\n` : ''
     }## 写作与格式规范（目标约 ${budget} 句，范围 ${minLines}~${maxLines} 句 / ${options.targetMinutes} 分钟）
-- 中文输出，用 \`turns\`（\`speaker\` + \`lines\` 1~6 条，可带 \`scene\`/\`pauseBefore\` 1.0|1.5/\`closeWindowAfter\`）。
+- 中文输出，用 \`turns\`（\`speaker\` + \`lines\`；每条可以是字符串，或 \`{ "content": "说出口的话", "inner": "没说出口的心理" }\`，可带 \`scene\`/\`pauseBefore\` 1.0|1.5/\`closeWindowAfter\`）。
+- **台词只写说出口的话**：每一句 content 都会被该角色的语音原样念出来。**不要**在 content 里写括号内心独白、心理描写、动作、神态或旁白（\`（……好安静）\`、\`（心里一紧）\`、\`*叹气*\`、\`他转过身\` 一律禁止）。心理活动放进该行的 \`inner\`（不超过 30 字，只给配音与表演阶段当潜台词，不会显示也不会念出来）；说不出口的时刻用改口、抢话、反问来演，或用纯 \`……\` 的无声反应句（全片最多 2 句）。
+- **每个人听起来都必须是不同的真人**：句长、标点、口头禅按人设拉开差距——直球的角色用感叹号、连珠炮和招牌口头禅，毒舌的角色用反问和吐槽，温和的角色才用省略号。省略号只留给真正的停顿与欲言又止，**不要动不动就以「……」开口**；日常对话里没有人整天欲言又止。
 - 贴近官方连说节奏：1/3 单句短反应（>=${Math.max(4, Math.round(budget * 0.25))} 个），1/2 为 2~3 句自然连说，情绪最重处可用 5~6 条（最多 1 处）；平均 18~21 字，每行 <=30 字宽、最多 3 行。
-- 内心独白用全角括号 \`（……）\`（全片 3~6 句 / 10%~16%）；**严禁** \`（微笑）\`/\`*叹气*\` 等动作描写或第三人称旁白。
-- Show, Don't Tell：禁止心理咨询套话、AI 总结腔与结尾说教，允许抢话、欲言又止（……、——）与日常余韵收尾。${craftAnchors ? `\n${craftAnchors}` : ''}${termHint}
+- 像真人对话，不是轮流汇报心情：角色带着各自的目的说话，会误解、抢话、岔开话题、嘴硬、开玩笑、说一半才吐真话；情绪靠具体的话和细节透出来，不要让角色把自己的心理总结给观众听，也不要用台词交代剧情。
+- Show, Don't Tell：禁止心理咨询套话、AI 总结腔与结尾说教，允许抢话、欲言又止（……、——）与日常余韵收尾。${craftAnchors ? `\n${craftAnchors}` : ''}${adherenceBlock}${termHint}
 
 ## 输出 JSON
 ${JSON.stringify(example, null, 2)}
@@ -241,6 +252,7 @@ export function normalizeDialogue(
       closeWindowAfter?: unknown
       windowDisplayMode?: unknown
       effect?: unknown
+      inner?: unknown
     } = {}
   ): void => {
     const text = cleanText(content)
@@ -256,10 +268,13 @@ export function normalizeDialogue(
     const rawEff = str(meta.effect).trim()
     const effect =
       rawEff === 'Normal' || rawEff === 'Internal' || rawEff === 'Overlap' ? rawEff : undefined
+    // 潜台词只给声演与表演阶段看：压成一行并限长，绝不进入成片
+    const inner = oneLine(meta.inner, 60)
     lines.push({
       id: `l${lines.length + 1}`,
       speaker: member.name,
       content: text,
+      ...(inner ? { inner } : {}),
       ...(emotion ? { emotion } : {}),
       ...(sceneId ? { sceneId } : {}),
       ...(pauseBefore > 0 ? { pauseBefore } : {}),
@@ -303,7 +318,10 @@ export function normalizeDialogue(
             windowDisplayMode: isRecord(rawLine)
               ? rawLine.windowDisplayMode
               : turn.windowDisplayMode,
-            effect: isRecord(rawLine) ? rawLine.effect : turn.effect
+            effect: isRecord(rawLine) ? rawLine.effect : turn.effect,
+            inner: isRecord(rawLine)
+              ? (rawLine.inner ?? rawLine.thought ?? rawLine.subtext)
+              : turn.inner
           }
         )
       }
@@ -324,7 +342,8 @@ export function normalizeDialogue(
         pauseBefore: item.pauseBefore,
         closeWindowAfter: item.closeWindowAfter,
         windowDisplayMode: item.windowDisplayMode,
-        effect: item.effect
+        effect: item.effect,
+        inner: item.inner ?? item.thought ?? item.subtext
       })
     }
   }
@@ -450,7 +469,10 @@ export function condenseDialogue(dialogue: StagedDialogue, targetLines: number):
       lines.push({
         ...line,
         content: line.content + next.content,
-        ...(next.closeWindowAfter ? { closeWindowAfter: true } : {})
+        ...(next.closeWindowAfter ? { closeWindowAfter: true } : {}),
+        ...(line.inner || next.inner
+          ? { inner: [line.inner, next.inner].filter(Boolean).join('；') }
+          : {})
       })
       merges += 1
       index += 1
@@ -612,25 +634,37 @@ export function buildPersonaCriticPrompt(
           .join('\n')}\n`
       : ''
   const linesBlock = dialogue.lines
-    .map((line) => `- ${line.id} ${line.speaker}：${formatDialogueLineForPrompt(line.content)}`)
+    .map(
+      (line) =>
+        `- ${line.id} ${line.speaker}：${formatDialogueLineForPrompt(line.content)}${
+          line.inner ? `（潜台词：${line.inner}）` : ''
+        }`
+    )
     .join('\n')
+  const userPrompt = packExcerptsCleanly([options.scene ?? ''], 1500)
+  const adherenceBlock = formatPromptAdherenceBlock(plan, dialogue.lines.length)
 
   return {
     system: [
       '你是 Project SEKAI 重写人设审校 Critic（dialogue-persona-critic）。',
       '你的任务是逐句对照每个角色的真实重写人设（「语言与风格」「会说与绝不会说」「人际称呼」「心理模型」），找出仍然像通用 AI、OOC、称呼写错、或潜台词太直白浅薄的台词，给出精准外科替换；已经贴合人设的句子不要改动。',
-      '只输出 JSON 对象：{"critique":"简评","replacements":[{"id":"l3","content":"..."}]}；若全篇都已足够贴合人设，replacements 输出空数组 []。'
+      '同时对照用户原始需求核对贴合度：情节点有没有演到、风格有没有走样。',
+      '只输出 JSON 对象：{"critique":"简评","replacements":[{"id":"l3","content":"...","inner":"可选的潜台词"}]}；若全篇都已足够贴合人设，replacements 输出空数组 []。'
     ].join('\n'),
-    user: `${anchorBlock}${addressBlock}${speakerVoiceBlock}${issueNote}## 待审校台词稿（共 ${dialogue.lines.length} 句）
+    user: `${anchorBlock}${addressBlock}${speakerVoiceBlock}${
+      userPrompt ? `## 用户原始需求（逐条核对贴合度）\n${userPrompt}\n\n` : ''
+    }${adherenceBlock}${issueNote}## 待审校台词稿（共 ${dialogue.lines.length} 句）
 ${linesBlock}
 
 ## 审校清单
 1. 核对每句用词是否符合该角色的「语言与风格」「会说与绝不会说」（如奏禁用～/♪、真冬低平破碎留白、瑞希表面轻快暗藏闪避、优男/优等生面具边界）。
 2. 核对称呼是否严格符合「角色两两称呼表」，不得把姓氏/网名/正式称呼混用。
 3. 将直白说教或平淡应付的台词改写为更有潜台词、动作留白或真实记忆呼应的对白（禁止夹带括号动作描写；每行 <=30 字宽、最多 3 行）。
-4. 多行台词的换行统一使用 \`\\n\`，严禁用 \`/\` 或 \` / \` 表示换行。
+4. 贴合用户原始需求：每个情节点都要真的演出来（不是被角色一句话复述），顺序与因果不走样，风格基调贯穿到底，用户给出的台词原样出现；走样处按用户的版本改回。
+5. 台词只留说出口的话：内心独白不能留在 content 里（会被语音念出来）——改成说出口的话，或改成纯「……」的无声反应并把心理写进该行的 \`inner\`。省略号只留给真正的停顿，Linter 点名「以省略号开头」的句子去掉开头的「……」，改回这个角色平时的语气。
+6. 多行台词的换行统一使用 \`\\n\`，严禁用 \`/\` 或 \` / \` 表示换行。
 
-只输出 JSON 对象：{"critique":"...","replacements":[...]}`
+只输出 JSON 对象：{"critique":"...","replacements":[{"id":"...","content":"...","inner":"..."}]}`
   }
 }
 
@@ -648,7 +682,7 @@ export function applyDialoguePolish(
         ? doc.lines
         : []
 
-  const replacementMap = new Map<string, string>()
+  const replacementMap = new Map<string, { content: string; inner?: string }>()
   for (const item of list) {
     if (!isRecord(item)) continue
     const id = str(item.id ?? item.lineId).trim()
@@ -657,7 +691,9 @@ export function applyDialoguePolish(
       normalizeDialogueLineBreaks(str(item.content ?? item.text ?? item.line)).trim()
     )
     if (!content) continue
-    replacementMap.set(id, content)
+    // 润色可以顺带补潜台词；没有给 inner 时保留原有的
+    const inner = oneLine(item.inner ?? item.thought, 60)
+    replacementMap.set(id, { content, ...(inner ? { inner } : {}) })
   }
   if (replacementMap.size === 0) return dialogue
 
@@ -665,39 +701,61 @@ export function applyDialoguePolish(
     ...dialogue,
     lines: dialogue.lines.map((line) => {
       const updated = replacementMap.get(line.id)
-      return updated ? { ...line, content: updated } : line
+      return updated ? { ...line, content: updated.content, ...(updated.inner ? { inner: updated.inner } : {}) } : line
     })
   }
 }
 
-export function softenPunctuation(dialogue: StagedDialogue, targetShare = 0.55): StagedDialogue {
-  const total = dialogue.lines.length
-  if (total === 0) return dialogue
-  const hasEllipsis = (text: string): boolean => /…|\.\.\./.test(text)
-  const current = dialogue.lines.filter((line) => hasEllipsis(line.content)).length
-  const need = Math.ceil(total * targetShare) - current
-  if (need <= 0) return dialogue
+/** 整句都是内心独白时改用的无声反应句：只显示、不配音。 */
+const SILENT_REACTION = '……'
 
-  const candidates = dialogue.lines
-    .map((line, index) => ({ line, index }))
-    .filter(({ line }) => {
-      const text = line.content.trim()
-      if (!text.endsWith('。')) return false
-      if (/[！？!?]/.test(text)) return false
-      return Array.from(text).length >= 8
-    })
-  if (candidates.length === 0) return dialogue
 
-  const chosen = new Set<number>()
-  const step = Math.max(1, Math.floor(candidates.length / need))
-  for (let index = 0; index < candidates.length && chosen.size < need; index += step) {
-    chosen.add(candidates[index].index)
+/**
+ * 台词只留说出口的话（确定性兜底）：台词会被角色语音逐字念出来，
+ * 夹在里面的内心独白、动作与旁白一经念出就穿帮。
+ *
+ * - 内心独白改存进 `inner`，只给声演与表演阶段当潜台词，不显示也不配音；
+ * - 整句都是内心独白的改成无声的「……」反应句，同一角色连续两句只留一句；
+ * - 括号里的舞台动作提示直接丢弃。
+ */
+export function stripSpokenInnerMonologue(dialogue: StagedDialogue): StagedDialogue {
+  const hasSpeech = (text: string): boolean => /[\p{L}\p{N}]/u.test(text)
+  const kept: StagedDialogueLine[] = []
+
+  const pushSilent = (line: StagedDialogueLine, inner: string): void => {
+    const previous = kept[kept.length - 1]
+    if (previous && previous.speaker === line.speaker && previous.content === SILENT_REACTION) {
+      const merged = [previous.inner, inner].filter(Boolean).join('；')
+      if (merged) previous.inner = merged
+      return
+    }
+    kept.push({ ...line, content: SILENT_REACTION, ...(inner ? { inner } : {}) })
   }
-  if (chosen.size === 0) return dialogue
+
+  for (const line of dialogue.lines) {
+    const original = line.content.trim()
+    const { spoken, inner } = splitSpokenContent(original)
+    const innerText = [line.inner?.trim() ?? '', ...inner].filter(Boolean).join('；').slice(0, 80)
+    if (!hasSpeech(original)) {
+      // 原本就是「……」「——」这类无声句：原样保留（被括号包着的去掉括号）
+      kept.push(/[（()）]/.test(original) ? { ...line, content: SILENT_REACTION } : line)
+      continue
+    }
+    if (hasSpeech(spoken)) {
+      kept.push(
+        spoken === original && innerText === (line.inner ?? '')
+          ? line
+          : { ...line, content: spoken, ...(innerText ? { inner: innerText } : {}) }
+      )
+      continue
+    }
+    pushSilent(line, innerText)
+  }
+
   return {
     ...dialogue,
-    lines: dialogue.lines.map((line, index) =>
-      chosen.has(index) ? { ...line, content: line.content.replace(/。$/, '……') } : line
+    lines: kept.map((line, index) =>
+      line.id === `l${index + 1}` ? line : { ...line, id: `l${index + 1}` }
     )
   }
 }

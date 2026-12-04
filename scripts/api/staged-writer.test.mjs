@@ -34,7 +34,6 @@ import {
   normalizeDialogue,
   normalizeDirection,
   planPresence,
-  softenPunctuation,
   stabilizeEmotions
 } from '../../out-host/host/ai/staged.js'
 
@@ -1206,26 +1205,6 @@ test('staged pipeline expands a too-short dialogue once', async (t) => {
   assert.ok(talks.length >= 30, `expected >=30 talks, got ${talks.length}`)
 })
 
-test('softenPunctuation turns some full stops into ellipses without touching words', () => {
-  const dialogue = {
-    title: '',
-    lines: Array.from({ length: 10 }, (_, index) => ({
-      id: `l${index + 1}`,
-      speaker: index % 2 === 0 ? 'A' : 'B',
-      content: `这是第${index + 1}句完整的台词。`,
-      emotion: '平静'
-    }))
-  }
-  const softened = softenPunctuation(dialogue, 0.5)
-  const ellipsis = softened.lines.filter((line) => line.content.endsWith('……'))
-  assert.ok(ellipsis.length >= 5)
-  for (const line of softened.lines) {
-    assert.equal(
-      line.content.replace(/……$/, '。'),
-      dialogue.lines.find((item) => item.id === line.id).content
-    )
-  }
-})
 
 const understandingReply = {
   explicitRequests: ['瑞希把伞借给绘名'],

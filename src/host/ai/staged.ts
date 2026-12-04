@@ -45,7 +45,13 @@ export {
   resolveMemberPersona,
   resolveCastPersonas,
   formatCanonGroundingBrief,
-  buildSharedContextPrefix
+  formatLineSubtext,
+  formatPromptAdherenceBlock,
+  buildSharedContextPrefix,
+  resolveStoryMinutes,
+  estimateDialogueSeconds,
+  extractQuotedLines,
+  splitPromptBeats
 } from './staged/helpers'
 export {
   buildCastPrompt,
@@ -63,7 +69,8 @@ export {
   buildDialoguePolishPrompt,
   buildPersonaCriticPrompt,
   applyDialoguePolish,
-  softenPunctuation
+  splitSpokenContent,
+  stripSpokenInnerMonologue
 } from './staged/dialogue'
 export {
   buildEmotionPrompt,

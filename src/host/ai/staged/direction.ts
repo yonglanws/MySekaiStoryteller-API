@@ -7,6 +7,7 @@ import {
   corpusStagedApi,
   entriesOf,
   formatDialogueLineForPrompt,
+  formatLineSubtext,
   formatDirectingAnchorBlock,
   formatWorldviewCueBlock,
   isRecord,
@@ -90,7 +91,7 @@ export function buildDirectionPrompt(
       ]
         .filter(Boolean)
         .join('')
-      return `- ${line.id} ${line.speaker}${ctxTags}：${formatDialogueLineForPrompt(line.content)}`
+      return `- ${line.id} ${line.speaker}${ctxTags}：${formatDialogueLineForPrompt(line.content)}${formatLineSubtext(line)}`
     })
     .join('\n')
 
@@ -274,7 +275,7 @@ export function buildDirectionDensityPrompt(
       const line = byId.get(id)
       if (!line) return ''
       const emotion = line.emotion ? `〔${line.emotion}〕` : ''
-      return `- ${line.id} ${line.speaker}${emotion}：${formatDialogueLineForPrompt(line.content)}`
+      return `- ${line.id} ${line.speaker}${emotion}：${formatDialogueLineForPrompt(line.content)}${formatLineSubtext(line)}`
     })
     .filter(Boolean)
     .join('\n')

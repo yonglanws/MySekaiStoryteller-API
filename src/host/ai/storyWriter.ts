@@ -46,7 +46,9 @@ import {
   normalizeVoiceDirectionPlan,
   normalizeStaging,
   resolveCastPersonas,
-  softenPunctuation,
+  estimateDialogueSeconds,
+  resolveStoryMinutes,
+  stripSpokenInnerMonologue,
   type LlmPipeline,
   type StagedCastPlan,
   type StagedDialogue,
@@ -59,7 +61,7 @@ import {
 } from './staged'
 import { validateAndFixStory, type ValidationResult } from './validate'
 import { sanitizeStorySekaiBgms } from './bgmGuard'
-import { lintDialogueFidelity, repairSpokenStageDirections } from './dialogueLinter'
+import { lintDialogueFidelity, stripStorySpokenParentheticals } from './dialogueLinter'
 import {
   buildLocalizedDirectorReviewHints,
   runPhase1Exploration,
@@ -549,7 +551,11 @@ export class StoryWriter {
     personas: PersonaEntry[]
   ): Promise<GenerateStoryResult> {
     let view = initialView
-    const targetMinutes = options.targetMinutes ?? this.settings.targetMinutes
+    // 复杂提示词（情节点多、篇幅长、带指定台词）按复杂度把成片时长上浮，否则每个情节点只能分到一两句。
+    const targetMinutes = resolveStoryMinutes(
+      options.targetMinutes ?? this.settings.targetMinutes,
+      prompt
+    )
     const pipeline: LlmPipeline =
       mode === 'chat'
         ? 'single'
@@ -680,6 +686,8 @@ export class StoryWriter {
         let validated = validateAndFixStory(parsed, view, this.logger, {
           emotionLabels: this.emotionLabels
         })
+        // 一次成稿同样只留说出口的话：括号里的内心独白与动作会被角色语音念出来
+        stripStorySpokenParentheticals(validated.story)
         emitAssetsPlanned(options, extractAssetHintFromStory('single', validated.story))
         const alignedBefore = alignStoryTtsEmotionsAndCaptions(validated.story, {
           emotionLabels: this.emotionLabels
@@ -971,18 +979,19 @@ export class StoryWriter {
       )
     }
 
-    // 台词太短（模型偶尔只写十几句或总字数不够）会让整场不到 2 分钟；补一次长度重写。
+    // 台词明显撑不起目标时长（估算不足八成）才补写。
+    // 句数够、只是字数略少的稿子多半是短促的斗嘴，按字数门槛重写只会注水，还白花一轮时间。
     // 测试/调试用极短 targetMinutes 时不启用，避免和合成用例互相干扰。
     const enforceDialogueLength = targetMinutes >= 0.5
-    const minDialogueLines = Math.max(2, Math.round(targetMinutes * 10))
-    // 按 ~19 字/句的官方均值校准下限（3 分钟 >= 30 句 / 570 字），避免 34~36 句/680~740 字的优质初稿触发无效补写。
-    const minDialogueChars = Math.max(10, Math.round(targetMinutes * 190))
-    const actualDialogueChars = countDialogueChars(dialogue)
-    if (
-      enforceDialogueLength &&
-      (dialogue.lines.length < minDialogueLines || actualDialogueChars < minDialogueChars)
-    ) {
-      const requiredLines = Math.max(minDialogueLines, Math.ceil(minDialogueChars / 19))
+    const targetSeconds = targetMinutes * 60
+    const estimatedSeconds = estimateDialogueSeconds(
+      dialogue.lines.length,
+      countDialogueChars(dialogue)
+    )
+    if (enforceDialogueLength && estimatedSeconds < targetSeconds * 0.8) {
+      // 按 ~19 字/句的官方均值换算需要补到的句数与字数
+      const requiredLines = Math.max(10, Math.round(targetMinutes * 10))
+      const minDialogueChars = Math.max(10, Math.round(targetMinutes * 190))
       const expandDialogue = async (stage: string): Promise<boolean> => {
         const currentDialogue = dialogue as StagedDialogue
         const currentLines = currentDialogue.lines.length
@@ -1019,11 +1028,12 @@ export class StoryWriter {
         return false
       }
 
+      const actualDialogueChars = countDialogueChars(dialogue)
       markStageFailed(
-        `台词太短（${dialogue.lines.length} 句 / ${actualDialogueChars} 字，至少需要 ${requiredLines} 句 / ${minDialogueChars} 字）`
+        `台词太短（估算 ${Math.round(estimatedSeconds)} 秒 / 目标 ${Math.round(targetSeconds)} 秒；${dialogue.lines.length} 句 / ${actualDialogueChars} 字，至少需要约 ${requiredLines} 句 / ${minDialogueChars} 字）`
       )
       warnings.push(
-        `台词只有 ${dialogue.lines.length} 句 / ${actualDialogueChars} 字，已请求补写（至少 ${requiredLines} 句 / ${minDialogueChars} 字）`
+        `台词只有 ${dialogue.lines.length} 句 / ${actualDialogueChars} 字，已请求补写（至少约 ${requiredLines} 句 / ${minDialogueChars} 字）`
       )
       try {
         await expandDialogue('dialogue-expand')
@@ -1031,8 +1041,12 @@ export class StoryWriter {
         if (options.signal?.aborted) throw error
         details.push(`台词补写：${errorMessage(error)}`)
       }
-      // 第一次补写仍明显偏短（不到目标的 3/4）时再补一次，避免成片只有两分多钟。
-      if (countDialogueChars(dialogue) < Math.round(minDialogueChars * 0.75)) {
+      // 第一次补写后估算仍不足目标七成时再补一次，避免成片只有两分多钟。
+      const afterFirst = estimateDialogueSeconds(
+        dialogue.lines.length,
+        countDialogueChars(dialogue)
+      )
+      if (afterFirst < targetSeconds * 0.7) {
         warnings.push('补写后仍然偏短，已再补写一次')
         try {
           await expandDialogue('dialogue-expand-2')
@@ -1186,18 +1200,19 @@ export class StoryWriter {
       }
     }
 
-    // 确定性兜底清理台词中残留的括号动作描写（保留真正的心里话）
-    const cleanedDialogue: StagedDialogue = {
-      ...dialogue,
-      lines: dialogue.lines.map((line) => ({
-        ...line,
-        content: repairSpokenStageDirections(line.content)
-      }))
+    // 确定性兜底：台词只留说出口的话。括号 / 星号里的内心独白、动作与旁白都会被角色语音
+    // 念出来（「咲希：（……是在说我吗？）」会变成咲希亲口把疑问说出来），一律不留在 content 里。
+    const cleanedDialogue = stripSpokenInnerMonologue(dialogue)
+    if (cleanedDialogue.lines.length !== dialogue.lines.length) {
+      this.logger.info(
+        `[AI] 台词稿有 ${dialogue.lines.length - cleanedDialogue.lines.length} 句整句内心独白并成了无声反应`
+      )
     }
     dialogue = cleanedDialogue
 
     // ---- 2.5 语音导演（Voice Direction）与舞台调度并行 -------------------------------------------------------
-    const finalDialogue = enforceDialogueLength ? softenPunctuation(dialogue) : dialogue
+    // 不再做机械的「句号改省略号」：按比例硬凑省略号会让所有角色都成了同一种欲言又止的腔调。
+    const finalDialogue = dialogue
     const translateForTts = options.translateForTts ?? this.settings.translateForTts
     const emotionTask: Promise<Map<string, StagedVoiceDirectionLine> | null> = (async () => {
       if (this.emotionLabels.length === 0) return null

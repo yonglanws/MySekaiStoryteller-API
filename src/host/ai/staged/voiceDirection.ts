@@ -3,6 +3,7 @@ import { isGenuineCalmResolution } from '../officialLinter'
 import { actingPersonaPrompt } from '../personas'
 import {
   formatDialogueLineForPrompt,
+  formatLineSubtext,
   formatDirectingAnchorBlock,
   isRecord,
   resolveMemberPersona,
@@ -51,7 +52,10 @@ export function buildEmotionPrompt(
   const defaultEmotion = labels.includes('平静') ? '平静' : (labels[0] ?? '平静')
   const strongLabels = labels.filter((label) => label !== defaultEmotion)
   const lineLines = dialogue.lines
-    .map((line) => `- ${line.id} ${line.speaker}：${formatDialogueLineForPrompt(line.content)}`)
+    .map(
+      (line) =>
+        `- ${line.id} ${line.speaker}：${formatDialogueLineForPrompt(line.content)}${formatLineSubtext(line)}`
+    )
     .join('\n')
 
   const cast = plan.cast

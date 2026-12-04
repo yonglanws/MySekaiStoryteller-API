@@ -73,6 +73,12 @@ export interface StagedPromptUnderstanding {
   closingCallback?: string
   /** 各角色表面目的与内心隐瞒，用来驱动潜台词（可选，向后兼容） */
   characterGoals?: StagedCharacterGoal[]
+  /** 按顺序要演出来的情节点：详细提示词逐条对应用户原文，简短提示词由规划补全 */
+  plotBeats?: string[]
+  /** 提示词里用引号写出的台词，必须原样出现在台词稿里 */
+  quotedLines?: string[]
+  /** 一句话的题材与基调（恐怖 / 悬疑 / 喜剧 / 催泪……），台词与表演都按它定调 */
+  styleAnchor?: string
   canonHooks: string[]
   avoidList: string[]
 }
@@ -109,7 +115,10 @@ export interface StagedCastPlan {
 export interface StagedDialogueLine {
   id: string
   speaker: string
+  /** 说出口的话：会被该角色的语音逐字念出来，不能夹带内心独白、动作或旁白 */
   content: string
+  /** 没说出口的心理活动 / 潜台词：不显示、不配音，只供声演与表演阶段参考 */
+  inner?: string
   /** TTS 情绪标签；未配置情绪时为空 */
   emotion?: string
   /** IrodoriTTS 逐句日语表演/韵律描述（仅描述语气/呼吸/停顿/节奏，不含年龄性别底色词） */

@@ -28,6 +28,7 @@ import type {
   StagedCastPlan,
   StagedCharacterGoal,
   StagedDialogue,
+  StagedDialogueLine,
   StagedDirection,
   StagedPairwiseAddress,
   StagedStaging,
@@ -57,6 +58,10 @@ export const displayWidth = (text: string): number =>
 
 export const formatDialogueLineForPrompt = (text: string): string =>
   text.replace(/\r\n?/g, '\n').replace(/\n/g, '\\n')
+
+/** 把没说出口的潜台词附在台词后面，供声演 / 表演阶段参考（不会进入成片）。 */
+export const formatLineSubtext = (line: Pick<StagedDialogueLine, 'inner'>): string =>
+  line.inner?.trim() ? `（潜台词：${line.inner.trim()}）` : ''
 
 export const cleanText = (value: unknown): string => {
   const text = normalizePjskTerminology(
@@ -371,6 +376,65 @@ export function lineBudget(targetMinutes: number): number {
   return Math.max(10, Math.min(80, Math.round(targetMinutes * 10)))
 }
 
+// ---------------------------------------------------------------------------
+// 提示词画像：情节点 / 必用台词 / 复杂度
+// ---------------------------------------------------------------------------
+
+/** 提示词里对 AI 说的元指令（「搜索人设关系称呼」这类），不是剧情情节点。 */
+const PROMPT_META_INSTRUCTION_RE =
+  /搜索|检索|查找|查一下|参考.{0,6}(?:人设|官方|关系)|请确保|务必保证|不要\s*OOC|注意\s*OOC/i
+
+/** 把提示词按句读切成情节点；只保留有实际内容的短句。 */
+export function splitPromptBeats(text: string): string[] {
+  const out: string[] = []
+  for (const raw of String(text ?? '').split(/[。！？；;\n]/)) {
+    const beat = raw.replace(/["“”「」『』]/g, '').trim()
+    if (Array.from(beat).length < 4) continue
+    if (PROMPT_META_INSTRUCTION_RE.test(beat)) continue
+    out.push(beat)
+    if (out.length >= 12) break
+  }
+  return out
+}
+
+/** 提示词里用引号写出的台词（「」『』“”与半角双引号），需要原样出现在台词稿里。 */
+export function extractQuotedLines(text: string): string[] {
+  const out: string[] = []
+  const re = /[「『“]([^「」『』“”\n]{4,60})[」』”]|"([^"\n]{4,60})"/g
+  for (const match of String(text ?? '').matchAll(re)) {
+    const quote = (match[1] ?? match[2] ?? '').trim()
+    if (quote && !out.includes(quote)) out.push(quote)
+  }
+  return out.slice(0, 6)
+}
+
+/**
+ * 复杂提示词需要的戏比一句话愿望多：情节点多、篇幅长、带指定台词时，
+ * 把成片时长按复杂度上浮（最多 1.5 倍），否则每个情节点只能分到一两句、全部演成提纲。
+ */
+export function resolveStoryMinutes(targetMinutes: number, prompt: string): number {
+  // 极短时长只出现在测试与调试里，不参与上浮
+  if (!(targetMinutes >= 0.5)) return targetMinutes
+  const text = (prompt ?? '').trim()
+  if (!text) return targetMinutes
+  // 复杂度按分句数算：中文的长句常用逗号串起一串情节，只按句号切会低估
+  const clauses = String(text)
+    .split(/[。！？；;，,\n]/)
+    .filter((clause) => Array.from(clause.trim()).length >= 4).length
+  const chars = Array.from(text).length
+  const quotes = extractQuotedLines(text).length
+  const factor = Math.min(
+    1.5,
+    1 + Math.max(0, clauses - 3) * 0.05 + Math.max(0, chars - 80) * 0.0015 + quotes * 0.05
+  )
+  return Math.round(targetMinutes * factor * 10) / 10
+}
+
+/** 成片时长估算：每句的对话框与停顿开销，加上按语速折算的念白时长。 */
+export function estimateDialogueSeconds(lines: number, chars: number): number {
+  return lines * 2.6 + chars * 0.2
+}
+
 export function titleOrDefault(value: unknown, fallback: string): string {
   return oneLine(value, 64) || fallback
 }
@@ -420,6 +484,7 @@ export function formatUnderstandingBlock(plan: StagedCastPlan): string {
     })
     parts.push(`- 角色表里动机：${rows.join('；')}`)
   }
+  if (u.styleAnchor) parts.push(`- 风格基调：${u.styleAnchor}`)
   if (u.canonHooks.length > 0) parts.push(`- 官方呼应点：${u.canonHooks.join('；')}`)
   if (u.avoidList.length > 0) parts.push(`- 避坑禁忌：${u.avoidList.join('；')}`)
   return parts.length > 0
@@ -556,7 +621,37 @@ export function formatDirectingAnchorBlock(plan: StagedCastPlan): string {
     lines.push(`- 用户显性诉求（必须演到位）：${u.explicitRequests.join('；')}`)
   }
   if (u.emotionalArc) lines.push(`- 整体情绪弧光：${u.emotionalArc}`)
+  if (u.styleAnchor) lines.push(`- 风格基调：${u.styleAnchor}`)
   return lines.length > 0 ? `\n## 导演锚点（Stage 1 已规划，务必对齐）\n${lines.join('\n')}\n` : ''
+}
+
+/**
+ * 提示词贴合清单：风格基调、按顺序的情节点（带句数配额）与必须原样出现的台词。
+ *
+ * 详细提示词是分镜大纲，简短提示词是规划阶段替用户补出来的情节点；两种都逐条演出来，
+ * 不能把用户的剧情压成一句旁白式的交代。
+ */
+export function formatPromptAdherenceBlock(plan: StagedCastPlan, budget: number): string {
+  const u = plan.understanding
+  if (!u) return ''
+  const parts: string[] = []
+  if (u.styleAnchor) {
+    parts.push(`- 风格基调：${u.styleAnchor}（从第一句贯穿到最后一句，用词、节奏与情绪都按它定调）`)
+  }
+  const beats = (u.plotBeats ?? []).filter(Boolean)
+  if (beats.length > 0) {
+    const perBeat = Math.max(2, Math.floor(budget / beats.length))
+    parts.push(
+      `- 情节点（共 ${beats.length} 个，按顺序全部演出来，平均每个约 ${perBeat} 句；转折与情绪高点多给戏，过渡少给，不能一句话带过）：`
+    )
+    parts.push(...beats.map((beat, index) => `  ${index + 1}. ${beat}`))
+  }
+  const quotes = (u.quotedLines ?? []).filter(Boolean)
+  if (quotes.length > 0) {
+    parts.push(`- 必须原样出现的台词：${quotes.map((quote) => `「${quote}」`).join('、')}`)
+  }
+  if (parts.length === 0) return ''
+  return `\n## 提示词贴合清单（逐条落实，不许走样）\n${parts.join('\n')}`
 }
 
 export function formatWorldviewCueBlock(ragContext?: RagRetrieveResult | null): string {

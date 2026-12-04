@@ -6,13 +6,16 @@ export type DialogueLintCode =
   | 'therapy_cliche'
   | 'ai_slop_phrasing'
   | 'stage_direction_leak'
+  | 'inner_monologue_spoken'
   | 'moralizing_ending'
   | 'uniform_cadence'
   | 'exclamation_overload'
+  | 'ellipsis_overload'
   | 'address_mismatch'
   | 'gender_label_violation'
   | 'persona_ooc'
   | 'prompt_coverage_gap'
+  | 'prompt_quote_missing'
   | 'monologue_overload'
   | 'speaker_imbalance'
   | 'repetitive_opener'
@@ -133,6 +136,80 @@ export function hasSpokenStageDirectionLeak(content: string): boolean {
 export function sanitizeDialogueContent(content: string): string {
   if (!content) return content
   return stripZeroWidthChars(content)
+}
+
+/**
+ * 台词里夹带的内心独白：括号 / 星号内不属于舞台动作提示的片段。
+ *
+ * 每句台词都会被角色语音念出来，内心独白一经念出就穿帮（「咲希：（……是在说我吗？）」
+ * 会变成咲希亲口把疑问说出来），所以它们和 `（微笑）` 一样不能留在 content 里。
+ */
+export function findSpokenInnerMonologue(content: string): string[] {
+  const out: string[] = []
+  const collect = (text: string): void => {
+    const trimmed = text.trim()
+    if (trimmed && !isStageDirectionParenthetical(trimmed) && !out.includes(trimmed)) {
+      out.push(trimmed)
+    }
+  }
+  for (const match of content.matchAll(/[（(]([^（）()]+)[）)]/g)) collect(match[1])
+  for (const match of content.matchAll(/\*([^*\n]{1,40})\*/g)) collect(match[1])
+  return out
+}
+
+/**
+ * 把一句台词拆成「说出口的话」与「没说出口的内心」。
+ * 括号 / 星号里的内容一律不念出来：舞台动作提示直接丢弃，内心独白收进 inner。
+ */
+export function splitSpokenContent(content: string): { spoken: string; inner: string[] } {
+  const inner: string[] = []
+  const take = (text: string): string => {
+    const trimmed = text.trim()
+    if (trimmed && !isStageDirectionParenthetical(trimmed)) inner.push(trimmed)
+    return ''
+  }
+  const stripped = stripZeroWidthChars(content)
+    .replace(/[（(]([^（）()]+)[）)]/g, (_full: string, text: string) => take(text))
+    .replace(/\*([^*\n]{1,40})\*/g, (_full: string, text: string) => take(text))
+  const spoken = stripped
+    .split('\n')
+    .map((line) =>
+      line
+        .replace(/[ \t]{2,}/g, ' ')
+        .replace(/^[，,、\s]+/, '')
+        .replace(/[ \t]+$/g, '')
+        .trim()
+    )
+    .filter(Boolean)
+    .join('\n')
+    .trim()
+  return { spoken, inner }
+}
+
+/**
+ * 故事层面的兜底（single / chat 一次成稿）：每句 Talk 都会被角色语音念出来，
+ * 括号里的内心独白、动作与旁白不能留在 content 里；整句都是括号的改成无声的「……」。
+ * 就地修改并返回改写了多少句。
+ */
+export function stripStorySpokenParentheticals(story: {
+  snippets: Array<{ type?: string; data?: Record<string, unknown> | unknown }>
+}): number {
+  let changed = 0
+  for (const snippet of story.snippets) {
+    if (snippet.type !== 'Talk' || !snippet.data || typeof snippet.data !== 'object') continue
+    const data = snippet.data as { content?: unknown }
+    const content = typeof data.content === 'string' ? data.content : ''
+    if (!/[（()*]/.test(content)) continue
+    const original = content.trim()
+    const { spoken } = splitSpokenContent(original)
+    if (!/[\p{L}\p{N}]/u.test(original)) continue
+    const next = /[\p{L}\p{N}]/u.test(spoken) ? spoken : '……'
+    if (next !== data.content) {
+      data.content = next
+      changed += 1
+    }
+  }
+  return changed
 }
 
 /** 清理台词中的括号/星号动作提示（如 (微笑)、*叹了口气*）与零宽字符，同时保留真正的心里话括号独白。 */
@@ -268,6 +345,63 @@ function leadingOpener(content: string): string | null {
     if (text.startsWith(opener)) return opener
   }
   return null
+}
+
+const QUOTE_IGNORED_RE = /[\s，。！？、…—～「」『』“”"'！!？?，,・]/g
+
+function bigrams(text: string): string[] {
+  const grams: string[] = []
+  for (let i = 0; i < text.length - 1; i++) grams.push(text.slice(i, i + 2))
+  return grams
+}
+
+/**
+ * 用户在提示词里用引号给出的台词，在台词稿里几乎找不到踪影时点名。
+ * 只做宽松的二元组重合判断（允许标点与个别字改动），交给 Critic 决定是否补回。
+ */
+function promptQuoteIssues(
+  dialogue: StagedDialogue,
+  understanding: NonNullable<StagedCastPlan['understanding']>
+): DialogueLintIssue[] {
+  const quotes = (understanding.quotedLines ?? [])
+    .map((quote) => quote.trim())
+    .filter((quote) => quote.length >= 4)
+  if (quotes.length === 0) return []
+  const spoken = dialogue.lines.map((line) => line.content.replace(QUOTE_IGNORED_RE, ''))
+  const issues: DialogueLintIssue[] = []
+  for (const quote of quotes) {
+    const grams = bigrams(quote.replace(QUOTE_IGNORED_RE, ''))
+    if (grams.length === 0) continue
+    const best = Math.max(
+      0,
+      ...spoken.map((text) => grams.filter((gram) => text.includes(gram)).length / grams.length)
+    )
+    if (best < 0.35) {
+      issues.push({
+        lineId: dialogue.lines[0]?.id ?? 'l1',
+        code: 'prompt_quote_missing',
+        severity: 'medium',
+        message: `用户在提示词里给出的台词「${quote}」在台词稿里几乎找不到；如果它是角色要说的台词，请让它原样（或几乎原样）出现`
+      })
+    }
+  }
+  return issues
+}
+
+/** 省略号开头占比超过三成、或含省略号的句子超过六成时，把超出常量的那部分句子逐条点名。 */
+function ellipsisOverloadIssues(dialogue: StagedDialogue): DialogueLintIssue[] {
+  const lines = dialogue.lines
+  if (lines.length < 6) return []
+  const leading = lines.filter((line) => /^[「『“"']?…/.test(line.content.trim()))
+  const anyShare = lines.filter((line) => /…/.test(line.content)).length / lines.length
+  if (leading.length / lines.length <= 0.3 && anyShare <= 0.6) return []
+  const tolerated = Math.ceil(lines.length * 0.2)
+  return leading.slice(tolerated, tolerated + 10).map((line) => ({
+    lineId: line.id,
+    code: 'ellipsis_overload' as const,
+    severity: 'medium' as const,
+    message: `全场 ${Math.round((leading.length / lines.length) * 100)}% 的台词以省略号开头（${Math.round(anyShare * 100)}% 含省略号），所有人都像在同一种欲言又止的腔调里；请去掉开头的「……」，改回这个角色平时的语气`
+  }))
 }
 
 function promptCoverageIssues(
@@ -531,9 +665,10 @@ function matchesSpeakerName(
  * 5. 连续齐整句长或感叹号过载（uniform_cadence / exclamation_overload）
  * 6. 违背 Stage 1 / 人设称呼表的两两官方称呼（address_mismatch，含姓氏误称）
  * 7. 晓山瑞希性别认同留白红线（gender_label_violation）与确定性 OOC 红线（persona_ooc）
- * 8. 用户明示诉求/官方钩子没有落地（prompt_coverage_gap）
+ * 8. 用户明示诉求/官方钩子没有落地（prompt_coverage_gap），引号里的指定台词几乎找不到（prompt_quote_missing）
  * 9. 长句说教墙与双人戏份失衡（monologue_overload / speaker_imbalance）
- * 10. 句首填充词模板化重复（repetitive_opener）与零宽字符（zero_width_char）
+ * 10. 句首填充词模板化重复（repetitive_opener）、零宽字符（zero_width_char）与省略号单调（ellipsis_overload）
+ * 11. 内心独白留在说出口的话里（inner_monologue_spoken）：每句都会被语音念出来
  */
 export function lintDialogueFidelity(
   dialogue: StagedDialogue,
@@ -575,6 +710,15 @@ export function lintDialogueFidelity(
         code: 'stage_direction_leak',
         severity: 'high',
         message: '台词内夹带了动作/神态描写，请删除括号/星号动作或第三人称叙述，只保留说出口的话'
+      })
+    }
+    const inner = findSpokenInnerMonologue(content)
+    if (inner.length > 0) {
+      issues.push({
+        lineId: line.id,
+        code: 'inner_monologue_spoken',
+        severity: 'high',
+        message: `台词里夹了内心独白「${inner[0]}」，会被角色语音原样念出来；请改成说出口的话，或改成纯「……」的无声反应并把心理活动写进该行的 inner`
       })
     }
     if (hasZeroWidthChars(content)) {
@@ -687,10 +831,12 @@ export function lintDialogueFidelity(
       )
     )
     issues.push(...promptCoverageIssues(dialogue, understanding, castNames))
+    issues.push(...promptQuoteIssues(dialogue, understanding))
   }
 
   issues.push(...distributionIssues(dialogue))
   issues.push(...repetitiveOpenerIssues(dialogue))
+  issues.push(...ellipsisOverloadIssues(dialogue))
 
   const flaggedLineIds = Array.from(new Set(issues.map((item) => item.lineId)))
   const hasHigh = issues.some((item) => item.severity === 'high')

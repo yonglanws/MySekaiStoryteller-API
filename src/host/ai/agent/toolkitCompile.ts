@@ -16,6 +16,7 @@ import {
   normalizeStaging,
   normalizeVoiceDirectionPlan,
   resolveCastPersonas,
+  stripSpokenInnerMonologue,
   type StagedCastPlan,
   type StagedDialogue,
   type StagedDirection,
@@ -371,6 +372,8 @@ export async function executeCompileDialogueWorkflow(
         }
       })
     }
+    // 台词只留说出口的话：括号里的内心独白会被角色语音念出来，和舞台动作提示一样不能留在 content 里
+    dialogue = stripSpokenInnerMonologue(dialogue)
 
     const resolvedWorkflowPersonas = resolveCastPersonas(personas, plan.cast, view, contextText)
     const dialogueLint = lintDialogueFidelity(dialogue, {
