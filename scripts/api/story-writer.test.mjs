@@ -468,7 +468,14 @@ test('staged pipeline does not waste a dialogue-expand call on 34-line / 680-cha
       payload = {
         background: 'bg_room.jpg',
         bgm: 'bgm00003.mp3',
-        lines: lines34.map((l) => ({ id: l.id, facial: 'face_normal_01' }))
+        // 给大部分句子带上身体动作，避免触发本用例不关心的 direction-density 补演
+        lines: lines34.map((l, idx) => ({
+          id: l.id,
+          ...(idx % 3 === 2
+            ? {}
+            : { motion: l.speaker === '瑞希' ? 'w-normal-nod01' : 'e-normal-nod01' }),
+          facial: 'face_normal_01'
+        }))
       }
     } else {
       throw new Error(`unexpected stage: ${system.slice(0, 40)}`)

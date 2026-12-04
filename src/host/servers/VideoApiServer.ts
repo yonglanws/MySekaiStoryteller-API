@@ -128,7 +128,7 @@ function readPackageVersion(): string {
       // try next candidate
     }
   }
-  return '1.0.0-beta.1'
+  return '1.0.0-beta.2'
 }
 
 const PACKAGE_VERSION = readPackageVersion()

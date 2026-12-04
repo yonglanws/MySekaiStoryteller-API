@@ -219,7 +219,9 @@ function stageOf(system) {
   if (
     system.includes('精细演技导演') ||
     system.includes('directActing') ||
-    system.includes('第三轮')
+    system.includes('第三轮') ||
+    // 动作密度窄补演：mock 按其 direction 回复即可（补演补丁只并回 motion）
+    system.includes('补一个贴合语境的句首')
   )
     return 'direction'
   if (system.includes('中日翻译')) return 'translate'
