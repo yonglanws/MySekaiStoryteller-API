@@ -17,16 +17,23 @@ const HAN = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/
  */
 const CHINESE_MARKER =
   /[你您们們这這说說听聽觉覺对對请错还让讓从從经經么麼为无开关时现儿爱见话门问间长车东马鸟鱼龙头买卖读写认识记语词谁谢很吧呢吗嗎啊呀嘛哦嗯的呗咱啥咋哪怎什些他她它晚给练习，]/u
+/**
+ * 简体专用字形与中文专用虚词：常规日文里从不出现（日文用的是对应的繁体/日式字形）。
+ * 翻译模型偶尔会把半句中文留在日文句子里（「你们的歌を…」「其它でも」），
+ * 句中有假名，仅凭「含假名」会放过它们。
+ */
+const SIMPLIFIED_CHINESE_MARKER =
+  /[你您们这说听觉对请错还让从经么为无开关时现儿爱见话门问间长车东马鸟鱼头买卖读认记语词谁谢练习剧场动乐吗呢吧啊呀嘛哦嗯哈嘿很她它什些怎哪啥咋咱呗晚给边过两严显气际样热办亲]/u
 
 /**
  * IrodoriTTS 的文本约束：它只会读日文。宿主必须为每条 Talk 提供日文 ttsText，
  * 缺失时不能退回中文 content。
  *
- * 含假名直接判为日文；纯汉字行只要不含高置信中文标记，也按日文处理。
+ * 含假名且没有混入简体中文字形即判为日文；纯汉字行只要不含高置信中文标记，也按日文处理。
  */
 export function isJapaneseSpeechText(text: string): boolean {
   const value = String(text ?? '')
-  if (KANA.test(value)) return true
+  if (KANA.test(value)) return !SIMPLIFIED_CHINESE_MARKER.test(value)
   return HAN.test(value) && !CHINESE_MARKER.test(value)
 }
 

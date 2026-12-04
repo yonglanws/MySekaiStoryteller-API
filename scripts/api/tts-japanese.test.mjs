@@ -56,6 +56,28 @@ test('Japanese detection uses kana and treats Chinese/empty as needing translati
   assert.equal(isJapaneseSpeechText('瑞希……！'), true)
 })
 
+test('Japanese sentence with a leftover simplified-Chinese fragment is sent back for translation', () => {
+  // 线上出现过的真实漏翻：句中有假名，但半句中文留在日文里，Irodori 会念不出来或念错
+  assert.equal(isJapaneseSpeechText('……うん。那些は、もう聞かない。'), false)
+  assert.equal(isJapaneseSpeechText('你们的歌をそのまま再現したいわけでもないんです'), false)
+  assert.equal(isJapaneseSpeechText('お医者さんでも，其它でも、今は答えられません。'), false)
+  // 日文常用字形不能被误伤（写/真/対/聴/時/間/見/話/語/誰/謝/楽/動/場/気/様/両 等都是合法日文）
+  for (const text of [
+    '写真は消さないでね。',
+    '記者さんが補足しました。',
+    '本当に分かりません。',
+    '対話を聴いて、時間を見て話す。',
+    '語り手が誰なのか、謝礼の話。',
+    '楽しい動物の写真と場所。',
+    '気温の変化、様子、両方。',
+    'それでも、自分の言葉で言ってくれ。',
+    'テレビのドラマを見たの？'
+  ]) {
+    assert.equal(isJapaneseSpeechText(text), true, text)
+  }
+  assert.equal(selectSpeechText('irodori', '那些はもう聞かない。', '那些はもう聞かない。'), null)
+})
+
 test('Japanese preflight only runs for enabled Irodori TTS', () => {
   assert.equal(needsJapaneseTtsPreflight({ enabled: true, provider: 'irodori' }), true)
   assert.equal(needsJapaneseTtsPreflight({ enabled: false, provider: 'irodori' }), false)
@@ -220,7 +242,8 @@ test('ensureJapaneseTtsText runs translation batches concurrently', async () => 
     maxActive = Math.max(maxActive, active)
     await new Promise((resolve) => setTimeout(resolve, 20))
     active -= 1
-    return texts.map((text) => `${text}です`)
+    // 必须真的返回日文：「中文原文 + です」现在会被判成漏翻而进入补翻轮次
+    return texts.map((text) => `セリフ${text.length}です`)
   }
   const result = await ensureJapaneseTtsText(
     story,
