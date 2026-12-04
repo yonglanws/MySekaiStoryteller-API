@@ -21,7 +21,7 @@ import {
   markCanonicalOriginHealthy,
   orderCanonicalOrigins
 } from './http'
-import { mapPool, MOTION_BUNDLES_SIDECAR } from './shared'
+import { mapPool, MOTION_BUNDLES_SIDECAR, pickMotionDonor, readModelMotionIndex } from './shared'
 import type {
   CloudBackgroundEntry,
   CloudBgmEntry,
@@ -906,6 +906,117 @@ function modelNeedsRepair(entry: CloudModelEntry, modelJsonPath: string): boolea
   }
 }
 
+/** 模型实际可用的身体动作名：已物化时以本地 model3.json 为准，否则用目录登记。 */
+function effectiveBodyMotions(entry: CloudModelEntry, resourcesDir: string): string[] {
+  const local = Object.keys(
+    readModelMotionIndex(path.join(resourcesDir, 'models', ...entry.path.split('/')))
+  ).filter((name) => !name.startsWith('face_'))
+  return local.length > 0 ? local : entry.motions
+}
+
+/** 自身动作包为空的模型，找出可借用动作的同角色服装（同世代优先、默认服装优先）。 */
+function findMotionDonor(
+  entry: CloudModelEntry,
+  ctx: CloudAssetContext
+): CloudModelEntry | null {
+  if (!ctx.catalog || typeof entry.characterId !== 'number') return null
+  const pool = ctx.catalog.models
+    .filter((candidate) => candidate.characterId === entry.characterId && candidate.id !== entry.id)
+    .map((candidate) => ({
+      entry: candidate,
+      id: candidate.id,
+      characterId: candidate.characterId,
+      isDefault: candidate.isDefault,
+      motions: effectiveBodyMotions(candidate, ctx.resourcesDir)
+    }))
+  return pickMotionDonor(entry, pool)?.entry ?? null
+}
+
+/** 自身没有动作的模型是否还缺借用动作：本地 model3.json 尚未登记供体的全部动作。 */
+function needsBorrowedMotions(
+  entry: CloudModelEntry,
+  modelJson: string,
+  ctx: CloudAssetContext
+): boolean {
+  if (!fs.existsSync(modelJson)) return false
+  if (effectiveBodyMotions(entry, ctx.resourcesDir).length > 0) return false
+  const donor = findMotionDonor(entry, ctx)
+  if (!donor) return false
+  const own = new Set(Object.keys(readModelMotionIndex(modelJson)))
+  return effectiveBodyMotions(donor, ctx.resourcesDir).some((name) => !own.has(name))
+}
+
+/**
+ * 自身动作包为空的模型：把同角色供体服装的动作文件复制过来并登记进 model3.json。
+ *
+ * 上游动作包按角色发布，个别角色的整代基础包是空的（例如 v1 冬弥只有空包），
+ * 不借用的话这套服装在生成端没有任何候选动作、成片只能站桩。
+ * 同一角色的各套服装骨架参数一致，动作曲线可以直接复用。
+ */
+async function borrowDonorMotions(
+  entry: CloudModelEntry,
+  modelJson: string,
+  ctx: CloudAssetContext
+): Promise<void> {
+  // 自己已经有动作的模型不借用；借用失败（例如供体下载不了）也不影响这套服装本身可用。
+  if (effectiveBodyMotions(entry, ctx.resourcesDir).length > 0) return
+  try {
+    await lendDonorMotions(entry, modelJson, ctx)
+  } catch (error) {
+    ctx.logger.warn(`[Cloud] ${entry.id} 借用同角色动作失败，保留现状：${String(error)}`)
+  }
+}
+
+/** 实际执行借用：供体未物化时先物化供体，再逐个复制缺失的动作文件并登记。 */
+async function lendDonorMotions(
+  entry: CloudModelEntry,
+  modelJson: string,
+  ctx: CloudAssetContext
+): Promise<void> {
+  const donor = findMotionDonor(entry, ctx)
+  if (!donor) return
+  let donorJson = path.join(ctx.resourcesDir, 'models', ...donor.path.split('/'))
+  let donorIndex = fs.existsSync(donorJson) ? readModelMotionIndex(donorJson) : {}
+  if (Object.keys(donorIndex).length === 0) {
+    // 供体目录里登记了动作但尚未物化：先把供体物化出来再借。
+    if (donor.motions.length === 0) return
+    const donorPath = await ensureModel(donor, ctx)
+    donorJson = path.join(ctx.resourcesDir, 'models', ...donorPath.split('/'))
+    donorIndex = readModelMotionIndex(donorJson)
+    if (Object.keys(donorIndex).length === 0) return
+  }
+
+  const model3 = JSON.parse(fs.readFileSync(modelJson, 'utf-8')) as {
+    FileReferences?: { Motions?: Record<string, Array<{ File: string; FadeInTime: number; FadeOutTime: number }>> }
+  }
+  if (!model3.FileReferences) model3.FileReferences = {}
+  const indexed = { ...(model3.FileReferences.Motions ?? {}) }
+  const targetDir = path.dirname(modelJson)
+  const donorDir = path.dirname(donorJson)
+  let addedMotions = 0
+  let addedFacials = 0
+  for (const [name, list] of Object.entries(donorIndex)) {
+    if (indexed[name]) continue
+    const fileRel = list[0]?.File
+    if (!fileRel) continue
+    const source = path.join(donorDir, ...fileRel.split('/'))
+    const target = path.join(targetDir, ...fileRel.split('/'))
+    if (!isNonEmptyFile(target)) {
+      fs.mkdirSync(path.dirname(target), { recursive: true })
+      fs.copyFileSync(source, target)
+    }
+    indexed[name] = list
+    if (name.startsWith('face_')) addedFacials += 1
+    else addedMotions += 1
+  }
+  if (addedMotions + addedFacials === 0) return
+  model3.FileReferences.Motions = indexed
+  atomicWrite(modelJson, JSON.stringify(model3, null, 2))
+  ctx.logger.info(
+    `[Cloud] ${entry.id} 的动作包为空，已从同角色 ${donor.id} 借用 ${addedMotions} 动作 / ${addedFacials} 表情`
+  )
+}
+
 /**
  * 当指定服装云端模型在重试与镜像切换后仍无法物化时，按同角色降级回退：
  * 1. 优先复用本地已完整缓存的同角色其他服装（同世代 v2/v1 与默认服装优先），零网络即可恢复；
@@ -974,11 +1085,16 @@ async function ensureModel(
 ): Promise<string> {
   const modelsDir = path.join(ctx.resourcesDir, 'models', 'cloud')
   const modelJson = path.join(ctx.resourcesDir, 'models', ...entry.path.split('/'))
-  if (!modelNeedsRepair(entry, modelJson)) return entry.path
+  if (!modelNeedsRepair(entry, modelJson) && !needsBorrowedMotions(entry, modelJson, ctx)) {
+    return entry.path
+  }
 
   const lockKey = `${path.resolve(ctx.resourcesDir)}::${entry.id}`
   return withSingleFlight(modelLocks, lockKey, async () => {
-    if (!modelNeedsRepair(entry, modelJson)) return entry.path
+    if (!modelNeedsRepair(entry, modelJson)) {
+      await borrowDonorMotions(entry, modelJson, ctx)
+      return entry.path
+    }
     if (!ctx.catalog) throw new Error('cloud catalog unavailable')
     const repairing = fs.existsSync(modelJson)
     ctx.logger.info(
@@ -1007,6 +1123,7 @@ async function ensureModel(
     ctx.logger.info(
       `[Cloud] Live2D 模型 ${entry.id} → models/cloud/${result.path}（${result.motions} 动作 / ${result.facials} 表情）`
     )
+    await borrowDonorMotions(entry, modelJson, ctx)
     return `cloud/${result.path}`
   })
 }
@@ -1178,7 +1295,12 @@ export async function resolveStoryCloudAssets(
         if (isCloudRef && rawRef !== normRef) {
           model.model = normRef
         }
-        if (isCloudRef && cloudEntry && modelNeedsRepair(cloudEntry, localPath)) {
+        if (
+          isCloudRef &&
+          cloudEntry &&
+          (modelNeedsRepair(cloudEntry, localPath) ||
+            needsBorrowedMotions(cloudEntry, localPath, ctx))
+        ) {
           try {
             model.model = await ensureModel(cloudEntry, ctx, perModelFileConcurrency)
             result.models++

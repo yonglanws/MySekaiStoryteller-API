@@ -9,7 +9,8 @@ import {
   soundtrackLabel,
   type SoundtrackIndex
 } from '../assets/soundtracks'
-import type { CloudCatalogData } from '../assets/cloudCatalog'
+import { type CloudCatalogData, type CloudModelEntry } from '../assets/cloudCatalog'
+import { pickMotionDonor } from '../assets/shared'
 import bgmSemanticsData from '../assets/bgm-semantics.json'
 import seSemanticsData from '../assets/se-semantics.json'
 import { CURATED_SCENARIO_SES, resolveScenarioSe } from '../ai/scenarioCues'
@@ -27,6 +28,8 @@ export interface CatalogModel {
   facials: string[]
   defaultMotion: string
   defaultFacial: string
+  /** 自身动作包为空时，动作清单借用的同角色云端模型 id */
+  motionDonor?: string
   /** 条目来源：未标时为本地登记；cloud 表示从云端目录补齐 */
   source?: 'local' | 'cloud'
   /** 云端模型 id（source=cloud 时） */
@@ -814,7 +817,9 @@ export class ResourceCatalog {
    * - 本地 models.yaml 已登记的角色只占该角色的默认首选位（用户自定义本地模型优先），
    *   绝不压制同一角色的其它云端换装变体，也不压制缺失的虚拟歌手/其他角色/配角；
    * - 若本地模型路径本身就是某套服装 id（例如 01ichika_normal/...），仅去重该套服装本身；
-   * - 首选默认服装用 1000+characterId，换装变体与配角用 >=2000 确定性递增 id。
+   * - 首选默认服装用 1000+characterId，换装变体与配角用 >=2000 确定性递增 id；
+   * - 自身动作包为空的服装（上游按角色发布动作包，个别角色的整代基础包是空的）
+   *   从同角色其它服装借用动作清单，否则生成端看不到候选动作、这套服装只能站桩。
    */
   private mergeCloudModels(models: CatalogModel[], cloud: CloudCatalogData): void {
     const localDefaultNames = new Set(models.map((model) => model.name.toLowerCase()))
@@ -825,6 +830,19 @@ export class ResourceCatalog {
     const usedIds = new Set(models.map((model) => model.id))
     const usedCloudIds = new Set<string>()
     let nextAltId = 2000
+
+    // 已物化到磁盘的云端模型：以本地真实 .model3.json + motions/ 为准，
+    // 防止目录报告了尚未补齐/转换的动作导致渲染端报 motion not found。
+    const effective = new Map<string, ReturnType<ResourceCatalog['effectiveCloudMotions']>>()
+    for (const entry of cloud.models) {
+      effective.set(entry.id, this.effectiveCloudMotions(entry))
+    }
+    const donorPool = cloud.models.map((entry) => ({
+      id: entry.id,
+      characterId: entry.characterId,
+      isDefault: entry.isDefault,
+      motions: effective.get(entry.id)?.motions ?? []
+    }))
 
     for (const entry of cloud.models) {
       const cloudIdLower = entry.id.toLowerCase()
@@ -841,32 +859,17 @@ export class ResourceCatalog {
         numericId = nextAltId++
       }
 
-      let motions = entry.motions
-      let facials = entry.facials
-      let defaultMotion = entry.defaultMotion
-      let defaultFacial = entry.defaultFacial
-
-      // 已物化到磁盘的云端模型：以本地真实 .model3.json + motions/ 为准，
-      // 防止目录报告了尚未补齐/转换的动作导致渲染端报 motion not found。
-      const localModelJsonPath = path.join(
-        this.config.paths.resources,
-        'models',
-        ...entry.path.split('/')
-      )
-      if (fs.existsSync(localModelJsonPath)) {
-        try {
-          const names = this.readMotionNames(localModelJsonPath)
-          if (names.length > 0) {
-            motions = names.filter((n) => !n.startsWith('face_')).sort()
-            facials = names.filter((n) => n.startsWith('face_')).sort()
-            defaultMotion = pickPreferred(motions, DEFAULT_MOTION_PREFERENCE)
-            defaultFacial = pickPreferred(facials, DEFAULT_FACIAL_PREFERENCE)
-          }
-        } catch (err) {
-          this.logger.warn(
-            `[Catalog] Failed to read cached cloud model3.json for ${entry.path}`,
-            err
-          )
+      let { motions, facials, defaultMotion, defaultFacial } = effective.get(entry.id)!
+      let motionDonor: string | undefined
+      if (motions.length === 0) {
+        const donor = pickMotionDonor(entry, donorPool)
+        if (donor) {
+          const borrowed = effective.get(donor.id)!
+          motions = borrowed.motions
+          facials = borrowed.facials
+          defaultMotion = borrowed.defaultMotion
+          defaultFacial = borrowed.defaultFacial
+          motionDonor = donor.id
         }
       }
 
@@ -888,8 +891,55 @@ export class ResourceCatalog {
         ...(entry.outfitCategory ? { outfitCategory: entry.outfitCategory } : {}),
         ...(entry.outfitLabel ? { outfitLabel: entry.outfitLabel } : {}),
         isDefault: entry.isDefault !== false,
-        ...(entry.isSubCharacter ? { isSubCharacter: true } : {})
+        ...(entry.isSubCharacter ? { isSubCharacter: true } : {}),
+        ...(motionDonor ? { motionDonor } : {})
       })
+    }
+  }
+
+  /**
+   * 云端模型的实际动作清单：已物化到磁盘的以本地真实 .model3.json + motions/ 为准，
+   * 否则用目录登记（尚未下载时生成端也能看到候选动作）。
+   */
+  private effectiveCloudMotions(entry: CloudModelEntry): {
+    motions: string[]
+    facials: string[]
+    defaultMotion: string
+    defaultFacial: string
+  } {
+    const localModelJsonPath = path.join(
+      this.config.paths.resources,
+      'models',
+      ...entry.path.split('/')
+    )
+    if (!fs.existsSync(localModelJsonPath)) {
+      return {
+        motions: entry.motions,
+        facials: entry.facials,
+        defaultMotion: entry.defaultMotion,
+        defaultFacial: entry.defaultFacial
+      }
+    }
+    try {
+      const names = this.readMotionNames(localModelJsonPath)
+      if (names.length > 0) {
+        const motions = names.filter((n) => !n.startsWith('face_')).sort()
+        const facials = names.filter((n) => n.startsWith('face_')).sort()
+        return {
+          motions,
+          facials,
+          defaultMotion: pickPreferred(motions, DEFAULT_MOTION_PREFERENCE),
+          defaultFacial: pickPreferred(facials, DEFAULT_FACIAL_PREFERENCE)
+        }
+      }
+    } catch (err) {
+      this.logger.warn(`[Catalog] Failed to read cached cloud model3.json for ${entry.path}`, err)
+    }
+    return {
+      motions: entry.motions,
+      facials: entry.facials,
+      defaultMotion: entry.defaultMotion,
+      defaultFacial: entry.defaultFacial
     }
   }
 
