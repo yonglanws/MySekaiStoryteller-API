@@ -738,6 +738,19 @@ test('StoryWriter native agent pipeline enforces crying TTS emotions, captions, 
           })
         }
       }
+    } else if (system.includes('Episode Beat Sheet')) {
+      // 只带选角表的 optionalPlan 不再锁规划：cast 阶段照常跑一轮深度规划
+      message = {
+        content: JSON.stringify({
+          title: '天台哭戏',
+          event: '瑞希和绘名哭戏',
+          background: 'bg_room.jpg',
+          cast: [
+            { modelId: 1, name: '瑞希', role: '哭泣坦白' },
+            { modelId: 2, name: '绘名', role: '急切挽留' }
+          ]
+        })
+      }
     } else if (system.includes('第二轮')) {
       message = {
         content: JSON.stringify({

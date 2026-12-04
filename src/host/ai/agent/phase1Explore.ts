@@ -162,7 +162,13 @@ export async function runPhase1Exploration(
           personas,
           targetMinutes
         })
-        if (normalized && normalized.cast.length > 0) {
+        // 只有调研 Agent 顺手把「意图拆解 + 大纲 + 情节点」都写全时才锁定它的规划；
+        // 只有一份选角表的 optionalPlan 会跳过 cast 阶段的深度规划，台词阶段就只剩用户原文可依赖。
+        const planIsComplete =
+          Boolean(normalized?.understanding) &&
+          (normalized?.understanding?.plotBeats?.length ?? 0) > 0 &&
+          (normalized?.outline.length ?? 0) > 0
+        if (normalized && normalized.cast.length > 0 && planIsComplete) {
           preBuiltPlan = normalized
         }
       }

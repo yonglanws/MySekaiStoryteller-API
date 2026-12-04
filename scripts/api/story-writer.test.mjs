@@ -729,6 +729,17 @@ test('unified pipeline routes agent/hybrid/agentic identically, isolates Phase 2
           })
         }
       }
+    } else if (sys.includes('Episode Beat Sheet')) {
+      // 只带选角表的 optionalPlan 不再锁规划：cast 阶段照常跑一轮深度规划
+      message = {
+        role: 'assistant',
+        content: JSON.stringify({
+          title: '夜谈',
+          event: '夜晚聊天',
+          background: 'bg_room.jpg',
+          cast: [{ modelId: 1, name: '瑞希', role: '悲伤倾诉' }]
+        })
+      }
     } else if (sys.includes('第二轮：只写台词稿')) {
       message = {
         role: 'assistant',
@@ -897,7 +908,16 @@ test('unified pipeline routes agent/hybrid/agentic identically, isolates Phase 2
     'Phase 2 pure dialogue prompt must not contain Live2D JSON boilerplate'
   )
 
-  const reviewReqs = reqs.filter((r) => (r.messages?.[0]?.content ?? '').includes('总导演'))
+  assert.equal(
+    reqs.filter((r) => (r.messages?.[0]?.content ?? '').includes('Episode Beat Sheet')).length,
+    1,
+    'cast-only explore plan must not skip the cast planning stage'
+  )
+
+  // 选角提示词里也有「总导演」四个字，终审请求按「Director Review」识别
+  const reviewReqs = reqs.filter((r) =>
+    (r.messages?.[0]?.content ?? '').includes('Director Review')
+  )
   assert.equal(reviewReqs.length, 1, 'exactly one unified director-review LLM call')
   const reviewUser = reviewReqs[0].messages[1].content
   assert.ok(
