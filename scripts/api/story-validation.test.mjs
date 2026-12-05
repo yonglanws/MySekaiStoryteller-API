@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { CatalogView } from '../../out-host/host/ai/prompt.js'
+import {
+  isBannedGenerationSe,
+  resolveScenarioSe,
+  sePromptList
+} from '../../out-host/host/ai/scenarioCues.js'
 import { sanitizeDisplayText, validateAndFixStory } from '../../out-host/host/ai/validate.js'
 import { StorySchema } from '../../out-host/common/types/Story.js'
 
@@ -1583,4 +1588,33 @@ test('warns when an on-stage actor has no motions available to fill', () => {
     warnings.some((warning) => warning.includes('没有可用身体动作可补')),
     `expected an explicit zero-motion warning, got: ${warnings.join(' | ')}`
   )
+})
+
+test('school bell SE is banned from generation cues, prompt lists and validated stories', () => {
+  assert.ok(isBannedGenerationSe('se00249_b.mp3'))
+  assert.ok(isBannedGenerationSe('cloud/se00249.mp3'))
+  assert.equal(resolveScenarioSe('上课铃声'), null)
+  assert.equal(resolveScenarioSe('门铃响'), null)
+  assert.ok(!sePromptList().includes('se00249'))
+
+  const view = makeView()
+  assert.ok(!view.seList('上课 下课 铃声 门铃', 40).includes('se00249'))
+  assert.equal(view.canonicalSe('se00249_b.mp3'), null)
+
+  const story = makeStory()
+  story.snippets.splice(1, 0, {
+    type: 'PlaySe',
+    wait: false,
+    delay: 0,
+    data: { file: 'se00249_b.mp3', volume: 0.9 }
+  })
+  story.snippets.splice(2, 0, {
+    type: 'StopSe',
+    wait: false,
+    delay: 0,
+    data: { file: 'se00249.mp3' }
+  })
+  const { story: fixed, warnings } = validateAndFixStory(story, view)
+  assert.ok(!fixed.snippets.some((s) => s.type === 'PlaySe' || s.type === 'StopSe'))
+  assert.ok(warnings.some((warning) => warning.includes('已禁用的学校铃声')))
 })

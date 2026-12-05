@@ -1,4 +1,5 @@
 import { resolveRegisteredSeFile } from '../../resources/resourceCatalog'
+import { isBannedGenerationSe } from '../scenarioCues'
 import {
   detectSceneSekaiContext,
   guardSceneBgmSelection,
@@ -859,12 +860,14 @@ function enrichStagingBaseline(
         if (/手机|消息|通知|短信/.test(text)) cue = 'se00004_b.mp3'
         else if (/开门|推门|进门|进来/.test(text)) cue = 'se00043_b.mp3'
         else if (/乐谱|速写本|笔记本|纸|日程|翻/.test(text)) cue = 'se00122_b.mp3'
-        else if (/bell|上课|下课|铃声/.test(text)) cue = 'se00249_b.mp3'
+        else if (/铃声|钟声|门铃/.test(text)) cue = null // 学校铃声已从生成端禁用，不用其它音效硬凑
         else if (/Nightcord|上线|通话|麦/.test(text)) cue = 'se00084_b.mp3'
         else if (/拍照|快门/.test(text)) cue = 'se00075_b.mp3'
-        const resolved = cue ? (resolveRegisteredSeFile(view, cue)?.file ?? null) : null
-        if (resolved && !seHits.some((h) => Math.abs(h.idx - i) < 6)) {
-          seHits.push({ idx: i, file: resolved })
+        if (!isBannedGenerationSe(cue)) {
+          const resolved = resolveRegisteredSeFile(view, cue)?.file ?? null
+          if (resolved && !isBannedGenerationSe(resolved) && !seHits.some((h) => Math.abs(h.idx - i) < 6)) {
+            seHits.push({ idx: i, file: resolved })
+          }
         }
       }
       for (const hit of seHits) {
@@ -1059,15 +1062,17 @@ export function normalizeStaging(
 
     if (isRecord(item.se) || typeof item.se === 'string') {
       const rawSe = isRecord(item.se) ? (item.se.file ?? item.se.cue ?? item.se.id) : item.se
-      const file = resolveRegisteredSeFile(view, rawSe)?.file ?? null
-      if (file) {
-        ev.se = {
-          file,
-          volume: isRecord(item.se) ? Math.min(2, Math.max(0.2, num(item.se.volume, 0.9))) : 0.9,
-          timing: isRecord(item.se) && item.se.timing === 'during' ? 'during' : 'before',
-          ...(isRecord(item.se) && item.se.delay !== undefined
-            ? { delay: Math.max(0, num(item.se.delay, 0)) }
-            : {})
+      if (!isBannedGenerationSe(rawSe)) {
+        const file = resolveRegisteredSeFile(view, rawSe)?.file ?? null
+        if (file && !isBannedGenerationSe(file)) {
+          ev.se = {
+            file,
+            volume: isRecord(item.se) ? Math.min(2, Math.max(0.2, num(item.se.volume, 0.9))) : 0.9,
+            timing: isRecord(item.se) && item.se.timing === 'during' ? 'during' : 'before',
+            ...(isRecord(item.se) && item.se.delay !== undefined
+              ? { delay: Math.max(0, num(item.se.delay, 0)) }
+              : {})
+          }
         }
       }
     }

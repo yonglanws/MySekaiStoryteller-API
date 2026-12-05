@@ -31,7 +31,7 @@ import {
   formatSekaiBgmBadge,
   isBgmAllowedInScene
 } from './bgmGuard'
-import { CURATED_SCENARIO_SES, resolveScenarioSe } from './scenarioCues'
+import { CURATED_SCENARIO_SES, isBannedGenerationSe, resolveScenarioSe } from './scenarioCues'
 import {
   OFFICIAL_FACIAL_PROMPT_KINDS,
   OFFICIAL_MOTION_PROMPT_KINDS,
@@ -1624,8 +1624,10 @@ export class CatalogView {
   }
 
   seDetailsList(): CatalogSe[] {
-    if (this.seDetails.length > 0) return this.seDetails
-    return CURATED_SCENARIO_SES.map((cue) => ({
+    if (this.seDetails.length > 0) {
+      return this.seDetails.filter((detail) => !isBannedGenerationSe(detail.id ?? detail.file))
+    }
+    return CURATED_SCENARIO_SES.filter((cue) => !isBannedGenerationSe(cue.id)).map((cue) => ({
       file: this.normalizeFallbackSeFile(cue.file),
       id: cue.id,
       name: cue.id,
@@ -1636,7 +1638,7 @@ export class CatalogView {
 
   canonicalSe(value: unknown): string | null {
     const raw = cleanPath(value)
-    if (!raw) return null
+    if (!raw || isBannedGenerationSe(raw)) return null
     const lower = raw.toLowerCase()
     const base = lower.split('/').pop() ?? lower
     const stem = base.replace(/\.[^.]+$/, '')
@@ -1661,8 +1663,13 @@ export class CatalogView {
         .join('\n')
     }
     const keywords = extractQueryKeywords(query)
-    const curatedIds = new Set(CURATED_SCENARIO_SES.map((c) => c.id.toLowerCase()))
+    const curatedIds = new Set(
+      CURATED_SCENARIO_SES.filter((c) => !isBannedGenerationSe(c.id)).map((c) =>
+        c.id.toLowerCase()
+      )
+    )
     const scored = this.seDetails
+      .filter((detail) => !isBannedGenerationSe(detail.id ?? detail.file))
       .map((detail) => {
         const stem = (
           detail.id ??

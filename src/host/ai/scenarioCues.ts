@@ -14,6 +14,25 @@ export interface ScenarioSeCue {
   defaultVolume: number
 }
 
+/**
+ * 生成端禁用的音效：学校上下课铃太容易被「铃声/钟声/门铃」等宽泛词误命中，
+ * 即使场景不是教室也会塞进成片。保留在资源目录里供手工旧剧本解析，但绝不进入
+ * AI 候选、关键词映射或自动补音逻辑。
+ */
+export const BANNED_GENERATION_SE_IDS: ReadonlySet<string> = new Set(['se00249', 'se00249_b'])
+
+export function isBannedGenerationSe(value: unknown): boolean {
+  if (typeof value !== 'string') return false
+  const stem = value
+    .trim()
+    .toLowerCase()
+    .replace(/\\/g, '/')
+    .split('/')
+    .pop()
+    ?.replace(/\.(mp3|wav|ogg|flac|hca)$/i, '')
+  return Boolean(stem && BANNED_GENERATION_SE_IDS.has(stem))
+}
+
 export const CURATED_SCENARIO_SES: readonly ScenarioSeCue[] = [
   {
     id: 'se00053_b',
@@ -168,14 +187,6 @@ export const CURATED_SCENARIO_SES: readonly ScenarioSeCue[] = [
     defaultVolume: 0.75
   },
   {
-    id: 'se00249_b',
-    file: 'se00249_b.mp3',
-    category: 'bell',
-    description: '学校上下课铃声 / 校园钟声',
-    tags: ['school', 'bell', 'chime', 'classroom'],
-    defaultVolume: 0.85
-  },
-  {
     id: 'se00075_b',
     file: 'se00075_b.mp3',
     category: 'camera',
@@ -254,7 +265,7 @@ const KEYWORD_SE_MAP: Array<[RegExp, string]> = [
   [/掌声|欢呼|鼓掌|喝彩|applause|cheer/i, 'se00019'],
   [/下雨|雨声|暴雨|雨天|吹风|大风|rain|wind/i, 'se00037'],
   [/衣料|起身|拿|递|收拾|包|袋|cloth|grab|rustle/i, 'se00055_b'],
-  [/铃声|上课铃|下课铃|钟声|bell|chime/i, 'se00249_b'],
+  // 学校铃声（se00249）已从生成端禁用：太容易把「铃声/钟声/门铃」误判成上课铃。
   [/快门|拍照|相机|camera|shutter/i, 'se00075_b'],
   [/人群|嘈杂|喧闹|会场|热闹|crowd/i, 'se00034_b'],
   [/惊|吓|猛然|回头|一震|startle|shock/i, 'se00028_b'],
@@ -292,7 +303,7 @@ export function resolveScenarioSe(query: unknown): ScenarioSeCue | null {
 }
 
 export function sePromptList(): string {
-  return CURATED_SCENARIO_SES.map(
+  return CURATED_SCENARIO_SES.filter((cue) => !isBannedGenerationSe(cue.id)).map(
     (cue) => `- ${cue.file}（${cue.category}）：${cue.description}`
   ).join('\n')
 }

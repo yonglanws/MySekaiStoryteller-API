@@ -17,7 +17,7 @@ import {
   isStandingMotion,
   type CatalogView
 } from './prompt'
-import { normalizeScenarioEffectName } from './scenarioCues'
+import { isBannedGenerationSe, normalizeScenarioEffectName } from './scenarioCues'
 import { resolveRegisteredSeFile } from '../resources/resourceCatalog'
 import * as ttsTextMod from './ttsText'
 import { enforceIrodoriEmojiBudget, sanitizeIrodoriCaption } from '../../common/tts/irodori'
@@ -3903,35 +3903,26 @@ export function validateAndFixStory(
       continue
     }
 
-    if (kind === 'PlaySe') {
+    if (kind === 'PlaySe' || kind === 'StopSe') {
       const rawFile = cleanPath(data.file)
+      if (isBannedGenerationSe(rawFile)) {
+        warn(`snippets[${index}] ${kind} '${rawFile}' 是已禁用的学校铃声，已移除`)
+        droppedSnippets.add(index)
+        continue
+      }
       const resolved = resolveRegisteredSeFile(view, rawFile)
-      if (!resolved) {
+      if (!resolved || isBannedGenerationSe(resolved.file)) {
         droppedSnippets.add(index)
         continue
       }
       if (resolved.remapped) {
-        warn(`snippets[${index}] PlaySe '${rawFile}' 不在本地 SE 目录，已映射为 ${resolved.file}`)
+        warn(
+          `snippets[${index}] ${kind} '${rawFile}' 不在本地 SE 目录，已映射为 ${resolved.file}`
+        )
       }
       data.file = resolved.file
       data.volume = Math.min(4, Math.max(0, toNumber(data.volume, 1)))
       data.loop = toBool(data.loop, false)
-      data.fadeMs = Math.min(10000, Math.max(0, toNumber(data.fadeMs, 0)))
-      snippet.data = data
-      continue
-    }
-
-    if (kind === 'StopSe') {
-      const rawFile = cleanPath(data.file)
-      const resolved = resolveRegisteredSeFile(view, rawFile)
-      if (!resolved) {
-        droppedSnippets.add(index)
-        continue
-      }
-      if (resolved.remapped) {
-        warn(`snippets[${index}] StopSe '${rawFile}' 不在本地 SE 目录，已映射为 ${resolved.file}`)
-      }
-      data.file = resolved.file
       data.fadeMs = Math.min(10000, Math.max(0, toNumber(data.fadeMs, 0)))
       snippet.data = data
       continue
