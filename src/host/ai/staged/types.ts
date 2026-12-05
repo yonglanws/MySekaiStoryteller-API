@@ -77,6 +77,8 @@ export interface StagedPromptUnderstanding {
   plotBeats?: string[]
   /** 提示词里用引号写出的台词，必须原样出现在台词稿里 */
   quotedLines?: string[]
+  /** 用户点名的扮演/剧中剧分配（如「宁宁→玛利亚」「类→黑衣人奥格」），必须在台词里被明确说出 */
+  roleAssignments?: string[]
   /** 一句话的题材与基调（恐怖 / 悬疑 / 喜剧 / 催泪……），台词与表演都按它定调 */
   styleAnchor?: string
   canonHooks: string[]

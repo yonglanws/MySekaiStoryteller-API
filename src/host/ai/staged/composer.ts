@@ -333,7 +333,10 @@ function applyBgmDirective(
   fadeMs = 700
 ): void {
   if (!bgmDirective || bgmDirective === 'keep') return
-  if (bgmDirective === 'silence') {
+  const directive = /^(?:stop|none|off|mute|静音|停止|无声)$/i.test(bgmDirective.trim())
+    ? 'silence'
+    : bgmDirective
+  if (directive === 'silence') {
     if (ctx.currentBgm) {
       ctx.snippets.push({
         type: 'ChangeBgm',
@@ -346,15 +349,15 @@ function applyBgmDirective(
     }
     return
   }
-  if (bgmDirective !== ctx.currentBgm) {
+  if (directive !== ctx.currentBgm) {
     ctx.snippets.push({
       type: 'ChangeBgm',
       wait: true,
       progressBehavior: 'WaitFinished',
       delay: 0,
-      data: { file: bgmDirective, stop: false, fadeMs }
+      data: { file: directive, stop: false, fadeMs }
     })
-    ctx.currentBgm = bgmDirective
+    ctx.currentBgm = directive
   }
 }
 

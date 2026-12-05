@@ -19,6 +19,7 @@ export type DialogueLintCode =
   | 'monologue_overload'
   | 'speaker_imbalance'
   | 'repetitive_opener'
+  | 'antithesis_tick'
   | 'zero_width_char'
 
 export interface DialogueLintIssue {
@@ -404,6 +405,20 @@ function ellipsisOverloadIssues(dialogue: StagedDialogue): DialogueLintIssue[] {
   }))
 }
 
+/** 「不是A，是B」式解释句：AI 最爱的升华结构，全片出现两次以上就把多出来的逐条点名。 */
+const ANTITHESIS_RE = /(?:并)?不是[^。！？!?\n]{1,28}[，,；;。]\s*(?:而)?(?:是|只是)/
+
+function antithesisTickIssues(dialogue: StagedDialogue): DialogueLintIssue[] {
+  const hits = dialogue.lines.filter((line) => ANTITHESIS_RE.test(line.content))
+  if (hits.length < 2) return []
+  return hits.slice(1).map((line) => ({
+    lineId: line.id,
+    code: 'antithesis_tick' as const,
+    severity: 'medium' as const,
+    message: `全场「不是A，是B」式解释句出现 ${hits.length} 次，像同一种 AI 升华腔；这一句改成具体细节、举例、答非所问，或干脆删掉对比`
+  }))
+}
+
 function promptCoverageIssues(
   dialogue: StagedDialogue,
   understanding: NonNullable<StagedCastPlan['understanding']>,
@@ -436,6 +451,26 @@ function promptCoverageIssues(
         message: `官方钩子（${hooks.join('；')}）一个都没在台词里出现，请挑一个不突兀地自然带进对话`
       })
     }
+  }
+
+  // 用户点名的扮演/剧中剧分配：连黑衣人、旁白这类小角色也不能在台词里消失
+  const rolePart = (assignment: string): string => {
+    const arrow = /(?:→|->|=>|—>)\s*(.+)$/.exec(assignment)
+    if (arrow) return arrow[1].trim()
+    const verb = /(?:饰演|扮演|出演|饰|演)\s*(.+)$/.exec(assignment)
+    return verb ? verb[1].trim() : ''
+  }
+  for (const assignment of (understanding.roleAssignments ?? []).slice(0, 8)) {
+    const role = rolePart(assignment)
+    if (!role) continue
+    const chars = distinctiveChars(role, castNames)
+    if (chars.length === 0 || isCovered(chars, fullText)) continue
+    issues.push({
+      lineId: anchorId,
+      code: 'prompt_coverage_gap',
+      severity: 'medium',
+      message: `用户点名的扮演关系「${assignment}」没有在台词里被说出来（缺少「${role}」），请让角色自然提到`
+    })
   }
   return issues
 }
@@ -669,6 +704,7 @@ function matchesSpeakerName(
  * 9. 长句说教墙与双人戏份失衡（monologue_overload / speaker_imbalance）
  * 10. 句首填充词模板化重复（repetitive_opener）、零宽字符（zero_width_char）与省略号单调（ellipsis_overload）
  * 11. 内心独白留在说出口的话里（inner_monologue_spoken）：每句都会被语音念出来
+ * 12. 「不是A，是B」式解释句反复出现（antithesis_tick）：AI 升华腔，多出来的逐条点名
  */
 export function lintDialogueFidelity(
   dialogue: StagedDialogue,
@@ -864,6 +900,7 @@ export function lintDialogueFidelity(
   issues.push(...distributionIssues(dialogue))
   issues.push(...repetitiveOpenerIssues(dialogue))
   issues.push(...ellipsisOverloadIssues(dialogue))
+  issues.push(...antithesisTickIssues(dialogue))
 
   const flaggedLineIds = Array.from(new Set(issues.map((item) => item.lineId)))
   const hasHigh = issues.some((item) => item.severity === 'high')

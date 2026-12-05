@@ -22,6 +22,7 @@ import {
   buildDialoguePrompt,
   buildPersonaCriticPrompt,
   extractQuotedLines,
+  extractRoleAssignments,
   formatPromptAdherenceBlock,
   normalizeCastPlan,
   normalizeDialogue,
@@ -272,6 +273,19 @@ test('complex prompts lift the runtime budget and carry their beats, quotes and 
     '我讨厌咲希，如果咲希消失就好了'
   ])
   assert.deepEqual(extractQuotedLines('写个咲希和司的日常'), [])
+  assert.deepEqual(
+    extractRoleAssignments(
+      '写篇天马司的狂父ws同人，宁宁演女仆玛利亚，笑梦演女儿阿雅，类演黑衣人奥格，司演父亲阿尔弗雷德，司一开始真的以为是变态。',
+      ['司', '宁宁', '笑梦', '类']
+    ),
+    ['宁宁→女仆玛利亚', '笑梦→女儿阿雅', '类→黑衣人奥格', '司→父亲阿尔弗雷德'],
+    '用户点名的扮演分配（含黑衣人这类小角色）逐条提取'
+  )
+  assert.deepEqual(
+    extractRoleAssignments('司演得太入戏了，他演完这一段还没缓过来。', ['司']),
+    [],
+    '「演得太入戏」「演完」这类动词补语不是角色分配'
+  )
   const beats = splitPromptBeats('写个天马司双重人格文。搜索人设关系称呼')
   assert.deepEqual(beats, ['写个天马司双重人格文'], '对 AI 说的元指令不算情节点')
 
@@ -311,6 +325,92 @@ test('complex prompts lift the runtime budget and carry their beats, quotes and 
     { scene: '写个咲希和司的日常', personas: [], targetMinutes: 3 }
   )
   assert.equal((shortPlan.understanding.plotBeats ?? []).length, 0, '一句话愿望不硬切成情节点')
+})
+
+test('role assignments survive planning and are checked in the dialogue', () => {
+  const view = makeView()
+  const plan = normalizeCastPlan(
+    {
+      cast: [
+        { modelId: 1013, name: '司', role: '主演' },
+        { modelId: 1015, name: '宁宁', role: '对手' }
+      ],
+      understanding: {
+        explicitRequests: ['类演黑衣人奥格'],
+        implicitSubtext: '',
+        relationshipDynamic: '',
+        emotionalArc: '',
+        canonHooks: [],
+        avoidList: []
+      }
+    },
+    view,
+    {
+      scene: '司演父亲阿尔弗雷德，宁宁演女仆玛利亚，类演黑衣人奥格。',
+      personas: [],
+      targetMinutes: 3
+    }
+  )
+  assert.deepEqual(
+    plan.understanding.roleAssignments,
+    ['司→父亲阿尔弗雷德', '宁宁→女仆玛利亚'],
+    '模型漏填时按已入选角色从原文兜底'
+  )
+  const block = formatPromptAdherenceBlock(plan, 30)
+  assert.ok(block.includes('扮演/剧中剧分配'))
+  assert.ok(block.includes('司→父亲阿尔弗雷德'))
+  assert.ok(block.includes('用户明确要求'))
+
+  const missing = lintDialogueFidelity(
+    {
+      title: 'x',
+      lines: [line('l1', '司', '我们开始排练吧。'), line('l2', '宁宁', '好。')]
+    },
+    { understanding: { ...plan.understanding } }
+  )
+  assert.ok(
+    missing.issues.some(
+      (issue) => issue.code === 'prompt_coverage_gap' && issue.message.includes('玛利亚')
+    ),
+    '台词里没说出的扮演分配要被点名'
+  )
+  const present = lintDialogueFidelity(
+    {
+      title: 'x',
+      lines: [
+        line('l1', '司', '我演阿尔弗雷德，宁宁演女仆玛利亚，类演黑衣人奥格。'),
+        line('l2', '宁宁', '嗯。')
+      ]
+    },
+    { understanding: { ...plan.understanding } }
+  )
+  assert.equal(
+    present.issues.filter((issue) => issue.code === 'prompt_coverage_gap').length,
+    0,
+    '分配被说出来后不再点名'
+  )
+})
+
+test('linter flags a repeated "不是A，是B" explanatory tick', () => {
+  const one = lintDialogueFidelity({
+    title: 'x',
+    lines: [
+      line('l1', '类', '你演的不是色欲，是舍不得。'),
+      line('l2', '司', '我才没有！'),
+      line('l3', '类', '……')
+    ]
+  })
+  assert.equal(one.issues.filter((issue) => issue.code === 'antithesis_tick').length, 0)
+  const twice = lintDialogueFidelity({
+    title: 'x',
+    lines: [
+      line('l1', '类', '你演的不是色欲，是舍不得。'),
+      line('l2', '类', '阿尔弗雷德不是想占有，是怕失去。'),
+      line('l3', '司', '……')
+    ]
+  })
+  const ticks = twice.issues.filter((issue) => issue.code === 'antithesis_tick')
+  assert.deepEqual(ticks.map((issue) => issue.lineId), ['l2'], '保留第一处，多出来的逐条点名')
 })
 
 test('dialogue and critic prompts carry the adherence checklist and forbid spoken inner monologue', () => {

@@ -1719,6 +1719,38 @@ test('ResourceCatalog unlocks on-disk audio/bgm/cloud/*.mp3 and audio/se/cloud/*
   }
 })
 
+test('applyDirectorReviewPatches rewrites an inserted STOP ChangeBgm into a real stop cue', () => {
+  const patched = applyDirectorReviewPatches(
+    {
+      snippets: [{ type: 'Talk', data: { speaker: '司', content: '……', modelId: 1013 } }]
+    },
+    {
+      dramaticArc: 'ok',
+      emotionalContinuityAndVoice: 'ok',
+      audioAndSeDesign: 'ok',
+      stageRhythm: 'ok',
+      actingNaturalness: 'ok',
+      concreteFixes: [],
+      operations: [
+        {
+          op: 'insert_before',
+          index: 0,
+          snippet: {
+            type: 'ChangeBgm',
+            wait: false,
+            delay: 0,
+            data: { file: 'STOP', fadeMs: 600 }
+          }
+        }
+      ]
+    }
+  )
+  const bgm = patched.story.snippets[0]
+  assert.equal(bgm.type, 'ChangeBgm')
+  assert.equal(bgm.data.file, '')
+  assert.equal(bgm.data.stop, true)
+})
+
 test('applyDirectorReviewPatches preserves ttsText when update_talk content is unchanged and resetCameraIfNeeded avoids spurious CameraMove', () => {
   const patched = applyDirectorReviewPatches(
     {

@@ -3861,11 +3861,14 @@ export function validateAndFixStory(
         Math.max(0, toNumber(data.fadeMs, DEFAULT_BGM_FADE_MS))
       )
       const requested = cleanPath(data.file)
+      const stopAlias = /^(?:stop|none|off|mute|silence|静音|停止|无声)$/i.test(
+        requested.replace(/\.mp3$/i, '')
+      )
 
-      if (stop || requested.toLowerCase().replace(/\.mp3$/i, '') === 'bgm00000') {
-        if (requested && !stop) {
+      if (stop || stopAlias || requested.toLowerCase().replace(/\.mp3$/i, '') === 'bgm00000') {
+        if (requested && !stop && !stopAlias) {
           warn(`snippets[${index}] ChangeBgm bgm00000 按停止 BGM 处理`)
-        } else if (requested && stop) {
+        } else if (requested && stop && !stopAlias) {
           warn(`snippets[${index}] ChangeBgm 同时给了 file 和 stop，按停止处理`)
         }
         data.file = ''

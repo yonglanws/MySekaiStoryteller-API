@@ -333,10 +333,16 @@ export function normalizeBackground(view: CatalogView, value: unknown, contextHi
   return view.pickScenicFallbackImage(combinedHint) || view.defaultImage()
 }
 
+/** 模型常把「停曲」写成 STOP/none/off/静音，统一按 silence 处理，避免被当成无效文件名丢弃。 */
+export function isBgmStopAlias(value: unknown): boolean {
+  const text = str(value).trim().toLowerCase()
+  return /^(?:stop|none|off|silence|mute|静音|停止|无声|关掉)$/i.test(text)
+}
+
 export function matchBgm(view: CatalogView, value: unknown): string {
   const text = str(value).trim()
   if (!text) return ''
-  if (text.toLowerCase() === 'silence' || text.toLowerCase().startsWith('bgm00000')) {
+  if (isBgmStopAlias(text) || text.toLowerCase().startsWith('bgm00000')) {
     return 'silence'
   }
   return view.canonicalBgm(text) ?? ''
@@ -392,7 +398,7 @@ export function splitPromptBeats(text: string): string[] {
     if (Array.from(beat).length < 4) continue
     if (PROMPT_META_INSTRUCTION_RE.test(beat)) continue
     out.push(beat)
-    if (out.length >= 12) break
+    if (out.length >= 16) break
   }
   return out
 }
@@ -406,6 +412,33 @@ export function extractQuotedLines(text: string): string[] {
     if (quote && !out.includes(quote)) out.push(quote)
   }
   return out.slice(0, 6)
+}
+
+/**
+ * 从用户提示词里兜底提取「谁演谁」的扮演分配（模型漏填 roleAssignments 时用）。
+ *
+ * 只认已经入选角色的名字，避免把「他演得太入戏」这类叙述误当成分配；
+ * 角色名后面的宾语排除「得/的/了/着/完/到/成」等动词补语开头。
+ */
+export function extractRoleAssignments(text: string, castNames: string[] = []): string[] {
+  const names = [
+    ...new Set(castNames.map((name) => String(name ?? '').trim()).filter(Boolean))
+  ].sort((a, b) => b.length - a.length)
+  if (names.length === 0) return []
+  const escaped = names.map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')
+  const re = new RegExp(
+    `(${escaped})\\s*(?:饰演|扮演|出演|饰|演)\\s*(?!(?:得|的|了|着|过|起|完|到|成|出|进|上|下|在|给|把|被|让|和|跟|与|是|不|没|很|太|更|最|都|也|又|还|就|才|只|真|好))([\\u4e00-\\u9fa5A-Za-z0-9·]{2,12})`,
+    'g'
+  )
+  const out: string[] = []
+  for (const match of String(text ?? '').matchAll(re)) {
+    const who = (match[1] ?? '').trim()
+    const role = (match[2] ?? '').trim()
+    if (!who || !role) continue
+    const label = `${who}→${role}`
+    if (!out.includes(label)) out.push(label)
+  }
+  return out.slice(0, 8)
 }
 
 /**
@@ -638,6 +671,24 @@ export function formatPromptAdherenceBlock(plan: StagedCastPlan, budget: number)
   if (u.styleAnchor) {
     parts.push(`- 风格基调：${u.styleAnchor}（从第一句贯穿到最后一句，用词、节奏与情绪都按它定调）`)
   }
+  const requests = (u.explicitRequests ?? [])
+    .map((item) => oneLine(item, 80))
+    .filter(Boolean)
+    .slice(0, 6)
+  if (requests.length > 0) {
+    parts.push(
+      `- 用户明确要求（每个都要在对话里被自然演到，不能只让角色口头汇报）：${requests.join('；')}`
+    )
+  }
+  const roles = (u.roleAssignments ?? [])
+    .map((item) => oneLine(item, 60))
+    .filter(Boolean)
+    .slice(0, 8)
+  if (roles.length > 0) {
+    parts.push(
+      `- 扮演/剧中剧分配（必须由角色亲口说出来，连黑衣人/旁白这类小角色也不能省）：${roles.join('、')}`
+    )
+  }
   const beats = (u.plotBeats ?? []).filter(Boolean)
   if (beats.length > 0) {
     const perBeat = Math.max(2, Math.floor(budget / beats.length))
@@ -645,6 +696,9 @@ export function formatPromptAdherenceBlock(plan: StagedCastPlan, budget: number)
       `- 情节点（共 ${beats.length} 个，按顺序全部演出来，平均每个约 ${perBeat} 句；转折与情绪高点多给戏，过渡少给，不能一句话带过）：`
     )
     parts.push(...beats.map((beat, index) => `  ${index + 1}. ${beat}`))
+    parts.push(
+      '- 每条情节点至少用 2 句戏演出来；用户写「谁做了什么」，就必须由谁来做，禁止改写成另一个角色一句话讲解或总结。'
+    )
   }
   const quotes = (u.quotedLines ?? []).filter(Boolean)
   if (quotes.length > 0) {

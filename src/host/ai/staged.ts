@@ -51,6 +51,7 @@ export {
   resolveStoryMinutes,
   estimateDialogueSeconds,
   extractQuotedLines,
+  extractRoleAssignments,
   splitPromptBeats
 } from './staged/helpers'
 export {

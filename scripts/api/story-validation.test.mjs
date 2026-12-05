@@ -383,6 +383,23 @@ test('keeps registered ChangeBgm cues and drops unknown files', () => {
   assert.ok(warnings.some((warning) => warning.includes('not-registered.mp3')))
 })
 
+test('treats STOP written as a BGM file as a stop cue instead of dropping it', () => {
+  const story = makeStory()
+  story.snippets.splice(1, 0, {
+    type: 'ChangeBgm',
+    wait: false,
+    delay: 0,
+    data: { file: 'STOP', fadeMs: 600 }
+  })
+
+  const { story: fixed, warnings } = validateAndFixStory(story, makeView())
+  const bgms = fixed.snippets.filter((snippet) => snippet.type === 'ChangeBgm')
+  assert.equal(bgms.length, 1)
+  assert.equal(bgms[0].data.file, '')
+  assert.equal(bgms[0].data.stop, true)
+  assert.ok(!warnings.some((warning) => warning.includes("BGM 'STOP'")), '不再当成无效文件名丢弃')
+})
+
 test('compiles top-level bgm into opening and background-change cues', () => {
   const story = makeStory()
   story.images = [

@@ -16,6 +16,7 @@ import { normalizeScenarioEffectName } from '../scenarioCues'
 import {
   castMemberFor,
   extractQuotedLines,
+  extractRoleAssignments,
   formatCanonGroundingBrief,
   isRecord,
   lineBudget,
@@ -330,8 +331,11 @@ export function buildCastPrompt(view: CatalogView, options: StagedPromptOptions)
               }
             ]
           : [],
-      plotBeats: ['按顺序要演出来的情节点：谁做了什么、导致什么（4~8 条）'],
+      plotBeats: ['按顺序要演出来的情节点：谁做了什么、导致什么（简短 4~8 条，详细分镜 6~16 条）'],
       quotedLines: ['提示词里用引号写出的台词，逐字照抄；没有则留空数组'],
+      roleAssignments: [
+        '用户点名的扮演/剧中剧分配（如「宁宁→玛利亚」「类→黑衣人奥格」）；没有则留空数组'
+      ],
       styleAnchor: '一句话的题材与基调，如「剧中剧 + 恐怖题材的喜剧反差」',
       canonHooks: ['可自然呼应的官方设定、地点或过往事件'],
       avoidList: ['避免 OOC、说教式总结或套路化抒情']
@@ -401,6 +405,7 @@ ${bgmList || '（可使用 keep 或 silence）'}
 
 ## 选角与分幕要求
 - ${castRule}
+- **服装贴合提示词**：用户点名了服装（演出服/队服/校服/私服/特定活动服）时，必须从该角色的 \`[服装: ...=ID]\` 里选对应的 modelId；同名服装不存在就选最接近的一档，并在 role 里注明，不能因为默认服装更熟就忽略。
 - 若用户描述涉及明确的三方关系冲突（例如「真冬 + 真冬母亲 + 25时 KAITO」），请勿删掉核心当事人导致其余两人隔空争执，应一并选入 \`cast\`（通过 Normal 每次最多 2 人同框轮换呈现）；非「世界」持有者不直接肉身进入 SEKAI，虚拟歌手介入现实场景优先使用手机全息投影或梦境/错觉包装。
 - 给每个角色标明本场功能（谁发起、谁回应、谁吐槽、谁压轴）。
 - **自然分幕（1~3 幕 scenes，不强制凑数）**：
@@ -411,9 +416,10 @@ ${bgmList || '（可使用 keep 或 silence）'}
   - 善用 BGM 弧光：首幕（s1）必须从可用 BGM 清单选择贴合气氛的开场配乐（严禁首幕大段无声，只有 2~4 句冷开场且第 5 句前切入 BGM 才可留空）；中后段情绪转折或坦白前一幕可写 \`bgm: "silence"\`（对应官方 \`bgm00000\` 静音停曲留白），之后再接入情绪曲。
 - title 是短标题（不超过 12 个字），logline 一句话，outline 4~6 条写“发生什么”。
 - **先判断提示词是哪一种**：
-  - **简短提示词（愿望）**：用户给的是「想看什么」——一个设定、一对关系、一种反差或一种情绪，而不是大纲。把它读成一句愿望，再替用户补出一个**具体、可信、有画面**的小事件：谁在什么地方想做成什么、什么挡在前面、哪一刻发生反转、最后落在哪种情绪上。处境要能同时逼出每个角色最像自己的那一面（性格、口头禅、关系里的默契或别扭）；结尾让用户的愿望**自然发生**，而不是由角色把它说出来。优先写人物之间真实会发生的拌嘴、误会与和解，不要写成围坐轮流谈心的座谈会。
+  - **简短提示词（愿望）**：用户给的是「想看什么」——一个设定、一对关系、一种反差或一种情绪，而不是大纲。把它读成一句愿望，再替用户补出一个**具体、可信、有画面**的小事件：谁在什么地方想做成什么、什么挡在前面、哪一刻发生反转、最后落在哪种情绪上。处境要能同时逼出每个角色最像自己的那一面（性格、口头禅、关系里的默契或别扭）；结尾让用户的愿望**自然发生**，而不是由角色把它说出来。至少留一个让人记得住的具体细节（一个道具、一个习惯、一次误会或一句只有这对角色才会说的话），不要写成谁都能套用的普通探班/聊天日常。优先写人物之间真实会发生的拌嘴、误会与和解，不要写成围坐轮流谈心的座谈会。
   - **详细提示词（分镜）**：用户已经写好了剧情。提示词里的每个情节点都要按原顺序演出来，不得合并、跳过、颠倒因果或改写人物动机；用户给出的台词原样使用；题材风格（恐怖 / 悬疑 / 喜剧 / 催泪 / 剧中剧……）从头贯穿到尾。
-- **情节点表（plotBeats）**：把本场要演的情节点按顺序列成 4~8 条，每条一句话写「谁做了什么、导致什么」。详细提示词必须一条不漏地对应到用户原文；简短提示词由你补全出有起承转合的情节点。
+- **情节点表（plotBeats）**：把本场要演的情节点按顺序列成 4~8 条（详细分镜 6~16 条），每条一句话写「谁做了什么、导致什么」。详细提示词必须一条不漏地对应到用户原文：按用户原文的句子/段落拆，每个独立事件（含每一段「后续」）单独一条，**禁止把两个以上事件合并成一条**；用户写谁做了什么，就必须由谁来做，不能把「A 发现/通关/决定」改写成「B 直接讲解」。简短提示词由你补全出有起承转合的情节点。
+- **扮演分配（roleAssignments）**：用户点名的剧中剧/扮演关系逐条列出（如「宁宁→玛利亚」「类→黑衣人奥格」），**连黑衣人、旁白、道具这类小角色也不能省**；后续台词阶段必须让角色亲口把分配说出来。没有则留空数组。
 - **必用台词（quotedLines）**：提示词里用引号写出的台词，逐字照抄进数组；没有就留空数组。
 - **风格基调（styleAnchor）**：一句话概括题材、情绪基调与叙事节奏，后续台词与表演都按它定调。
 - **深度意图拆解（understanding）**：提炼显性要求（explicitRequests）、潜台词（implicitSubtext）、角色关系张力（relationshipDynamic）、情绪弧光（emotionalArc）、中段转折点（turningPoint：情绪温度在哪一拍转向及动因）、开场日常意象（openingMotif：前 1~4 句出现的具体物件或感官细节）、收尾回扣（closingCallback：结尾 2~3 句怎样轻巧呼应开场意象，替代说教总结）、各角色表里动机（characterGoals：想得到什么 vs 隐瞒什么）、官方连续性钩子（canonHooks）与禁忌避坑清单（avoidList）。
@@ -629,6 +635,7 @@ export function normalizeCastPlan(
     const parsed: StagedPromptUnderstanding & {
       plotBeats: string[]
       quotedLines: string[]
+      roleAssignments: string[]
       styleAnchor: string
     } = {
       explicitRequests: parseStringList(u.explicitRequests),
@@ -639,8 +646,12 @@ export function normalizeCastPlan(
       openingMotif: oneLine(u.openingMotif, 140),
       closingCallback: oneLine(u.closingCallback, 160),
       characterGoals: normalizeCharacterGoals(u.characterGoals),
-      plotBeats: parseStringList(u.plotBeats ?? u.beats, 12),
+      plotBeats: parseStringList(u.plotBeats ?? u.beats, 16),
       quotedLines: parseStringList(u.quotedLines ?? u.quotes, 6),
+      roleAssignments: parseStringList(
+        u.roleAssignments ?? u.roleAssignment ?? u.playRoles ?? u.roles,
+        8
+      ),
       styleAnchor: oneLine(u.styleAnchor ?? u.style, 80),
       canonHooks: parseStringList(u.canonHooks),
       avoidList: parseStringList(u.avoidList)
@@ -648,6 +659,12 @@ export function normalizeCastPlan(
     // 模型漏抄时用原文兜底：引号里的台词与提示词的情节点不能因为规划阶段偷懒而丢掉。
     if (parsed.quotedLines.length === 0) {
       parsed.quotedLines = extractQuotedLines(options.scene)
+    }
+    if (parsed.roleAssignments.length === 0) {
+      parsed.roleAssignments = extractRoleAssignments(
+        options.scene,
+        cast.map((member) => member.name)
+      )
     }
     if (parsed.plotBeats.length === 0) {
       // 只在提示词本身已经写成多句剧情时才切分兜底；一句话愿望留给规划自己补
@@ -665,11 +682,30 @@ export function normalizeCastPlan(
       (parsed.characterGoals?.length ?? 0) > 0 ||
       parsed.plotBeats.length > 0 ||
       parsed.quotedLines.length > 0 ||
+      parsed.roleAssignments.length > 0 ||
       Boolean(parsed.styleAnchor) ||
       parsed.canonHooks.length > 0 ||
       parsed.avoidList.length > 0
     ) {
       understanding = parsed
+    }
+  }
+  // 规划阶段完全没给 understanding 时，扮演分配仍不能丢：直接从原文兜底成最小理解块。
+  if (!understanding) {
+    const roles = extractRoleAssignments(
+      options.scene,
+      cast.map((member) => member.name)
+    )
+    if (roles.length > 0) {
+      understanding = {
+        explicitRequests: [],
+        implicitSubtext: '',
+        relationshipDynamic: '',
+        emotionalArc: '',
+        roleAssignments: roles,
+        canonHooks: [],
+        avoidList: []
+      }
     }
   }
 

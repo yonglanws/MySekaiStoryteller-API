@@ -160,6 +160,7 @@ export function buildDirectorReviewPrompt(
       '3. 音频设计（开场 BGM、高潮静音切停 ChangeBgm stop:true、PlaySe 物理/情绪音效）',
       '4. 舞台节奏（Wait 呼吸留白、独立 Motion 静默反应、原地单双人焦点淡入淡出切镜；日常/谈心保持 CameraZoom 与 CharacterShake 克制不滥用）',
       '5. 表情与动作自然度（重点排查：非打招呼/告别时误用 greeting/shakehand 大挥手、双人同时大挥手或同步大动作撞拍、生气时误用 blushed/fidget/armescape、疲惫/回房时误用 face_smile/plan、非哭泣拌嘴误用 face_cry；避免机械循环，也不要无故频繁乱动）',
+      '插入 ChangeBgm 时，停曲必须写 {"file":"","stop":true,"fadeMs":600}；严禁把 STOP 当文件名写进 file，也不要给日常场景硬加镜头推拉。',
       '若发现具体薄弱处，请在 operations 中输出精准局部修补（最多 12 条）；若成稿已经精良，operations 可为空数组。严禁编造不在清单中的动作/表情/音效，严禁输出 markdown。',
       '若通过 update_talk 修改台词正文，多行换行统一使用 \\n，严禁用 / 或 " / " 表示换行。'
     ].join('\n'),
@@ -306,6 +307,25 @@ export function applyDirectorReviewPatches<T extends { snippets: Array<Record<st
     'HideTalk'
   ])
 
+  // 终审模型有时把停曲写成 ChangeBgm(file:"STOP")；插入前统一改成官方的 file:"" + stop:true，
+  // 否则会被后续校验当成无效文件名丢弃，停曲指令直接消失。
+  const normalizeInsertedSnippet = (snippet: Record<string, unknown>): Record<string, unknown> => {
+    const cloned = structuredClone(snippet)
+    if (str(cloned.type) === 'ChangeBgm' && isRecord(cloned.data)) {
+      const data = cloned.data
+      const file = str(data.file).trim()
+      if (
+        data.stop === true ||
+        /^(?:stop|none|off|mute|silence|静音|停止|无声)$/i.test(file) ||
+        file.toLowerCase().startsWith('bgm00000')
+      ) {
+        data.file = ''
+        data.stop = true
+      }
+    }
+    return cloned
+  }
+
   for (const { op } of ordered) {
     const idx = op.index
     if (idx < 0 || idx >= originalLen || deleted.has(idx)) continue
@@ -326,7 +346,7 @@ export function applyDirectorReviewPatches<T extends { snippets: Array<Record<st
     if (op.op === 'insert_before' || op.op === 'insert_after') {
       if (!op.snippet || !safeInsertTypes.has(str(op.snippet.type))) continue
       const insertAt = op.op === 'insert_before' ? idx : idx + 1
-      snippets.splice(insertAt, 0, structuredClone(op.snippet))
+      snippets.splice(insertAt, 0, normalizeInsertedSnippet(op.snippet))
       appliedCount += 1
       continue
     }
