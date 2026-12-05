@@ -577,17 +577,19 @@ function classifyMotionByName(motionName: string): MotionInspection {
   const lower = clean.toLowerCase()
   const { style, stem } = parseMotionStem(clean)
   const styleHint =
-    style === 'cool'
+    style.startsWith('cool')
       ? '从容'
-      : style === 'cute'
+      : style.startsWith('cute')
         ? '可爱'
-        : style === 'happy'
+        : style.startsWith('happy')
           ? '开朗'
-          : style === 'adult'
+          : style.startsWith('adult')
             ? '沉稳'
-            : style === 'tsukasa'
-              ? '司式夸张'
-              : ''
+            : style.startsWith('proud')
+              ? '自信'
+              : style.startsWith('tsukasa')
+                ? '司式夸张'
+                : ''
   const withStyle = (label: string): string => (styleHint ? `${styleHint}·${label}` : label)
 
   if (

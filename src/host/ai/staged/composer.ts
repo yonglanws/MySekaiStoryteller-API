@@ -330,7 +330,7 @@ function clearActors(ctx: ComposerContext, ids: number[], _walkOutSet = new Set<
 function applyBgmDirective(
   ctx: ComposerContext,
   bgmDirective: string | undefined,
-  fadeMs = 700
+  fadeMs = 1500
 ): void {
   if (!bgmDirective || bgmDirective === 'keep') return
   const directive = /^(?:stop|none|off|mute|静音|停止|无声)$/i.test(bgmDirective.trim())
@@ -616,7 +616,7 @@ function emitOpeningScene(ctx: ComposerContext, scene0: StagedStagingScene): voi
       if (picked) initialBgm = picked
     }
   }
-  applyBgmDirective(ctx, initialBgm, 600)
+  applyBgmDirective(ctx, initialBgm, 1500)
   ensureNormalLayoutMode(ctx)
   const scene0Hint = [
     scene0.placeInfo,
@@ -714,7 +714,7 @@ function emitSceneTransition(
     })
     ctx.currentEffect = ''
   }
-  applyBgmDirective(ctx, nextScene.bgm, 900)
+  applyBgmDirective(ctx, nextScene.bgm, 1800)
 
   const nextSceneHint = [
     nextScene.placeInfo,

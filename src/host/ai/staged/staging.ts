@@ -203,7 +203,7 @@ export function buildStagingPrompt(
         stageGroup: {
           activeCast: [plan.cast[0]?.name ?? '']
         },
-        ...(secondBgm ? { bgmCut: { action: 'play', file: secondBgm, fadeMs: 900 } } : {})
+        ...(secondBgm ? { bgmCut: { action: 'play', file: secondBgm, fadeMs: 1800 } } : {})
       },
       ...(isDramaticEpisode
         ? [
@@ -285,8 +285,8 @@ ${presenceRule}
   - **开场 Telop / PlaceInfo 按需选用**：仅在时间/地点需要明确交代或跳幕时才写 \`telop\` / \`placeInfo\`，安静延续或私密谈心可直接入戏，不必每场千篇一律加 \`Telop + PlaceInfo\`。
   - 虚拟歌手在现实场景现身或远程通话时，在 \`hologramCast\` 或 \`hologram: { modelId, enabled: true }\` 启用 \`hologram\` 着色器；**非「世界」持有者（如普通家长/路人配角）不直接肉身 \`sekaiIn\` 进入 SEKAI**，若跨设定安排虚拟歌手与现实配角交锋，优先用手机全息投影（\`hologramCast\`）或梦境/错觉包装。
 - **音效贴合动作（宁缺毋滥）**：同一条台词最多 1 个 PlaySe；开场 1~2 句内不要叠 3 个音效；普通走进房间、放便当、坐下不要配 \`run_women\`/\`run_men\` 跑步声，只有台词明确在跑/追/逃时才用；没有对应动作就不要硬加脚步声，环境音优先选与画面动作一一对应的那一个。
-- **特效与转场**：跳时间/换场地优先善用 \`SideFade\`（\`transitionIn: "sideFade"\`），回忆段务必配 \`transitionIn: "flashback"\`, \`isFlashback: true\`（自动接 \`WhiteOut -> se00053_b -> FlashbackIn -> WhiteIn\`），时段/氛围变化用 \`ambient\`（\`normal\`/\`evening\`/\`night\`），出入 SEKAI 用 \`sekaiIn\`/\`sekaiOut\`，天候粒子用（${CURATED_SCENARIO_EFFECTS.join('/')}）。
-- **BGM 与停顿节奏**：首幕（s1）必须从可用 BGM 清单选定契合开场氛围的曲目（例如追逐/对峙/低落选戏剧或沉重曲，日常/喜剧选轻快日常曲）；若刻意做冷开场，最多留 2~4 句静音并在第 5 句（l5）前用 \`bgmCut\` 切入 BGM，**严禁前段大段无声**。全场 BGM 切换务必克制：**30~35 句规模剧本全场控制在 2~4 首以内**（不含 1 次高潮静默 \`silence\`），避免每隔 4~5 句频繁换曲打断情绪沉淀。大部分台词 \`delay: 0\`，只把 1.0/1.5 秒停顿放在关键沉默句的 \`pauseBefore\`。中后段转折前可将幕次 \`bgm\` 或 \`bgmCut\` 设为 \`silence\`（\`bgm00000\` 静音），留白 2~4 句后再接入下一首 BGM。
+- **特效与转场**：跳时间/换场地优先善用 \`SideFade\`（\`transitionIn: "sideFade"\`），回忆段务必配 \`transitionIn: "flashback"\`, \`isFlashback: true\`（自动接 \`WhiteOut -> se00053_b -> FlashbackIn -> WhiteIn\`），时段/氛围变化用 \`ambient\`（\`normal\`/\`evening\`/\`night\`），出入 SEKAI 用 \`sekaiIn\`/\`sekaiOut\`，天候粒子用（${CURATED_SCENARIO_EFFECTS.join('/')}）。\`scenarioEffect\` 还可以写官方剧情常用的舞台光效：\`light_down_01\`（聚光灯压暗/聚焦，认真或压抑场面）、\`line\` / \`line_legend\`（集中线/速度线，冲击或追逐）；不要用没有语义的随机粒子。官方每话约 33 个特效/转场提示，其中淡入淡出约 37%、换背景 18%、震动 8%、着色器 6%、场景特效 11%、侧滑 7%、字幕条 5%、回忆滤镜 5%：特效以「换场淡入淡出 + 少量点睛」为主，不是越多越好。
+- **BGM 与停顿节奏**：首幕（s1）必须从可用 BGM 清单选定契合开场氛围的曲目（例如追逐/对峙/低落选戏剧或沉重曲，日常/喜剧选轻快日常曲）；若刻意做冷开场，最多留 2~4 句静音并在第 5 句（l5）前用 \`bgmCut\` 切入 BGM，**严禁前段大段无声**。全场 BGM 切换务必克制：**30~35 句规模剧本全场控制在 2~4 首以内**，避免每隔 4~5 句频繁换曲打断情绪沉淀。大部分台词 \`delay: 0\`，只把 1.0/1.5 秒停顿放在关键沉默句的 \`pauseBefore\`。**换场要像官方一样先停曲**：官方每话约 8 次 BGM 事件，其中约一半是换场前后的 \`silence\`（\`bgm00000\`）——在每幕最后 1~2 句用 \`bgmCut: { action: "stop", fadeMs: 2000 }\` 停曲，让转场在黑场/侧滑里安静下来，下一幕再进新曲；不要把静音只留到全片唯一的高潮。
 - **严禁跨世界线误用 SEKAI 专属 BGM**：标注「仅限对应SEKAI场景 / 仅限SEKAI内使用 / SEKAI主题 / SEKAI氛围」的曲目（如无人「世界」主题曲 \`bgm_area00005\`/\`nightcode_untitled*\`、教室/舞台/街头/奇幻乐园「世界」主题曲 \`bgm_area00001..00004\`/\`*_untitled*\` 等）**绝对禁止**用于任何现实世界场景（卧室、客厅、家庭餐厅、教室、天台、涩谷街头、Nightcord 语音连线等）；进入某组合 SEKAI 时也只能选用该组合对应的 SEKAI 主题曲或通用 SEKAI 曲，严禁混用其他组合的 SEKAI 主题曲。
 - **对齐 Stage 1 转折点**：把 BGM 静音切停、1.0/1.5 秒停顿、镜头推近/震动与 Move 峰值优先安排在转折点前后 1~3 句；开场意象句给一个安静的停顿或特写，收尾回扣句不要加大动作。
 
@@ -1077,7 +1077,7 @@ export function normalizeStaging(
       if (action === 'stop' || isBgmStopAlias(item.bgmCut.file)) {
         ev.bgmCut = {
           action: 'stop',
-          fadeMs: Math.min(3000, Math.max(100, num(item.bgmCut.fadeMs, 600)))
+          fadeMs: Math.min(3000, Math.max(100, num(item.bgmCut.fadeMs, 2000)))
         }
       } else {
         const bgmFile = matchBgm(view, item.bgmCut.file)
@@ -1085,7 +1085,7 @@ export function normalizeStaging(
           ev.bgmCut = {
             action: 'play',
             file: bgmFile,
-            fadeMs: Math.min(3000, Math.max(100, num(item.bgmCut.fadeMs, 800)))
+            fadeMs: Math.min(3000, Math.max(100, num(item.bgmCut.fadeMs, 1800)))
           }
         }
       }

@@ -570,7 +570,7 @@ test('official script invariants stay in both prompt builders', () => {
     /绝不同时触发说话者与听者的身体动作/,
     'staged prompt prevents simultaneous dual-actor motions'
   )
-  assert.match(stagedText, /约 22% 的句子可以完全没有动作/, 'staged prompt allows still lines')
+  assert.match(stagedText, /约七成句子没有新动作是正常的/, 'staged prompt allows still lines')
 
   const story = buildStoryPrompt(view, {
     scene: '房间里聊天',

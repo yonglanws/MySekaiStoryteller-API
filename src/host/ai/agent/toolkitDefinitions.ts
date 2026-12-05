@@ -638,7 +638,7 @@ export const STORY_AGENT_TOOL_DEFINITIONS: LlmToolDefinition[] = [
           stageRhythm: {
             type: 'string',
             description:
-              '评估单人 Center 特写与双人 Left/Right 原地淡入淡出切镜（isMoved:false，严禁 Move 滑动）、Wait/独立 Motion 静默拍（每 40 句约 16~22 处）、SideFade/Flashback/AmbientColor 与克制的镜头/震动使用'
+              '评估单人 Center 特写与双人 Left/Right 原地淡入淡出切镜（isMoved:false，严禁 Move 滑动）、Wait/独立 Motion 静默拍（每 40 句约 6~9 处）、SideFade/Flashback/AmbientColor 与克制的镜头/震动使用'
           },
           actingNaturalness: {
             type: 'string',

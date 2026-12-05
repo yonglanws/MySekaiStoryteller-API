@@ -32,101 +32,21 @@ import {
   isBgmAllowedInScene
 } from './bgmGuard'
 import { CURATED_SCENARIO_SES, resolveScenarioSe } from './scenarioCues'
+import {
+  OFFICIAL_FACIAL_PROMPT_KINDS,
+  OFFICIAL_MOTION_PROMPT_KINDS,
+  officialFacialWeight,
+  officialMotionWeight
+} from './officialPriors'
 
 // 单个角色的动作/表情提示词上限。云端角色普遍有 240+ 动作、50~140 表情，
 // 全量清单会占掉提示词绝大部分，而且长编号列表会诱导模型拼出不存在的名称。
-// 这里按语义挑出覆盖常见情绪的完整名称：既小又准，模型不必猜编号。
+// 名额按官方最新剧情的真实占比分配：歪头约一半、点头/摆姿各一成多，
+// 其余情绪动作各留一个代表，既小又准，模型不必猜编号。
 const MOTION_PROMPT_LIMIT = 34
 const FACIAL_PROMPT_LIMIT = 32
-const MOTION_PROMPT_KINDS: Array<[string, number]> = [
-  ['nod', 2],
-  ['tilthead', 2],
-  ['sad', 2],
-  ['trouble', 2],
-  ['shakehead', 2],
-  ['sigh', 2],
-  ['forward', 2],
-  ['think', 2],
-  ['glad', 1],
-  ['surprise', 1],
-  ['shy', 1],
-  ['blushed', 1],
-  ['relief', 2],
-  ['lookaway', 2],
-  ['lookdown', 1],
-  ['lookup', 1],
-  ['angry', 1],
-  ['fidget', 1],
-  ['greeting', 2],
-  ['smug', 1],
-  ['wink', 1],
-  ['purpose', 1],
-  ['regret', 1],
-  ['guts', 1],
-  ['pride', 1],
-  ['disgust', 1],
-  ['posesad', 1],
-  ['posetrouble', 1],
-  ['posenod', 1],
-  ['posetilthead', 1],
-  ['poseangry', 1],
-  ['scared', 1],
-  ['serious', 1],
-  ['wandahoi', 1],
-  ['pose', 1],
-  ['default', 1]
-]
-const FACIAL_PROMPT_KINDS: Array<[string, number]> = [
-  ['face_normal', 1],
-  ['face_smallmouth', 1],
-  ['face_smile', 2],
-  ['face_closeeye', 2],
-  ['face_serious', 2],
-  ['face_trouble', 2],
-  ['face_sad', 3],
-  ['face_cry', 3],
-  ['face_worry', 1],
-  ['face_purpose', 1],
-  ['face_regret', 1],
-  ['face_angry', 1],
-  ['face_lookaway', 1],
-  ['face_surprise', 1],
-  ['face_shy', 1],
-  ['face_shock', 1],
-  ['face_notice', 1],
-  ['face_scared', 1],
-  ['face_smug', 1],
-  ['face_wink', 1],
-  ['face_sparkling', 1],
-  ['face_disgust', 1],
-  ['face_blushed', 1],
-  ['face_sleepy', 1],
-  ['face_darknormal', 1],
-  ['face_darksmile', 1],
-  ['face_darksad', 1],
-  ['face_darkangry', 1],
-  ['face_darkcloseeye', 1],
-  ['face_darktrouble', 1],
-  ['face_darkserious', 1],
-  ['face_darksmallmouth', 1],
-  ['face_ncsmile', 1],
-  ['face_ncsad', 1],
-  ['face_ncangry', 1],
-  ['face_nctrouble', 1],
-  ['face_night_smile', 1],
-  ['face_night_sad', 1],
-  ['face_sharp', 1],
-  ['face_coldeyes', 1],
-  ['face_emptiness', 1],
-  ['face_lookdown', 1],
-  ['face_sigh', 1],
-  ['face_doya', 1],
-  ['face_hawawa', 1],
-  ['face_tired', 1],
-  ['face_baffling', 1],
-  ['face_play', 1],
-  ['face_sing', 1]
-]
+const MOTION_PROMPT_KINDS: ReadonlyArray<readonly [string, number]> = OFFICIAL_MOTION_PROMPT_KINDS
+const FACIAL_PROMPT_KINDS: ReadonlyArray<readonly [string, number]> = OFFICIAL_FACIAL_PROMPT_KINDS
 
 function motionKind(name: string): string {
   const segment = name.split('-').pop() ?? name
@@ -146,7 +66,9 @@ function motionStyle(name: string): string {
 }
 
 function comparePromptNames(a: string, b: string): number {
-  const rank = (name: string): [number, number, number, number, string] => {
+  const rank = (name: string): [number, number, number, number, number, string] => {
+    // 官方最新剧情里真实高频出现的同名动作/表情优先；未收录的名字退回风格/编号排序。
+    const official = -Math.max(officialMotionWeight(name), officialFacialWeight(name))
     const style = motionStyle(name)
     const styleRank = style.startsWith('normal')
       ? 0
@@ -156,7 +78,7 @@ function comparePromptNames(a: string, b: string): number {
     const mirrored = /\d+[a-zA-Z]$/.test(name) ? 1 : 0
     const numberMatch = /(\d+)[a-z]?$/.exec(name)
     const number = numberMatch ? Number(numberMatch[1]) : 99
-    return [styleRank, mirrored, number === 1 ? 0 : 1, name.length, name]
+    return [official, styleRank, mirrored, number === 1 ? 0 : 1, name.length, name]
   }
   const left = rank(a)
   const right = rank(b)
@@ -170,7 +92,7 @@ function comparePromptNames(a: string, b: string): number {
 function curateNames(
   names: string[],
   kindOf: (name: string) => string,
-  priorities: Array<[string, number]>,
+  priorities: ReadonlyArray<readonly [string, number]>,
   limit: number,
   defaultName = ''
 ): string[] {
@@ -2072,7 +1994,7 @@ ChangeLayoutMode → BlackOut → ChangeBackgroundImage → BlackIn → （可�
 ## 对话与表演规范
 
 - **每句台词最多 1 个身体动作（官方句首 at=0 节奏）**：[{"at":0,"modelId":角色ID,"motion":"完整动作名","facial":"完整表情名"}]。官方 PJSK 100% 的台词动作均在句首 \`at: 0\` 触发；禁止同句里让说话者和听者同时做身体动作，也**禁止在句中 \`at: 0.5..0.85\` 塞入听者错峰身体动作**。
-- **自然动作频率、哭戏持续表情与听者回应**：约 70%~80% 的台词在句首配 1 个贴合情绪的身体动作，其余约 20%~25%（如短回应、情绪延续句、刚入场首句）可留空 \`motion\` 仅切 \`facial\` 或自然保持姿态；**哭泣/崩溃/高潮吐露段落（连续 4~8+ 句）应自然持续保持 \`face_cry_*\` / \`face_sad_*\` 哭泣表情**（期间仅微调身体动作或省略 motion），切忌每句机械轮换跳脸或插入 \`face_closeeye\` 破坏情绪连贯；长句（>=6 秒）后半拍可酌情插 1 条同说话者的并发 \`Motion\`（\`wait:false, delay:2.5~4.5\`）。听者反应优先通过单人 Center 原地渐变反打切镜、句间独立 \`Motion\` 静默拍或双人同框句首 \`at: 0\` 纯 \`facial\` 微调表现（内心独白句听者听不见，不给听者加反应）。
+- **自然动作频率、哭戏持续表情与听者回应**：约三成台词在句首配 1 个贴合情绪的身体动作，约六成台词会换表情，其余句子（短回应、情绪延续句、刚入场首句）可留空 \`motion\` 仅切 \`facial\` 或自然保持姿态；**哭泣/崩溃/高潮吐露段落（连续 4~8+ 句）应自然持续保持 \`face_cry_*\` / \`face_sad_*\` 哭泣表情**（期间仅微调身体动作或省略 motion），切忌每句机械轮换跳脸或插入 \`face_closeeye\` 破坏情绪连贯；长句（>=6 秒）后半拍可酌情插 1 条同说话者的并发 \`Motion\`（\`wait:false, delay:2.5~4.5\`）。听者反应优先通过单人 Center 原地渐变反打切镜、句间独立 \`Motion\` 静默拍或双人同框句首 \`at: 0\` 纯 \`facial\` 微调表现（内心独白句听者听不见，不给听者加反应）。
 - **动作与表情双重对位剧情（丰富自然不死板）**：善用角色多样的动作编号与贴合气氛的跨风格动作（近期官方跨风格切换约 30%），避免整场只循环 4~5 个动作；仔细核对动作与表情括号语义（含 \`ParamMouthForm >= 0.2\` 标出的 \`苦笑/嘴角上扬\`），**悲伤/哭泣/愤怒/惊愕/绝望对峙句严禁使用任何微笑、含泪微笑或嘴角上扬表情（除非台词明确写到苦笑或安抚微笑）**，也禁止用 \`glad\`/\`happy\`/\`greeting\`/\`playful\` 动作；**悲伤/绝望/独白句禁止误挂 \`face_surprise_01\`/\`face_notice_01\`/\`face_shock_01\`（除非台词本身明确吃惊），含泪自责/懊悔句禁止误挂 \`face_angry_01\`**；\`LayoutAppear\` 的 \`facial\` 也必须贴合前后对话氛围，避免默认站姿。**朝比奈真冬 / 真冬**保持克制内敛神情，避免大笑与夸张欢快动作。
 - **停顿节奏**：约 90% 的 Talk 设 \`delay: 0\`；仅在沉默/转折/静默反应后使用 \`delay: 1.0\` 或 \`1.5\`，不要每句写 0.1/0.15。
 - **自然连说与潜台词（贴合原作节奏）**：避免机械一问一答交替，同一角色常用 2~3 句自然连说（先短反应，再跟进想法）。**每句 content 都会被角色语音念出来：禁止任何括号内容**——既不写「（微笑）」「（挠头）」「（叹气）」等舞台动作括号，也不写「（……她其实也很在意吧）」这类内心独白（动作神态用 motion/facial 表现，心理活动只靠说出口的话、改口与停顿「……」流露）。

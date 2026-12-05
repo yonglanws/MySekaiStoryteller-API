@@ -1,4 +1,4 @@
-import { Container, Graphics, Rectangle, Sprite, Texture } from 'pixi.js'
+import { BLEND_MODES, Container, Graphics, Rectangle, Sprite, Texture } from 'pixi.js'
 import type AdvancedModel from '../model/AdvancedModel'
 import { loadInappTexture } from './InappTextures'
 import { createMulberry32 } from './OfficialFilters'
@@ -279,6 +279,8 @@ export type ScenarioEffectPreset =
   | 'memories'
   | 'bubble'
   | 'mist'
+  | 'spotlight'
+  | 'dim'
 
 interface OverlayParticle {
   g: Graphics
@@ -298,6 +300,8 @@ export function classifyScenarioEffect(name: string): ScenarioEffectPreset {
   if (/rain|ame|雨|thunder|storm/.test(n)) return 'rain'
   if (/snow|yuki|雪|ice|blizzard/.test(n)) return 'snow'
   if (/sakura|cherry|petal|桜|花|hanabira/.test(n)) return 'sakura'
+  if (/black_?out|blackout|darken|dim_?\d|fade_?to_?black/.test(n)) return 'dim'
+  if (/light_?down|light_?up|spot_?light|sun_?light|starlight|lighting/.test(n)) return 'spotlight'
   if (/speed|line|dash|集中|wind_line|impact/.test(n)) return 'speedlines'
   if (/memor|recollect|回想|vignette|flashback/.test(n)) return 'memories'
   if (/bubble|泡|water|sea/.test(n)) return 'bubble'
@@ -317,6 +321,7 @@ export class ScenarioEffectOverlay extends Container {
   private readonly items: OverlayParticle[] = []
   private readonly backdrop: Graphics
   private elapsedSec = 0
+  private reveal = 0
   private stopping = false
   private fadeAlpha = 1
 
@@ -336,18 +341,71 @@ export class ScenarioEffectOverlay extends Container {
 
     if (this.preset === 'memories') {
       this.drawMemoriesFrame()
+    } else if (this.preset === 'spotlight') {
+      this.drawSpotlight()
+    } else if (this.preset === 'dim') {
+      this.drawDim()
     }
     const count =
-      this.preset === 'rain'
-        ? 64
-        : this.preset === 'speedlines'
-          ? 28
-          : this.preset === 'mist'
-            ? 14
-            : 36
+      this.preset === 'dim' || this.preset === 'spotlight'
+        ? 0
+        : this.preset === 'rain'
+          ? 64
+          : this.preset === 'speedlines'
+            ? 28
+            : this.preset === 'mist'
+              ? 14
+              : 36
     for (let i = 0; i < count; i++) {
       this.spawnItem(true)
     }
+  }
+
+  /**
+   * 官方 `light_down_*` / `spot_light`：顶光聚光灯锥。
+   * 用多层低透明度梯形叠加出柔和的加法光锥（对应官方的 mat_add 材质），
+   * 不画不透明黑底，避免挡住角色。
+   */
+  private drawSpotlight(): void {
+    const g = this.backdrop
+    const w = this.widthPx
+    const h = this.heightPx
+    g.clear()
+    g.blendMode = BLEND_MODES.ADD
+    const layers = 6
+    for (let i = 0; i < layers; i++) {
+      const t = i / (layers - 1)
+      const topHalf = w * (0.035 + 0.02 * t)
+      const bottomHalf = w * (0.2 + 0.28 * t)
+      const topY = -h * 0.05
+      const bottomY = h * (0.62 + 0.34 * t)
+      g.beginFill(0xfff1cc, 0.045)
+      g.drawPolygon([
+        w * 0.5 - topHalf,
+        topY,
+        w * 0.5 + topHalf,
+        topY,
+        w * 0.5 + bottomHalf,
+        bottomY,
+        w * 0.5 - bottomHalf,
+        bottomY
+      ])
+      g.endFill()
+    }
+    // 灯位处的一点柔光
+    g.beginFill(0xfff6dd, 0.08)
+    g.drawEllipse(w * 0.5, -h * 0.02, w * 0.16, h * 0.05)
+    g.endFill()
+  }
+
+  /** 官方 `black_out_*` / 压黑：整屏低透明度黑幕，缓慢压暗。 */
+  private drawDim(): void {
+    const g = this.backdrop
+    g.clear()
+    g.beginFill(0x000000, 0.3)
+    g.drawRect(0, 0, this.widthPx, this.heightPx)
+    g.endFill()
+    g.alpha = 0
   }
 
   private drawMemoriesFrame(): void {
@@ -501,6 +559,14 @@ export class ScenarioEffectOverlay extends Container {
       this.fadeAlpha = Math.max(0, this.fadeAlpha - dt * 2.5)
       this.alpha = this.fadeAlpha
       if (this.fadeAlpha <= 0) return
+    }
+
+    if (this.preset === 'spotlight' || this.preset === 'dim') {
+      this.reveal = Math.min(1, this.reveal + dt * 1.4)
+      const pulse =
+        this.preset === 'spotlight' ? 0.9 + 0.1 * Math.sin(this.elapsedSec * 0.8) : 1
+      this.backdrop.alpha = this.reveal * pulse
+      return
     }
 
     for (const p of this.items) {

@@ -111,10 +111,11 @@ const TTS_TRANSLATE_CONCURRENCY = 4
 
 /**
  * 表演设计的身体动作覆盖率下限（带 motion 的台词占比）。
- * 低于它就追加一次定向补演；官方基线约 78% 台词带 1 个动作、22% 允许静止，
- * 这里取一半作为「明显站桩」的分界，避免对本来就克制的剧本过度加戏。
+ * 官方最新活动剧情实测约三成台词会换身体动作、约六成会换表情（事件 190+ 加权），
+ * 低于 30% 才算明显站桩；补演只补到 45%，避免把克制的官方节奏补成每句都动。
  */
-const DIRECTION_MIN_MOTION_COVERAGE = 0.5
+const DIRECTION_MIN_MOTION_COVERAGE = 0.3
+const DIRECTION_TARGET_MOTION_COVERAGE = 0.45
 
 export interface GenerateStoryOptions {
   prompt: string
@@ -1398,11 +1399,18 @@ export class StoryWriter {
     const beforeCoverage = motionCoverage(direction)
     if (beforeCoverage < DIRECTION_MIN_MOTION_COVERAGE && dialogue.lines.length >= 6) {
       const byId = new Map(direction.lines.map((entry) => [entry.id, entry]))
+      const withMotionCount = dialogue.lines.filter((line) => {
+        const entry = byId.get(line.id)
+        return Boolean(entry?.motion || entry?.beats?.some((beat) => Boolean(beat.motion)))
+      }).length
+      // 只补到官方节奏附近，不把整场补成每句都有动作。
+      const targetCount = Math.ceil(dialogue.lines.length * DIRECTION_TARGET_MOTION_COVERAGE)
       const missingIds = dialogue.lines
         .filter((line) => {
           const entry = byId.get(line.id)
           return !entry?.motion && !entry?.beats?.some((beat) => Boolean(beat.motion))
         })
+        .slice(0, Math.max(0, targetCount - withMotionCount))
         .map((line) => line.id)
       warnings.push(
         `表演动作密度偏低（${Math.round(beforeCoverage * 100)}%），已请求定向补演 ${missingIds.length} 句`
