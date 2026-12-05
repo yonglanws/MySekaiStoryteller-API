@@ -1911,7 +1911,7 @@ const MOTION_ROLES_BY_DRAMATIC_MOOD: Record<DramaticContextMood, MotionSemanticR
   shy_hesitation: ['shy', 'trouble', 'think', 'tilthead'],
   angry_frustration: ['angry', 'shakehead', 'forward', 'trouble'],
   sad_regret: ['sad', 'trouble', 'shakehead', 'think', 'nod', 'relief', 'forward'],
-  cheerful_banter: ['glad', 'playful', 'nod', 'tilthead', 'relief'],
+  cheerful_banter: ['glad', 'nod', 'tilthead', 'relief', 'playful'],
   attentive_listen: ['nod', 'think', 'tilthead', 'relief', 'trouble'],
   thinking_monologue: ['think', 'trouble', 'sad', 'nod', 'relief'],
   entry_exit: ['nod', 'tilthead', 'relief', 'forward', 'think'],
