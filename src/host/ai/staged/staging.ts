@@ -106,7 +106,9 @@ export function buildStagingPrompt(
     )
     .join('\n')
 
-  const stagingQuery = `${options.scene} ${plan.event} ${plan.cast.map((c) => c.name).join(' ')} ${dialogue.lines
+  const stagingQuery = `${options.scene} ${plan.event} ${plan.logline} ${
+    plan.understanding?.sceneTexture ?? ''
+  } ${plan.understanding?.emotionalArc ?? ''} ${plan.cast.map((c) => c.name).join(' ')} ${dialogue.lines
     .slice(0, 12)
     .map((l) => l.content)
     .join(' ')}`
@@ -236,7 +238,11 @@ export function buildStagingPrompt(
       .join('\n'),
     user: `## 本场与大纲
 小事件：${plan.event || options.scene}
-${formatDirectingAnchorBlock(plan)}
+${formatDirectingAnchorBlock(plan)}${
+      plan.understanding?.sceneTexture
+        ? `\n场景质感：${plan.understanding.sceneTexture}\n`
+        : ''
+    }
 角色（共 ${plan.cast.length} 名）：
 ${castList}${formatWorldviewCueBlock(options.ragContext)}
 
@@ -248,6 +254,14 @@ ${backgrounds || '（无）'}
 
 ## 可用 BGM（填 file/id，静音切停写 "silence"）
 ${bgms || '（无描述 BGM，可留空或用 silence）'}
+
+## BGM 挑选：先定音乐功能，再从候选里选（不要只看曲名）
+- 铺日常/让对话自然：轻松日常、温暖治愈（中拍/中慢）
+- 压住不安/埋秘密：紧张悬疑、宁静深夜（慢板/低音）
+- 托住悲伤/让情绪沉下来：感伤忧郁、宁静深夜
+- 推高潮/冲突爆发：热血激昂、紧张悬疑（中快/快）
+- 留白/让台词自己说话：silence
+选择时读候选的 [情绪·节奏] 与描述里的乐器/场景词；如果候选都不贴，宁可 silence，不要随手选一首。换曲必须有动机（换地点/跳时间/情绪转折），否则 keep。角色主题曲只在对应角色主导的场景用，群像/跨团用通用曲。
 
 ## 可用官方音效 PlaySe（约每 40 句安排 2~4 次，按动作/环境语义选）
 ${view.seList(stagingQuery, 32)}

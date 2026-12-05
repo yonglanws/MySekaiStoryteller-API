@@ -25,6 +25,7 @@ import {
   normalizeAmbient,
   normalizeBackground,
   normalizeCharacterGoals,
+  normalizeCharacterHabits,
   normalizeTransitionKind,
   oneLine,
   personaSummary,
@@ -331,6 +332,17 @@ export function buildCastPrompt(view: CatalogView, options: StagedPromptOptions)
               }
             ]
           : [],
+      sceneTexture: '本场的物理质感：谁手上在做什么、环境里有什么声音/光线/气味',
+      characterHabits:
+        exampleCast.length > 0
+          ? [
+              {
+                cast: exampleCast[0].name,
+                habit: '本场会露出的一个私人小习惯/小动作（不是通用口头禅）'
+              }
+            ]
+          : [],
+      emotionalTell: '情绪最重的那一拍，角色身体先于台词做了什么',
       plotBeats: ['按顺序要演出来的情节点：谁做了什么、导致什么（简短 4~8 条，详细分镜 6~16 条）'],
       quotedLines: ['提示词里用引号写出的台词，逐字照抄；没有则留空数组'],
       roleAssignments: [
@@ -423,6 +435,9 @@ ${bgmList || '（可使用 keep 或 silence）'}
 - **必用台词（quotedLines）**：提示词里用引号写出的台词，逐字照抄进数组；没有就留空数组。
 - **风格基调（styleAnchor）**：一句话概括题材、情绪基调与叙事节奏，后续台词与表演都按它定调。
 - **深度意图拆解（understanding）**：提炼显性要求（explicitRequests）、潜台词（implicitSubtext）、角色关系张力（relationshipDynamic）、情绪弧光（emotionalArc）、中段转折点（turningPoint：情绪温度在哪一拍转向及动因）、开场日常意象（openingMotif：前 1~4 句出现的具体物件或感官细节）、收尾回扣（closingCallback：结尾 2~3 句怎样轻巧呼应开场意象，替代说教总结）、各角色表里动机（characterGoals：想得到什么 vs 隐瞒什么）、官方连续性钩子（canonHooks）与禁忌避坑清单（avoidList）。
+- **场景质感（sceneTexture）**：写清本场谁的手上在做什么、环境里有什么声音/光线/气味（如「司蹲在舞台边用胶带补道具，侧幕被风吹得沙沙响」）。台词要长在这个质感上，人物手上有事做，不要两个人在真空里对话。
+- **私人小习惯（characterHabits）**：给每个主要角色一个本场会露出的私人小习惯/小动作（转笔、拽袖口、把便当盒摆正、笑到一半收住），不是通用口头禅；后续台词与表演要自然用到，不要解释。
+- **情绪身体先行（emotionalTell）**：指出情绪最重的那一拍，角色身体先于台词做了什么（手指停在半空、把杯子放歪、笑到一半收住），供表演阶段选动作。
 - **两两称呼表（pairwiseAddress）**：列出入选角色彼此的准确官方中文称呼与日文称呼/敬语（如 zh/ja），供后续对白与日文配音翻译严格遵守。
 - **多面检索查询（retrievalQueries）**：给出 2~3 条简短精准的检索短语（plot 剧情事件、voice 角色互动口吻、worldview 地点/设定），用于下一阶段检索官方参考语料。
 
@@ -646,6 +661,9 @@ export function normalizeCastPlan(
       openingMotif: oneLine(u.openingMotif, 140),
       closingCallback: oneLine(u.closingCallback, 160),
       characterGoals: normalizeCharacterGoals(u.characterGoals),
+      sceneTexture: oneLine(u.sceneTexture ?? u.texture ?? u.physicalTexture, 220),
+      characterHabits: normalizeCharacterHabits(u.characterHabits ?? u.habits),
+      emotionalTell: oneLine(u.emotionalTell ?? u.physicalTell ?? u.emotionalBeat, 180),
       plotBeats: parseStringList(u.plotBeats ?? u.beats, 16),
       quotedLines: parseStringList(u.quotedLines ?? u.quotes, 6),
       roleAssignments: parseStringList(
@@ -680,6 +698,9 @@ export function normalizeCastPlan(
       parsed.openingMotif ||
       parsed.closingCallback ||
       (parsed.characterGoals?.length ?? 0) > 0 ||
+      Boolean(parsed.sceneTexture) ||
+      (parsed.characterHabits?.length ?? 0) > 0 ||
+      Boolean(parsed.emotionalTell) ||
       parsed.plotBeats.length > 0 ||
       parsed.quotedLines.length > 0 ||
       parsed.roleAssignments.length > 0 ||

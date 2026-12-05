@@ -20,7 +20,9 @@ import { loadPersonas } from '../../out-host/host/ai/personas.js'
 import { CatalogView } from '../../out-host/host/ai/prompt.js'
 import {
   buildDialoguePrompt,
+  buildDirectionPrompt,
   buildPersonaCriticPrompt,
+  buildStagingPrompt,
   extractQuotedLines,
   extractRoleAssignments,
   formatPromptAdherenceBlock,
@@ -429,6 +431,9 @@ test('dialogue and critic prompts carry the adherence checklist and forbid spoke
       understanding: {
         explicitRequests: ['咲希听到那句话'],
         styleAnchor: '亲情催泪，从日常急转直下',
+        sceneTexture: '司蹲在舞台边用胶带补道具，侧幕被风吹得沙沙响',
+        characterHabits: [{ cast: '司', habit: '紧张时会转笔' }],
+        emotionalTell: '笑到一半收住，手指停在半空',
         plotBeats: ['排练开始，司入戏', '司把哥哥代入自己', '司说错了台词', '咲希跑走，司追不上'],
         quotedLines: ['我讨厌咲希，如果咲希消失就好了'],
         implicitSubtext: '',
@@ -458,6 +463,11 @@ test('dialogue and critic prompts carry the adherence checklist and forbid spoke
   assert.ok(prompt.user.includes('必须原样出现的台词：「我讨厌咲希，如果咲希消失就好了」'))
   assert.ok(prompt.user.includes('目标约 45 句'), '句数预算随时长上浮')
   assert.ok(prompt.user.includes('像真人对话，不是轮流汇报心情'))
+  assert.ok(prompt.user.includes('按真实场景写'))
+  assert.ok(prompt.user.includes('情绪三拍'))
+  assert.ok(prompt.user.includes('场景质感：司蹲在舞台边用胶带补道具'))
+  assert.ok(prompt.user.includes('紧张时会转笔'))
+  assert.ok(prompt.user.includes('情绪身体先行：笑到一半收住'))
 
   const block = formatPromptAdherenceBlock(plan, 45)
   assert.ok(block.includes('平均每个约 11 句'))
@@ -470,6 +480,23 @@ test('dialogue and critic prompts carry the adherence checklist and forbid spoke
       line('l2', '咲希', '好呀，哥哥。', { inner: '其实有点担心哥哥的状态' })
     ]
   }
+  const direction = buildDirectionPrompt(view, plan, dialogue, {
+    scene: DETAILED_PROMPT,
+    personas,
+    targetMinutes: 4.5
+  })
+  assert.ok(direction.user.includes('动作挑选：先读身体冲动'))
+  assert.ok(direction.user.includes('表情挑选：先读潜台词'))
+  assert.ok(direction.user.includes('本场物理质感'))
+  assert.ok(direction.user.includes('紧张时会转笔'), '私人小习惯进入表演提示词')
+  assert.ok(direction.user.includes('情绪最重的一拍'))
+  const staging = buildStagingPrompt(view, plan, dialogue, {
+    scene: DETAILED_PROMPT,
+    personas,
+    targetMinutes: 4.5
+  })
+  assert.ok(staging.user.includes('BGM 挑选：先定音乐功能'))
+  assert.ok(staging.user.includes('场景质感：司蹲在舞台边用胶带补道具'))
   const critic = buildPersonaCriticPrompt(
     plan,
     dialogue,

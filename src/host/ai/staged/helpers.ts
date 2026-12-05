@@ -27,6 +27,7 @@ import type {
   StagedCastMember,
   StagedCastPlan,
   StagedCharacterGoal,
+  StagedCharacterHabit,
   StagedDialogue,
   StagedDialogueLine,
   StagedDirection,
@@ -495,6 +496,24 @@ export function normalizeCharacterGoals(raw: unknown): StagedCharacterGoal[] {
   return goals
 }
 
+/** 解析 Stage 1 输出的私人小习惯；容忍字符串条目与不同字段别名。 */
+export function normalizeCharacterHabits(raw: unknown): StagedCharacterHabit[] {
+  if (!Array.isArray(raw)) return []
+  const habits: StagedCharacterHabit[] = []
+  for (const item of raw) {
+    if (typeof item === 'string') {
+      const habit = oneLine(item, 80)
+      if (habit) habits.push({ cast: '', habit })
+    } else if (isRecord(item)) {
+      const cast = oneLine(item.cast ?? item.name ?? item.who ?? item.id, 24)
+      const habit = oneLine(item.habit ?? item.action ?? item.detail ?? item.tell, 80)
+      if (habit) habits.push({ cast, habit })
+    }
+    if (habits.length >= 6) break
+  }
+  return habits
+}
+
 export function formatUnderstandingBlock(plan: StagedCastPlan): string {
   const u = plan.understanding
   if (!u) return ''
@@ -517,6 +536,16 @@ export function formatUnderstandingBlock(plan: StagedCastPlan): string {
     })
     parts.push(`- 角色表里动机：${rows.join('；')}`)
   }
+  if (u.sceneTexture) parts.push(`- 场景质感：${u.sceneTexture}`)
+  const habits = u.characterHabits ?? []
+  if (habits.length > 0) {
+    parts.push(
+      `- 私人小习惯：${habits
+        .map((habit) => `${habit.cast || '角色'}（${habit.habit}）`)
+        .join('；')}`
+    )
+  }
+  if (u.emotionalTell) parts.push(`- 情绪身体先行：${u.emotionalTell}`)
   if (u.styleAnchor) parts.push(`- 风格基调：${u.styleAnchor}`)
   if (u.canonHooks.length > 0) parts.push(`- 官方呼应点：${u.canonHooks.join('；')}`)
   if (u.avoidList.length > 0) parts.push(`- 避坑禁忌：${u.avoidList.join('；')}`)
@@ -688,6 +717,20 @@ export function formatPromptAdherenceBlock(plan: StagedCastPlan, budget: number)
     parts.push(
       `- 扮演/剧中剧分配（必须由角色亲口说出来，连黑衣人/旁白这类小角色也不能省）：${roles.join('、')}`
     )
+  }
+  if (u.sceneTexture) {
+    parts.push(`- 场景质感：${u.sceneTexture}（台词要长在这个质感上，人物手上有事做）`)
+  }
+  const habits = (u.characterHabits ?? []).filter((item) => item.habit)
+  if (habits.length > 0) {
+    parts.push(
+      `- 私人小习惯（至少自然露出 1~2 个，不要解释）：${habits
+        .map((item) => `${item.cast || '角色'}（${item.habit}）`)
+        .join('；')}`
+    )
+  }
+  if (u.emotionalTell) {
+    parts.push(`- 情绪身体先行：${u.emotionalTell}`)
   }
   const beats = (u.plotBeats ?? []).filter(Boolean)
   if (beats.length > 0) {

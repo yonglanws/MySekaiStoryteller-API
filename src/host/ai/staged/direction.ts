@@ -59,7 +59,12 @@ export function buildDirectionPrompt(
       const persona = resolveMemberPersona(options.personas, member, view, contextText)
       const actingPrompt = actingPersonaPrompt(persona, 2200)
       const note = profile?.actingNote ? `（演技特点：${profile.actingNote}）` : ''
+      const habit = (plan.understanding?.characterHabits ?? []).find(
+        (item) => item.cast === member.name || item.cast === member.fullName
+      )?.habit
       return `- ${member.name}（modelId=${member.modelId}）${member.role ? ` — ${member.role}` : ''}${note}${
+        habit ? `（本场私人小习惯：${habit}）` : ''
+      }${
         actingPrompt ? `\n${actingPrompt}` : ''
       }`
     })
@@ -184,8 +189,15 @@ export function buildDirectionPrompt(
     user: `## 这一场
 小事件：${plan.event || options.scene}
 ${plan.logline ? `一句话：${plan.logline}` : ''}
-${formatDirectingAnchorBlock(plan)}${officialActingNote}
-出场角色：
+${formatDirectingAnchorBlock(plan)}${officialActingNote}${
+      plan.understanding?.sceneTexture
+        ? `## 本场物理质感（动作要长在这个质感上）\n${plan.understanding.sceneTexture}\n\n`
+        : ''
+    }${
+      plan.understanding?.emotionalTell
+        ? `## 情绪最重的一拍（让身体先于台词）\n${plan.understanding.emotionalTell}\n\n`
+        : ''
+    }出场角色：
 ${castLines}${formatWorldviewCueBlock(options.ragContext)}
 
 ## 台词稿（逐字，只能引用 id，不能改字）
@@ -194,6 +206,33 @@ ${dialogueLines}
 ## 动作/表情关键词（名称由英文语义 + 编号组成；直接输出完整名称）
 - 动作：nod 点头 / tilthead 歪头 / shakehead 摇头 / glad 高兴 / sad 难过 / trouble 为难 / shy 害羞 / blushed 脸红 / sigh 叹气 / relief 松口气 / think 思考 / lookaway 移开视线 / angry 生气 / forward 前倾 / fidget 局促 / smug 得意 / wink 眨眼 / pose 摆姿势 / default 默认站姿（**greeting / shakehand / wave 属于大挥手打招呼，仅限明确问好/告别/远距离招手呼喊时使用，严禁用于日常拌嘴、生气、普通入场或听者反应**；plan 仅限得意谋划；sleep 困倦 / delicious 好吃 仅限真实睡眠或吃喝台词，平时禁用）
 - 表情：face_smile 微笑 / face_sad 难过 / face_angry 生气 / face_surprise 惊讶 / face_shy 害羞 / face_trouble 为难 / face_closeeye 闭眼 / face_cry 哭 / face_serious 认真 / face_sleepy 困 / face_sparkling 闪闪发光 / face_disgust 厌恶 / face_smug 得意 / face_wink 眨眼 / face_shock 震惊 / face_worry 担心 / face_lookaway 移开视线 / face_smallmouth 抿嘴
+
+## 动作挑选：先读身体冲动，再选动作（不要只按情绪标签配对）
+- 想靠近/说服/逼问：forward / forwardnod / purpose / poseforward
+- 想躲开/掩饰/心虚：lookaway / lookside / blushed / fidget / armescape
+- 想压住情绪/忍住：lookdown / shakehead / sigh / closeeye / 握拳
+- 想逞强/给自己打气：guts / pride / pose / 挺胸抬头
+- 想得意/算计/试探：plan / smug / posenod / tilthead / wink
+- 想关心/安抚/松口气：relief / nod / glad / 轻声前倾
+- 想拒绝/否定/发火：shakehead / angrynod / angry / disgust
+- 想思考/犹豫/回忆：think / lookdown / tilthead / guruguru
+- 被击中/震惊/害怕：surprise / notice / scared / breath
+- 想开玩笑/缓和气氛：wink / joke / play / smug
+每句只选一个最像「这个角色此刻会做的身体动作」，不是最像「这个情绪」的动作。若他正在忍/装/听，允许只换表情或不给动作；不要连续三句都用 nod / forward / pose nod 这类通用动作。同一动作族有 01/02 变体且标签相同时，按幅度/力度选（01 克制、02 明显），不要每次都用同一个。
+
+## 表情挑选：先读潜台词，再选细微表情（不要全片只用 smile / trouble / surprise）
+- 真开心/被逗笑：真笑、开朗大笑、闭眼笑
+- 营业笑/敷衍笑：嘴角上扬但眼底不笑、克制微苦笑
+- 苦笑/勉强笑/强撑：苦笑、闭眼苦笑、含泪微笑
+- 阴郁假笑/黑化：阴郁假笑、阴郁平静
+- 委屈/忍住哭：难过、含泪、抿嘴、低头
+- 崩溃/哭：哭、失声哭、闭眼哭
+- 心虚/躲闪：移开视线、脸红、局促、抿嘴
+- 压怒/冷怒：生气、阴郁生气、冷眼、厌恶
+- 疲惫/麻木/放空：疲惫、空洞、闭眼、面无表情
+- 算计/得意/嘲讽：得意、俏皮、眯眼、坏笑
+- 被击中/震惊/害怕：惊讶、受打击、害怕、屏息
+优先用角色清单里带这些细微标签的变体（读括号里的中文），不要退回 face_smile / face_trouble 两档。同一家族有多个编号且标签相同时，按编号强度梯度选（01 最克制 → 03 最强烈），不要永远只用 01/02。
 
 ## 可用动作（必须使用对应角色的完整名称）
 ${motionLines}
@@ -212,6 +251,7 @@ ${
   - 官方 PJSK 剧本中约四分之三的台词在句首（at=0）触发 1 个自然身体动作 + 表情；不要主动拆分人工双拍（at2）。
   - 约 22% 的句子可以完全没有动作（全量官方剧本 22.2%，多数集在 10%~35%）：平稳承接、情绪延续或刚演过动作的过渡句只换表情、只给 listener 或留空都可以，静止是正常的，不必为每句硬补动作。
 - **入场去重与禁无故挥手/双人撞拍**：标有 \`[刚入场首句]\` 的台词因为紧接在 LayoutAppear 后，**不要再派发重覆的 body motion**（只写 \`facial\` 或留空即可）。**严禁在非问好/非告别/非招手呼喊语境下使用 \`greeting\` / \`shakehand\` / \`wave\` 等大幅挥手动作**；双人同场时严禁两名角色同时做相同动作或同时做大幅挥手/夸张姿势（听者只做克制的倾听/点头/思索或纯切表情）。生气争执、疲惫抱怨或普通对话中严禁错用 \`blushed\` / \`fidget\` / \`armescape\`（害羞局促）或 \`plan\`（谋划）。
+- **私人小习惯至少用一次**：每个角色的「本场私人小习惯」至少在一个动作或静默反应里自然出现（转笔、拽袖口、把便当盒摆正、笑到一半收住），但不要每句都重复同一个习惯。
 - **短促反应也要有神态动作**：像「……嗯？」「啊。」「真的吗？」等短反应句**必须保留适合的身体动作与表情**（如轻点头、歪头、惊讶小动作 + facial），绝不因句短剥夺动作！
 - **静默反应**：官方全量剧本里，台词之外的独立 Motion 约每 2 句 1 个；本场每 2~4 句可安排 1 个 \`silentMotion\`（听者反应、环境小动作或停顿），让双方表演自然接力。
 - **听者反应对齐官方 PJSK（禁止句中错峰刷屏与情绪倒错）**：同一句 \`Talk\` 绝不同时触发说话者与听者的身体动作；当 A 连续说话时，听者 B 优先仅切 **纯表情（只写 \`facial\`，不写 \`motion\`）** 在 \`at: 0\` 自然过渡，或仅在真正情绪转折点通过 \`silentMotion\` / 独立 \`Motion\` 片段表现听者身体反应。**必须从听者自身视角出发**（如认真倾听、担忧、为难、若有所思、温和回应），绝不把说话者的「生气」「害怕」直接复制到挨骂或被倾诉的听者脸上；**若听者刚才还处于「生气」或「伤心」，即使说话者强颜欢笑打岔，听者也严禁切回 \`face_smile_*\` 笑脸**。

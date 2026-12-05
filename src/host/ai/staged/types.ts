@@ -60,6 +60,13 @@ export interface StagedCharacterGoal {
   hides: string
 }
 
+/** 本场会露出的私人小习惯/小动作（不是通用口头禅，用来演人而不是演标签）。 */
+export interface StagedCharacterHabit {
+  /** 角色短名（与 cast.name 对应；模型省略时为空） */
+  cast: string
+  habit: string
+}
+
 export interface StagedPromptUnderstanding {
   explicitRequests: string[]
   implicitSubtext: string
@@ -73,6 +80,12 @@ export interface StagedPromptUnderstanding {
   closingCallback?: string
   /** 各角色表面目的与内心隐瞒，用来驱动潜台词（可选，向后兼容） */
   characterGoals?: StagedCharacterGoal[]
+  /** 本场的物理质感：谁手上在做什么、环境声音/光线/气味；台词要长在这个质感上 */
+  sceneTexture?: string
+  /** 每个角色本场会露出的私人小习惯/小动作 */
+  characterHabits?: StagedCharacterHabit[]
+  /** 情绪最重的一拍，角色身体先于台词做了什么（供表演阶段选动作） */
+  emotionalTell?: string
   /** 按顺序要演出来的情节点：详细提示词逐条对应用户原文，简短提示词由规划补全 */
   plotBeats?: string[]
   /** 提示词里用引号写出的台词，必须原样出现在台词稿里 */

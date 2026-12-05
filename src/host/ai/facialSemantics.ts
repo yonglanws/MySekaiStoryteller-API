@@ -156,7 +156,7 @@ function resolveMotion3File(
   const modelDir = path.dirname(clean)
   if (!modelDir || modelDir === '.') return null
   const dirCandidates = clean.startsWith('cloud/')
-    ? [modelDir]
+    ? [modelDir, modelDir.replace(/^cloud\//, '')]
     : [modelDir, path.posix.join('cloud', modelDir)]
   for (const dir of dirCandidates) {
     for (const sub of ['motions', 'motion']) {
@@ -308,6 +308,54 @@ function classifyCurves(facialName: string, curves: Map<string, number>): Facial
     return { ...base, role: 'surprise', fromMotion3: true, mouthForm }
   }
 
+  // 文件名本身就是强语义时先按名字定族，曲线只用来补细微差别：
+  // face_sparkling 不能因为泪光被判成「含泪微笑」，face_sharp 不能因为嘴角被判成「微笑」，
+  // face_tired 不能因为眼高偏低被判成「阴暗冷脸」，face_angry 不能因为嘴角被判成笑。
+  const namedBase = classifyByName(facialName)
+  if (/^face_(?:cry|ecry)/.test(lower)) {
+    const tearfulSmile = mouthForm >= 0.2 && eyeSmile >= 0.25
+    return {
+      role: tearfulSmile ? 'tearful_smile' : 'cry',
+      label: tearfulSmile ? '含泪微笑/强撑' : '含泪/哭泣',
+      fromMotion3: true,
+      mouthForm
+    }
+  }
+  if (
+    /^face_(?:trouble|worry|baffling|hawawa|dizzy|guruguru)/.test(lower) &&
+    !darkPrefix
+  ) {
+    return {
+      role: mouthForm >= 0.2 ? 'wry_smile' : 'trouble',
+      label:
+        mouthForm >= 0.2
+          ? '苦笑/勉强笑'
+          : /baffling/.test(lower)
+            ? '困惑/为难'
+            : '困扰/为难',
+      fromMotion3: true,
+      mouthForm
+    }
+  }
+  if (/^face_(?:lookaway|lookside)/.test(lower)) {
+    return { role: 'trouble', label: '移开视线/回避', fromMotion3: true, mouthForm }
+  }
+  if (namedBase.role === 'playful' && !darkPrefix) {
+    return { ...namedBase, fromMotion3: true, mouthForm }
+  }
+  if (
+    (namedBase.role === 'serious' || /^face_(?:sharp|purpose|fight)/.test(lower)) &&
+    !darkPrefix
+  ) {
+    return { role: 'serious', label: '认真/锐利', fromMotion3: true, mouthForm }
+  }
+  if (/^face_(?:tired|exhaustion)/.test(lower)) {
+    return { role: 'sad', label: '疲惫/困倦', fromMotion3: true, mouthForm }
+  }
+  if (namedBase.role === 'angry' && !darkPrefix) {
+    return { ...namedBase, fromMotion3: true, mouthForm }
+  }
+
   if (tear > 0.2) {
     if (mouthForm >= 0.2) {
       return { role: 'tearful_smile', label: '含泪微笑', fromMotion3: true, mouthForm }
@@ -401,6 +449,10 @@ function classifyCurves(facialName: string, curves: Map<string, number>): Facial
     }
   }
 
+  if (/^face_(?:sad|regret|heartbreak|desperate)/.test(lower) && !darkPrefix) {
+    return { role: 'sad', label: '低落/失落', fromMotion3: true, mouthForm }
+  }
+
   if (
     lower.includes('shy') ||
     lower.includes('blush') ||
@@ -410,7 +462,6 @@ function classifyCurves(facialName: string, curves: Map<string, number>): Facial
   }
 
   // 上下文限定表情（如 face_delicious / face_eat / face_sing / face_sleepy）与显式俏皮表情（smug/wink/doya）不误判为苦笑
-  const namedBase = classifyByName(facialName)
   if (namedBase.contextTag) {
     return { ...namedBase, fromMotion3: true, mouthForm }
   }
@@ -525,6 +576,19 @@ function classifyMotionByName(motionName: string): MotionInspection {
   const clean = motionName.trim()
   const lower = clean.toLowerCase()
   const { style, stem } = parseMotionStem(clean)
+  const styleHint =
+    style === 'cool'
+      ? '从容'
+      : style === 'cute'
+        ? '可爱'
+        : style === 'happy'
+          ? '开朗'
+          : style === 'adult'
+            ? '沉稳'
+            : style === 'tsukasa'
+              ? '司式夸张'
+              : ''
+  const withStyle = (label: string): string => (styleHint ? `${styleHint}·${label}` : label)
 
   if (
     /^(?:front|left|right)clear$/.test(stem) ||
@@ -537,18 +601,23 @@ function classifyMotionByName(motionName: string): MotionInspection {
     return { role: 'standing', label: '默认站姿', style, fromMotion3: false }
   }
   if (stem === 'angrynod') {
-    return { role: 'angry', label: '气愤点头', style, fromMotion3: false }
+    return { role: 'angry', label: withStyle('气愤点头'), style, fromMotion3: false }
   }
   if (stem === 'angry' || stem === 'poseangry' || stem === 'disgust') {
     return {
       role: 'angry',
-      label: stem === 'disgust' ? '厌恶/不满' : '生气/不满',
+      label:
+        stem === 'disgust'
+          ? withStyle('厌恶/不满')
+          : stem === 'poseangry'
+            ? withStyle('摆姿生气')
+            : withStyle('生气/不满'),
       style,
       fromMotion3: false
     }
   }
   if (stem === 'shakeheadsad') {
-    return { role: 'sad', label: '失落摇头', style, fromMotion3: false }
+    return { role: 'sad', label: withStyle('失落摇头'), style, fromMotion3: false }
   }
   if (
     stem === 'sad' ||
@@ -559,7 +628,11 @@ function classifyMotionByName(motionName: string): MotionInspection {
   ) {
     return {
       role: 'sad',
-      label: stem.includes('lookdown') ? '低头垂眸' : '低落/难过',
+      label: stem.includes('lookdown')
+        ? withStyle('低头垂眸')
+        : stem === 'posesad'
+          ? withStyle('摆姿低落')
+          : withStyle('低落/难过'),
       style,
       fromMotion3: false
     }
@@ -567,7 +640,13 @@ function classifyMotionByName(motionName: string): MotionInspection {
   if (stem === 'trouble' || stem === 'posetrouble' || stem === 'sigh' || stem === 'regret') {
     return {
       role: 'trouble',
-      label: stem.startsWith('sigh') ? '叹气/无奈' : stem === 'regret' ? '懊悔/愧疚' : '困扰/为难',
+      label: stem.startsWith('sigh')
+        ? withStyle('叹气/无奈')
+        : stem === 'regret'
+          ? withStyle('懊悔/愧疚')
+          : stem === 'posetrouble'
+            ? withStyle('摆姿为难')
+            : withStyle('困扰/为难'),
       style,
       fromMotion3: false
     }
@@ -575,16 +654,18 @@ function classifyMotionByName(motionName: string): MotionInspection {
   if (stem === 'shy' || stem === 'blushed' || stem === 'fidget' || stem.startsWith('armescape')) {
     return {
       role: 'shy',
-      label: stem === 'fidget' || stem.startsWith('armescape') ? '局促/躲闪' : '害羞/不好意思',
+      label: withStyle(
+        stem === 'fidget' || stem.startsWith('armescape') ? '局促/躲闪' : '害羞/不好意思'
+      ),
       style,
       fromMotion3: false
     }
   }
   if (stem === 'surprise') {
-    return { role: 'surprise', label: '吃惊/一震', style, fromMotion3: false }
+    return { role: 'surprise', label: withStyle('吃惊/一震'), style, fromMotion3: false }
   }
   if (stem === 'relief') {
-    return { role: 'relief', label: '松一口气', style, fromMotion3: false }
+    return { role: 'relief', label: withStyle('松一口气'), style, fromMotion3: false }
   }
   if (
     stem === 'greeting' ||
@@ -641,7 +722,15 @@ function classifyMotionByName(motionName: string): MotionInspection {
   ) {
     return {
       role: 'glad',
-      label: stem === 'guts' ? '握拳打气' : stem === 'wandahoi' ? '欢呼雀跃' : '开心/轻快',
+      label: withStyle(
+        stem === 'guts'
+          ? '握拳打气'
+          : stem === 'wandahoi'
+            ? '欢呼雀跃'
+            : stem === 'poseglad'
+              ? '摆姿开心'
+              : '开心/轻快'
+      ),
       style,
       fromMotion3: false
     }
@@ -657,15 +746,40 @@ function classifyMotionByName(motionName: string): MotionInspection {
   ) {
     return {
       role: 'playful',
-      label: stem === 'plan' ? '盘算/得意谋划' : '得意/俏皮/摆姿',
+      label: withStyle(
+        stem === 'plan'
+          ? '盘算/得意谋划'
+          : stem === 'pride'
+            ? '得意挺胸'
+            : stem === 'smug'
+              ? '得意'
+              : stem === 'wink'
+                ? '眨眼'
+                : stem === 'joke'
+                  ? '开玩笑'
+                  : stem === 'pose'
+                    ? '摆姿势'
+                    : '俏皮'
+      ),
       style,
       fromMotion3: false
     }
   }
+  if (stem === 'lookup' || stem === 'poselookup') {
+    return { role: 'forward', label: withStyle('抬头/重拾气势'), style, fromMotion3: false }
+  }
   if (stem === 'forward' || stem === 'poseforward' || stem === 'forwardnod' || stem === 'purpose') {
     return {
       role: 'forward',
-      label: stem === 'purpose' ? '坚定/下定决心' : '前倾/认真倾诉',
+      label: withStyle(
+        stem === 'purpose'
+          ? '坚定/下定决心'
+          : stem === 'forwardnod'
+            ? '前倾点头'
+            : stem === 'poseforward'
+              ? '摆姿前倾'
+              : '前倾/认真倾诉'
+      ),
       style,
       fromMotion3: false
     }
@@ -673,22 +787,32 @@ function classifyMotionByName(motionName: string): MotionInspection {
   if (stem === 'think' || stem.startsWith('look') || stem === 'guruguru' || stem === 'yurayura') {
     return {
       role: 'think',
-      label:
+      label: withStyle(
         stem.includes('lookaway') ||
-        stem.includes('lookleft') ||
-        stem.includes('lookright') ||
-        stem.includes('lookside')
+          stem.includes('lookleft') ||
+          stem.includes('lookright') ||
+          stem.includes('lookside')
           ? '移开视线/环顾'
-          : '思索/沉吟',
+          : stem === 'guruguru' || stem === 'yurayura'
+            ? '坐立不安/转圈'
+            : '思索/沉吟'
+      ),
       style,
       fromMotion3: false
     }
   }
   if (stem === 'shakehead') {
-    return { role: 'shakehead', label: '摇头否认', style, fromMotion3: false }
+    return { role: 'shakehead', label: withStyle('摇头否认'), style, fromMotion3: false }
   }
   if (stem === 'nod' || stem === 'posenod' || stem === 'tiltheadnod') {
-    return { role: 'nod', label: '点头回应', style, fromMotion3: false }
+    return {
+      role: 'nod',
+      label: withStyle(
+        stem === 'posenod' ? '摆姿点头' : stem === 'tiltheadnod' ? '歪头点头' : '点头回应'
+      ),
+      style,
+      fromMotion3: false
+    }
   }
   if (
     stem.startsWith('tilthead') ||
@@ -696,7 +820,18 @@ function classifyMotionByName(motionName: string): MotionInspection {
     stem === 'tilt' ||
     stem === 'cheek'
   ) {
-    return { role: 'tilthead', label: '歪头/倾听', style, fromMotion3: false }
+    return {
+      role: 'tilthead',
+      label: withStyle(
+        stem === 'posetilthead'
+          ? '摆姿歪头'
+          : stem === 'tilt' || stem === 'cheek'
+            ? '歪头/托腮'
+            : '歪头/倾听'
+      ),
+      style,
+      fromMotion3: false
+    }
   }
   return { role: 'other', label: '自然动作', style, fromMotion3: false }
 }

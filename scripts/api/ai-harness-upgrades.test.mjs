@@ -18,6 +18,7 @@ import {
   isFacialCompatibleWithLine,
   pickNeutralFacial
 } from '../../out-host/host/ai/facialSemantics.js'
+import { annotateMotionForDirection } from '../../out-host/host/ai/staged/actingHelpers.js'
 import { LlmClient } from '../../out-host/host/ai/llm.js'
 import { CatalogView } from '../../out-host/host/ai/prompt.js'
 import {
@@ -119,6 +120,26 @@ const makePlan = (view) => ({
     }
   ],
   background: 'bg_rooftop.jpg'
+})
+
+test('motion annotations distinguish style and pose variants for AI selection', () => {
+  assert.equal(
+    annotateMotionForDirection(undefined, 'm-cool-posenod01'),
+    'm-cool-posenod01(从容·摆姿点头)'
+  )
+  assert.equal(annotateMotionForDirection(undefined, 'm-normal-nod01'), 'm-normal-nod01(点头回应)')
+  assert.equal(
+    annotateMotionForDirection(undefined, 'm-tsukasa-lookup01'),
+    'm-tsukasa-lookup01(司式夸张·抬头/重拾气势)'
+  )
+  assert.equal(
+    annotateMotionForDirection(undefined, 'm-normal-pride01'),
+    'm-normal-pride01(得意挺胸)'
+  )
+  assert.equal(
+    annotateMotionForDirection(undefined, 'm-normal-smug01'),
+    'm-normal-smug01(得意)'
+  )
 })
 
 test('requirement #1: facial semantics block smile on sad/apologetic lines and stale backfill', () => {
