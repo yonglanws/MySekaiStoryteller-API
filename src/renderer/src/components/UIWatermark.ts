@@ -114,18 +114,16 @@ export default class UIWatermark extends Text {
           .filter((line) => line.length > 0)
       : []
     const builtin = new Set([WATERMARK_LINE_1, WATERMARK_LINE_2])
-    const onlyBuiltin =
-      customLines.length > 0 &&
-      customLines.every((line) => {
-        if (builtin.has(line)) return true
-        const lower = line.toLowerCase()
-        return lower.includes('mysekaistoryteller') && lower.includes('生成')
-      })
-
+    // 精确回显内置行时保留（用户明确要这两行）；旧版/变体的
+    // “MySekaiStoryteller … 生成”水印行则视为残留默认值，逐行去掉。
+    const isLegacyBuiltinLine = (line: string): boolean => {
+      if (builtin.has(line)) return false
+      const lower = line.toLowerCase()
+      return lower.includes('mysekaistoryteller') && lower.includes('生成')
+    }
+    const customOnly = customLines.filter((line) => !isLegacyBuiltinLine(line))
     this.lines =
-      customLines.length > 0 && !onlyBuiltin
-        ? customLines
-        : [WATERMARK_LINE_1, WATERMARK_LINE_2]
+      customOnly.length > 0 ? customOnly : [WATERMARK_LINE_1, WATERMARK_LINE_2]
     this.text = this.lines.join('\n')
     this.updateLayout()
   }
