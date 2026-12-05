@@ -474,6 +474,7 @@ export async function runAgenticStoryGeneration(
     model: options.llm.model,
     fallbackModels: [],
     modelExtraBody: {},
+    modelHeaders: {},
     stageModels: {},
     promptCache: { style: 'off' as const },
     responseCache: { enabled: false, ttlMs: 600_000, maxEntries: 64 },

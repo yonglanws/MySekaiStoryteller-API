@@ -226,6 +226,8 @@ llm:
   extraBody: {}                   # 原样并入请求体，例如 {"thinking":{"type":"disabled"}}（env: MSS_LLM_EXTRA_BODY）
   modelExtraBody: {}              # 按模型覆盖 extraBody：键为模型名，命中时浅合并、同名键以这里为准（env: MSS_LLM_MODEL_EXTRA_BODY，JSON）
                                   # 例：主模型与兜底模型思考档位不同 → {"mimo-v2.6-pro":{"reasoning_effort":"high"}}
+  modelHeaders: {}                # 按模型附加请求头：键为模型名，命中时并入该模型请求（渠道靠自定义头路由/会话粘滞时用）
+                                  # 例：{"some-model":{"x-session-id":"msst"}}
   # 按阶段覆盖模型与采样参数（env: MSS_LLM_STAGE_MODELS，JSON）：键为阶段名，'*' 为通配兜底；
   # 可用阶段：cast / dialogue / dialogue-polish / dialogue-persona-critic / emotion / staging /
   # direction / director-review / tts-translate 等。每阶段支持 model / fallbackModels /

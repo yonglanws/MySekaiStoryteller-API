@@ -48,6 +48,8 @@ llm:
 - **`agentMaxSteps`**：统一管线 Phase 1 允许的最大工具探索/迭代步数（`2~40`，默认 `16`）。
 - **`jsonMode`**：`auto` 会先试着带 `response_format: { type: "json_object" }`，如果接口报错不支持就自动去掉重发。
 - **`extraBody`**：原样塞进请求体。带深度思考开关的模型想加速可以写 `{"thinking":{"type":"disabled"}}`；如果开着高思考（如 Gemini `-high` 或带 `reasoning_effort`），记得把 `maxTokens` 调到 `16384`~`32768` 以上，不然思考 token 把额度吃光会导致 JSON 截断。
+- **`modelHeaders`**：按模型附加请求头，只有命中该模型的请求才会带上。部分中转渠道靠自定义头做路由或会话粘滞（例如要求 `x-opencode-session`），配在这里就不会污染其它模型的请求。
+- **`stageModels`**：按阶段换模型与思考档位。想让台词和导演用不同模型时，把 `dialogue` / `dialogue-polish` 指向写作模型，`cast` / `direction` / `staging` / `director-review` 指向导演模型即可；阶段模型失败后仍会沿全局 `fallbackModels` 兜底。
 - **`polishDialogue`**：开启后会对生成的台词做 `dialogueLinter` 反套路与 OOC 质检，触发人设 Critic / 润色并在 Phase 3 启用长篇 `director-review` 导演终审。
 
 ## 内置角色人设（`personas/pjsk/`）与自定义覆盖

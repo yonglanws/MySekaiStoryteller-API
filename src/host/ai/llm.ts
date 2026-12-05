@@ -425,7 +425,8 @@ export class LlmClient {
           method: 'POST',
           headers: {
             'content-type': 'application/json',
-            ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {})
+            ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}),
+            ...(this.config.modelHeaders?.[model] ?? {})
           },
           body: JSON.stringify(body),
           signal: controller.signal

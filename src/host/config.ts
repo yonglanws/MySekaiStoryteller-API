@@ -370,6 +370,13 @@ const LlmSchema = z.object({
    */
   modelExtraBody: z.record(z.string(), z.record(z.string(), z.unknown())).default({}),
   /**
+   * 按模型附加请求头：键为模型名，命中该模型时并入请求头。
+   * 有些网关/中转渠道靠自定义头做路由或会话粘滞（例如 x-opencode-session），
+   * 只有指定模型需要带，就不会污染其它模型的请求。
+   * 例：modelHeaders: { "muse-spark-1.2-contributor": { "x-opencode-session": "msst" } }
+   */
+  modelHeaders: z.record(z.string(), z.record(z.string(), z.string())).default({}),
+  /**
    * 按流水线阶段覆盖模型与思考档位：键为阶段名（cast / dialogue / dialogue-polish /
    * dialogue-persona-critic / emotion / staging / direction / director-review / tts-translate 等），
    * 也可用 '*' 作为所有阶段的通配默认；精确阶段名优先于 '*'。

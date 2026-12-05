@@ -43,6 +43,7 @@ function makeSettings(baseUrl, overrides = {}) {
 
 async function startServer(handler) {
   const requests = []
+  const headers = []
   const server = http.createServer((req, res) => {
     let body = ''
     req.on('data', (chunk) => {
@@ -51,6 +52,7 @@ async function startServer(handler) {
     req.on('end', () => {
       const parsed = body ? JSON.parse(body) : {}
       requests.push(parsed)
+      headers.push(req.headers)
       const reply = handler(parsed, requests.length)
       res.writeHead(reply.status ?? 200, { 'content-type': 'application/json' })
       res.end(JSON.stringify(reply.body ?? {}))
@@ -59,7 +61,7 @@ async function startServer(handler) {
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   const { port } = server.address()
-  return { server, requests, baseUrl: `http://127.0.0.1:${port}/v1` }
+  return { server, requests, headers, baseUrl: `http://127.0.0.1:${port}/v1` }
 }
 
 const okBody = (model, content = '{"ok":1}') => ({
@@ -134,6 +136,33 @@ test('wildcard stage override applies to every stage, exact stage wins', async (
     assert.equal(requests[0].reasoning_effort, 'low')
     assert.equal(requests[0].top_p, 0.9)
     assert.equal(requests[1].reasoning_effort, 'max')
+  } finally {
+    server.close()
+  }
+})
+
+test('modelHeaders are attached only to the configured model', async () => {
+  const { server, requests, headers, baseUrl } = await startServer((body) => ({
+    body: okBody(body.model)
+  }))
+  try {
+    const client = new LlmClient(
+      makeSettings(baseUrl, {
+        model: 'plain-model',
+        modelHeaders: { 'muse-model': { 'x-opencode-session': 'msst-story' } },
+        stageModels: {
+          dialogue: { model: 'muse-model', fallbackModels: [], extraBody: {}, maxTokens: 1024 },
+          direction: { model: 'plain-model', fallbackModels: [], extraBody: {}, maxTokens: 1024 }
+        }
+      }),
+      hiddenLogger()
+    )
+    await client.chat([{ role: 'user', content: 'a' }], { stage: 'dialogue' })
+    await client.chat([{ role: 'user', content: 'b' }], { stage: 'direction' })
+    assert.equal(requests[0].model, 'muse-model')
+    assert.equal(headers[0]['x-opencode-session'], 'msst-story')
+    assert.equal(requests[1].model, 'plain-model')
+    assert.equal(headers[1]['x-opencode-session'], undefined)
   } finally {
     server.close()
   }
