@@ -1590,16 +1590,22 @@ test('warns when an on-stage actor has no motions available to fill', () => {
   )
 })
 
-test('school bell SE is banned from generation cues, prompt lists and validated stories', () => {
-  assert.ok(isBannedGenerationSe('se00249_b.mp3'))
-  assert.ok(isBannedGenerationSe('cloud/se00249.mp3'))
+test('school bell and bell-like dining SE are banned from generation cues, prompt lists and validated stories', () => {
+  for (const file of ['se00249_b.mp3', 'cloud/se00249.mp3', 'se00005_b.mp3', 'cloud/se00005.mp3']) {
+    assert.ok(isBannedGenerationSe(file), `${file} should be banned`)
+  }
   assert.equal(resolveScenarioSe('上课铃声'), null)
   assert.equal(resolveScenarioSe('门铃响'), null)
+  assert.equal(resolveScenarioSe('咖啡杯'), null)
+  assert.equal(resolveScenarioSe('松饼和茶杯'), null)
   assert.ok(!sePromptList().includes('se00249'))
+  assert.ok(!sePromptList().includes('se00005'))
 
   const view = makeView()
-  assert.ok(!view.seList('上课 下课 铃声 门铃', 40).includes('se00249'))
+  assert.ok(!view.seList('上课 下课 铃声 门铃 咖啡 茶杯 松饼', 40).includes('se00249'))
+  assert.ok(!view.seList('上课 下课 铃声 门铃 咖啡 茶杯 松饼', 40).includes('se00005'))
   assert.equal(view.canonicalSe('se00249_b.mp3'), null)
+  assert.equal(view.canonicalSe('se00005_b.mp3'), null)
 
   const story = makeStory()
   story.snippets.splice(1, 0, {
@@ -1613,6 +1619,12 @@ test('school bell SE is banned from generation cues, prompt lists and validated 
     wait: false,
     delay: 0,
     data: { file: 'se00249.mp3' }
+  })
+  story.snippets.splice(3, 0, {
+    type: 'PlaySe',
+    wait: false,
+    delay: 0,
+    data: { file: 'se00005_b.mp3', volume: 0.9 }
   })
   const { story: fixed, warnings } = validateAndFixStory(story, view)
   assert.ok(!fixed.snippets.some((s) => s.type === 'PlaySe' || s.type === 'StopSe'))

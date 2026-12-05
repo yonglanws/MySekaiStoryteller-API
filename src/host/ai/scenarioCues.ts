@@ -19,7 +19,12 @@ export interface ScenarioSeCue {
  * 即使场景不是教室也会塞进成片。保留在资源目录里供手工旧剧本解析，但绝不进入
  * AI 候选、关键词映射或自动补音逻辑。
  */
-export const BANNED_GENERATION_SE_IDS: ReadonlySet<string> = new Set(['se00249', 'se00249_b'])
+export const BANNED_GENERATION_SE_IDS: ReadonlySet<string> = new Set([
+  'se00249',
+  'se00249_b',
+  'se00005',
+  'se00005_b'
+])
 
 export function isBannedGenerationSe(value: unknown): boolean {
   if (typeof value !== 'string') return false
@@ -260,12 +265,14 @@ const KEYWORD_SE_MAP: Array<[RegExp, string]> = [
   [/翻|纸|乐谱|曲谱|速写本|笔记本|本子|日程|paper|sketchbook|score/i, 'se00122_b'],
   [/编曲|音轨|demo|daw/i, 'se00320_b'],
   [/键盘|电脑|鼠标|点击|文件|keyboard|pc|click/i, 'se00007_b'],
-  [/热饮|茶杯|咖啡|奶茶|饮料|倒水|杯子|tea|coffee|drink|cup/i, 'se00005_b'],
+  // 热饮/茶杯/咖啡的餐饮音效：se00005(_b) 已禁用（实为长音，听起来像铃声），
+  // 不要把「杯子/咖啡/松饼」类台词映射到它。
   [/吉他|贝斯|鼓|钢琴|试音|调音|弹奏|guitar|instrument|tuning/i, 'se00027'],
   [/掌声|欢呼|鼓掌|喝彩|applause|cheer/i, 'se00019'],
   [/下雨|雨声|暴雨|雨天|吹风|大风|rain|wind/i, 'se00037'],
   [/衣料|起身|拿|递|收拾|包|袋|cloth|grab|rustle/i, 'se00055_b'],
-  // 学校铃声（se00249）已从生成端禁用：太容易把「铃声/钟声/门铃」误判成上课铃。
+  // 学校铃声（se00249）与误标成「茶杯/餐具」的长音（se00005）已从生成端禁用：
+  // 前者把「铃声/门铃」误判成上课铃，后者实为 5 秒持续音、在餐厅听起来像铃声。
   [/快门|拍照|相机|camera|shutter/i, 'se00075_b'],
   [/人群|嘈杂|喧闹|会场|热闹|crowd/i, 'se00034_b'],
   [/惊|吓|猛然|回头|一震|startle|shock/i, 'se00028_b'],
