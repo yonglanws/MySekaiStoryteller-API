@@ -441,7 +441,6 @@ function appearActors(
   const incoming = validIds.filter((id) => !onStage.has(id))
   const usedEntryMotions = new Set<string>()
   const usedEntryStems = new Set<string>()
-  let entryBigMotionUsed = false
   incoming.forEach((id, idx) => {
     const slot = desiredSlotFor.get(id)!
     const prevShiftState = slotShiftedStates.get(id)
@@ -470,28 +469,16 @@ function appearActors(
     const surroundingTense = dialogue.lines
       .slice(Math.max(0, lineIndex - 2), Math.min(dialogue.lines.length, lineIndex + 6))
       .some((l) => TENSE_EMOTION_SET.has(l.emotion ?? ''))
-    const entryMemberPath = view.modelById(id)?.path
-    const directedStem = directedMotion ? parseMotionStem(directedMotion).stem : ''
-    const directedBigCollision =
-      Boolean(directedMotion) &&
-      entryBigMotionUsed &&
-      isWavingOrBigTheatricalMotion(directedMotion!, entryMemberPath)
-    const directedMotionOk =
-      Boolean(directedMotion) &&
-      !isStandingMotion(directedMotion!) &&
-      !directedBigCollision &&
-      (!directedStem || !usedEntryStems.has(directedStem)) &&
-      isMotionCompatibleWithContext({
-        motion: directedMotion!,
-        modelPath: entryMemberPath,
-        line: firstLineForMember ?? { content: '', emotion: surroundingTense ? '伤心' : '平静' },
-        prevTense: surroundingTense,
-        restrainedRole: isRestrainedRole(member?.role ?? '') || isRestrainedRole(member?.name ?? '')
-      })
-    const subtleSecondary = incoming.length >= 2 && (!isEntrySpeaker || entryBigMotionUsed)
-    const entryMotion = directedMotionOk
-      ? directedMotion!
-      : pickAppearFallbackMotion(
+    // 官方最新剧情里只有约 27% 的 LayoutAppear 带入场动作。入场说话者如果首句已有
+    // 导演指定的动作，就交给紧随其后的 Talk（at=0）承担，避免「淡入时已经摆好姿势、
+    // 开口后反而站住」；旁听者则看自己下一次开口是否已有动作。两者都没有动作时才用
+    // fallback 补一个入场姿态，这样入场动作自然落到约四分之一。
+    const needsEntryFallback = isEntrySpeaker
+      ? !directedMotion || isStandingMotion(directedMotion)
+      : !firstFutureTalkMotion || isStandingMotion(firstFutureTalkMotion)
+    const subtleSecondary = incoming.length >= 2
+    const entryMotion = needsEntryFallback
+      ? pickAppearFallbackMotion(
           view,
           id,
           getOverusedMotions(ctx, id, [...usedEntryMotions]),
@@ -499,13 +486,11 @@ function appearActors(
           surroundingTense,
           { avoidStems: usedEntryStems, subtleOnly: subtleSecondary }
         )
+      : ''
     if (entryMotion) {
       usedEntryMotions.add(entryMotion)
       const eStem = parseMotionStem(entryMotion).stem
       if (eStem) usedEntryStems.add(eStem)
-      if (isWavingOrBigTheatricalMotion(entryMotion, entryMemberPath)) {
-        entryBigMotionUsed = true
-      }
     }
     const firstLineIdx = firstLineForMember ? dialogue.lines.indexOf(firstLineForMember) : -1
     const entryPrecededByTense =

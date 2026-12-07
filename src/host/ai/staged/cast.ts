@@ -548,6 +548,18 @@ export function normalizeCastPlan(
   }
   if (cast.length === 0) return null
 
+  // 用户点名的角色必须真的进 cast。模型偶发会把「瑞希和绘名」写成同组合其他成员，
+  // 提示词已经明确要求严格只选点名角色，这里再做一次确定性兜底：点名 >=2 且不是
+  // 群像请求时，以点名角色为准，保留模型给这些角色写的 role，丢掉未点名的加戏角色。
+  const mentionedModels = findMentionedPrimaryModels(options.scene, view.primaryModels())
+  const asksForGroup = EXPLICIT_GROUP_INTENT_RE.test(options.scene.replace(META_EVENT_STYLE_RE, ''))
+  if (!asksForGroup && mentionedModels.length >= 2) {
+    const required = mentionedModels.slice(0, 5)
+    const byId = new Map(cast.map((member) => [member.modelId, member]))
+    const enforced = required.map((model) => byId.get(model.id) ?? castMemberFor(view, model, ''))
+    cast.splice(0, cast.length, ...enforced)
+  }
+
   const outline = Array.isArray(doc.outline)
     ? doc.outline
         .map((item) => oneLine(item, 200))

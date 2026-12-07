@@ -1630,3 +1630,21 @@ test('school bell and bell-like dining SE are banned from generation cues, promp
   assert.ok(!fixed.snippets.some((s) => s.type === 'PlaySe' || s.type === 'StopSe'))
   assert.ok(warnings.some((warning) => warning.includes('已禁用的学校铃声')))
 })
+
+test('drops adjacent duplicate PlaySe cues', () => {
+  const view = makeView()
+  const story = makeStory()
+  story.snippets.splice(
+    1,
+    0,
+    { type: 'PlaySe', wait: false, delay: 0, data: { file: 'se00053_b.mp3', volume: 0.9 } },
+    { type: 'PlaySe', wait: false, delay: 0, data: { file: 'se00053_b.mp3', volume: 0.9 } }
+  )
+  const { story: fixed, warnings } = validateAndFixStory(story, view)
+  assert.equal(
+    fixed.snippets.filter((s) => s.type === 'PlaySe').length,
+    1,
+    'only one of the two adjacent identical PlaySe cues should remain'
+  )
+  assert.ok(warnings.some((warning) => warning.includes('相邻重复的 PlaySe')))
+})

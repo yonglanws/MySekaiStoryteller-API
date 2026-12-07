@@ -111,11 +111,12 @@ const TTS_TRANSLATE_CONCURRENCY = 4
 
 /**
  * 表演设计的身体动作覆盖率下限（带 motion 的台词占比）。
- * 官方最新活动剧情实测约三成台词会换身体动作、约六成会换表情（事件 190+ 加权），
- * 低于 30% 才算明显站桩；补演只补到 45%，避免把克制的官方节奏补成每句都动。
+ * 官方最新活动剧情实测约四分之三台词会换身体动作、约四分之三会换表情
+ * （事件 190+ 的 168 话；与 official-baseline 的 speakerActionsMean 0.7~1.0 一致）。
+ * 低于 60% 才算明显站桩；补演只补到 72%，避免把克制的官方节奏补成每句都动。
  */
-const DIRECTION_MIN_MOTION_COVERAGE = 0.3
-const DIRECTION_TARGET_MOTION_COVERAGE = 0.45
+const DIRECTION_MIN_MOTION_COVERAGE = 0.6
+const DIRECTION_TARGET_MOTION_COVERAGE = 0.72
 
 export interface GenerateStoryOptions {
   prompt: string
@@ -1519,11 +1520,11 @@ export class StoryWriter {
     // 终审是整条流水线里最贵的一步之一（实测常比 direction 本身还慢）。
     // 成稿已经满足动作密度、情绪覆盖且校验无告警时跳过；显式传 directorReview 仍可强制执行。
     const storyWarnings = validated.warnings ?? []
-    // 门槛与 direction-density 对齐（0.45）：密度只是略低于官方基线时先走便宜的定向补演，
+    // 门槛与 direction-density 对齐（0.6）：密度只是略低于官方基线时先走便宜的定向补演，
     // 不去付 one-shot 终审那 3~4 分钟；成稿有校验告警或近乎站桩时才需要终审。
     const reviewNeeded =
       storyWarnings.length > 0 ||
-      motionCoverage(direction) < 0.45 ||
+      motionCoverage(direction) < 0.6 ||
       validated.story.snippets.filter((s) => s.type === 'Talk').length === 0
     const shouldRunDirectorReview =
       options.directorReview ??

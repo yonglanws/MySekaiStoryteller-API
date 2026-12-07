@@ -4,7 +4,7 @@
  * 数据来自 pjsk.moe 全量活动剧情剧本 JSON：事件 1~200 的中文剧本 +
  * 201~225 的日文最新剧本，共 1848 话、16.7 万句台词。越新的活动权重越高
  * （weight = 1 + 3 * (eventId / maxEventId)^2），下面的占比以最新 190+
- * 活动的 256 话为主，并与全量结果交叉核对。
+ * 活动的 256 话为主，并与全量结果交叉核对；每话平均次数按其中 168 话统计。
  *
  * 这里只保留生成端需要的聚合值：动作/表情词族占比、官方高频动作名、
  * 表情名、特效类型配比与每话平均次数。用途是给候选清单排序和给导演
@@ -117,16 +117,32 @@ export const OFFICIAL_EFFECT_SHARE: Readonly<Record<string, number>> = {
   sideFade: 7.4
 }
 
-/** 官方每话平均提示次数（最新活动 256 话）。 */
+/**
+ * 官方每话平均提示次数（最新活动 168 话，事件 190+）。
+ *
+ * 注意区分两层动作数据：
+ * - `talkMotionShare` / `talkFacialShare` 是 `TalkData.Motions` 附着在台词上的比例，
+ *   官方最新剧情约四分之三的台词都带 1 个说话者动作 + 表情；
+ * - `standaloneMotionCues` 是台词之外独立的 `ChangeMotion`（Snippets Action=4），
+ *   与 `appearMotionShare` 一起决定「句间静默拍」和「入场动作」的密度。
+ *
+ * 旧版本只统计了 Action=4（约 34 次/话），把它误当成全部身体动作，才写出
+ * 「只有三成台词换动作」的反向结论；官方基线测试里的
+ * `speakerActionsMean 0.7~1.0 / noActionShare 0.1~0.3` 才是正确口径。
+ */
 export const OFFICIAL_EPISODE_AVERAGES = {
-  talks: 86.9,
-  motionCues: 34.0,
-  facialCues: 59.3,
-  bgmCues: 8.2,
+  talks: 85.8,
+  talkMotionShare: 75.3,
+  talkFacialShare: 75.3,
+  /** 台词之外的独立 ChangeMotion（Action=4）。 */
+  standaloneMotionCues: 45.5,
+  /** LayoutAppear（Type=2）里带入场动作的比例（%）。 */
+  appearMotionShare: 26.6,
+  bgmCues: 8.5,
   /** 其中 bgm00000 静音占全部 BGM 事件的比例（%），几乎都出现在换场前后。 */
   bgmSilenceShare: 50.8,
-  seCues: 6.8,
-  effectCues: 33.1
+  seCues: 6.9,
+  effectCues: 37.5
 } as const
 
 /**

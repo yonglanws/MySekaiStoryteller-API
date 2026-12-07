@@ -2365,11 +2365,29 @@ export function enforceOfficialStoryInvariants(
   let currentBgmFile =
     initBgm.length > 0 && typeof initBgm[0] === 'string' ? initBgm[0].trim().toLowerCase() : ''
   let dedupedBgm = 0
+  let dedupedSe = 0
+  let previousKind = ''
+  let previousSeFile = ''
 
   for (let i = 0; i < snippets.length; i++) {
     const snippet = snippets[i]
     const kind = str(snippet.type)
     const data = isRecord(snippet.data) ? snippet.data : {}
+
+    // 连续两条相同 PlaySe（中间没有 Talk/Motion/Wait）几乎都是舞台/导演阶段重复派单，
+    // 会把一次跑步/开门声叠成两次。官方相邻同名 Sound 只用于 loop 起停或连续脚步，
+    // 我们的 PlaySe 都是一次性整段音效，因此这里直接去掉后一条。
+    if (kind === 'PlaySe' && previousKind === 'PlaySe') {
+      const file = str(data.file).trim().toLowerCase()
+      if (file && file === previousSeFile) {
+        snippets.splice(i, 1)
+        dedupedSe += 1
+        i -= 1
+        continue
+      }
+    }
+    previousKind = kind
+    previousSeFile = kind === 'PlaySe' ? str(data.file).trim().toLowerCase() : ''
 
     if (
       snippetHasPreFence(
@@ -2521,6 +2539,9 @@ export function enforceOfficialStoryInvariants(
 
   if (dedupedBgm > 0) {
     warn(`[Linter] 已移除 ${dedupedBgm} 条重复连续的 ChangeBgm 指令`)
+  }
+  if (dedupedSe > 0) {
+    warn(`[Linter] 已移除 ${dedupedSe} 条相邻重复的 PlaySe 音效`)
   }
   if (dedupedClashes > 0) {
     warn(`[Linter] 已去重 ${dedupedClashes} 处 LayoutAppear 后 <0.4s 的重叠起手动作`)

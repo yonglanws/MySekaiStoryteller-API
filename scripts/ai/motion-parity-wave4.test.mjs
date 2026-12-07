@@ -919,10 +919,21 @@ test('staged.ts preserves short-line motion, eliminates synthetic 2-beat injecti
 
   const appears = story.snippets.filter((s) => s.type === 'LayoutAppear')
   assert.ok(appears.length >= 2, `Expected at least 2 LayoutAppear snippets, got ${appears.length}`)
-  assert.notEqual(
+  assert.equal(
     appears[0].data.motion,
+    '',
+    'LayoutAppear must not pre-start the entry speaker motion'
+  )
+  assert.equal(
     appears[1].data.motion,
-    'Entering cast members must not clone identical fallback poses'
+    '',
+    'LayoutAppear must not pre-start the entry speaker motion'
+  )
+  // 入场首句的动作由 Talk 自己承担，不能因为 LayoutAppear 不再预启动而丢失。
+  const openingTalks = story.snippets.filter((s) => s.type === 'Talk').slice(0, 2)
+  assert.ok(
+    openingTalks.every((talk) => talk.data.actions?.some((action) => action.motion)),
+    'Entry speakers must keep their first-line motion on the Talk'
   )
 
   // 横向 Move 滑动已禁止，切镜统一由原地 LayoutClear -> LayoutAppear 渐变完成

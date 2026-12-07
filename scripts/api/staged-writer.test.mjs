@@ -283,13 +283,13 @@ test('staged pipeline keeps dialogue verbatim and applies direction', async (t) 
     talks.map((talk) => talk.data.speaker),
     ['瑞希', '绘名', '瑞希']
   )
-  // 双人戏整场两人同场：l1 紧跟在 LayoutAppear 后（<0.4s），入场动作已由 LayoutAppear 承担，
-  // 因此 l1 自动去重说话者起手 body motion，只保留表情；3 句短戏的听者反应预算为 0，listener 被裁掉。
+  // 双人戏整场两人同场：LayoutAppear 只负责淡入与表情，入场说话者的首句动作
+  // 由紧随其后的 Talk 自己承担（at=0）；3 句短戏的听者反应预算为 0，listener 被裁掉。
   assert.equal(talks[0].data.actions.length, 1)
   assert.equal(talks[0].data.actions[0].modelId, 1)
-  assert.equal(talks[0].data.actions[0].motion, undefined)
+  assert.equal(talks[0].data.actions[0].motion, 'w-normal-nod01')
   assert.equal(talks[0].data.actions[0].facial, 'face_smile_01')
-  // 第二句超过入场冷却期，保留说话者动作
+  // 第二句保留说话者动作
   assert.equal(talks[1].data.actions.length, 1)
   assert.equal(talks[1].data.actions[0].modelId, 2)
   assert.equal(talks[1].data.actions[0].motion, 'e-normal-sigh01')
@@ -305,8 +305,8 @@ test('staged pipeline keeps dialogue verbatim and applies direction', async (t) 
   assert.equal(appears.length, 2)
   assert.equal(clears.length, 2)
   assert.ok(
-    appears.every((snippet) => snippet.data.motion),
-    '两个角色都要带入场动作'
+    appears.every((snippet) => !snippet.data.motion),
+    '入场说话者的动作交给首句 Talk，LayoutAppear 不预启动 body motion'
   )
   assert.deepEqual(appears.map((snippet) => snippet.data.to.side).sort(), ['Left', 'Right'])
 
@@ -988,7 +988,7 @@ test('composed staging keeps ambient and second background through validation', 
   assert.equal(appears.length, 4, '两场戏每场双人同时入场一次（含切夜转场重新入场）')
   assert.ok(
     appears.every((snippet) => snippet.data.motion),
-    '两个角色都带入场动作'
+    '首句没有导演动作时，入场用克制的 fallback 姿态补足（官方约 27% 的入场带动作）'
   )
   assert.ok(
     appears.every(

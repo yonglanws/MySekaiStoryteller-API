@@ -10,6 +10,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { CatalogView } from '../../out-host/host/ai/prompt.js'
 import {
+  OFFICIAL_EPISODE_AVERAGES,
   OFFICIAL_FACIAL_FAMILY_SHARE,
   OFFICIAL_FACIAL_PROMPT_KINDS,
   OFFICIAL_MOTION_FAMILY_SHARE,
@@ -148,6 +149,18 @@ test('promptFacials keeps smile workhorses, smallmouth and two cry variants', ()
   assert.ok(facials.includes('face_cry_01') && facials.includes('face_cry_02'))
   assert.ok(facials.includes('face_surprise_01'))
   assert.ok(facials.filter((name) => name.startsWith('face_smile_')).length >= 5)
+})
+
+test('official priors keep talk-level motion coverage near three quarters', () => {
+  // 这是生成端动作密度的核心校准：TalkData.Motions 覆盖 75.3% 的台词，
+  // 不是旧版误读的「只有三成」；入场动作只占 LayoutAppear 的 26.6%。
+  assert.ok(OFFICIAL_EPISODE_AVERAGES.talkMotionShare >= 70)
+  assert.ok(OFFICIAL_EPISODE_AVERAGES.talkMotionShare <= 85)
+  assert.ok(OFFICIAL_EPISODE_AVERAGES.talkFacialShare >= 70)
+  assert.ok(OFFICIAL_EPISODE_AVERAGES.talkFacialShare <= 85)
+  assert.ok(OFFICIAL_EPISODE_AVERAGES.appearMotionShare >= 20)
+  assert.ok(OFFICIAL_EPISODE_AVERAGES.appearMotionShare <= 35)
+  assert.ok(OFFICIAL_EPISODE_AVERAGES.standaloneMotionCues > OFFICIAL_EPISODE_AVERAGES.talks * 0.4)
 })
 
 test('official slot tables cover every curated family with a positive count', () => {

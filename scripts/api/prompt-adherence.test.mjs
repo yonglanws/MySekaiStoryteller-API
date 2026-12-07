@@ -165,6 +165,29 @@ test('single-shot stories get the same treatment at the story level', () => {
   )
 })
 
+test('normalizeCastPlan enforces explicitly named characters over model drift', () => {
+  const plan = normalizeCastPlan(
+    {
+      cast: [
+        { modelId: 1015, name: '宁宁', role: '对手' },
+        { modelId: 1013, name: '司', role: '主演' }
+      ]
+    },
+    makeView(),
+    { scene: '司和咲希在后台对台词', personas: [], targetMinutes: 3 }
+  )
+  assert.deepEqual(
+    plan.cast.map((member) => member.modelId).sort(),
+    [1002, 1013],
+    '点名司和咲希时，宁宁这类未点名角色必须让位'
+  )
+  assert.equal(
+    plan.cast.find((member) => member.modelId === 1013)?.role,
+    '主演',
+    '模型已给点名角色写的 role 要保留'
+  )
+})
+
 test('normalizeDialogue parses the inner subtext channel from object and string lines', () => {
   const plan = normalizeCastPlan(
     {
