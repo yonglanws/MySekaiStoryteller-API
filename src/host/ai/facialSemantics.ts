@@ -728,7 +728,7 @@ function classifyMotionByName(motionName: string): MotionInspection {
         stem === 'guts'
           ? '握拳打气'
           : stem === 'wandahoi'
-            ? '欢呼雀跃'
+            ? 'Wonderhoy 欢呼（仅限欢快招呼/欢呼）'
             : stem === 'poseglad'
               ? '摆姿开心'
               : '开心/轻快'
@@ -1438,6 +1438,8 @@ export function isMotionAutoPickAllowed(motion: string, modelPath?: string): boo
   const clean = motion.trim()
   if (!clean || isSpecialOrStandingMotion(clean)) return false
   if (!isCharacterSignatureMotionAllowed(clean, modelPath)) return false
+  // 招牌欢呼姿势只能由导演在欢快招呼句上显式指定，兜底自动挑动作时永不选它。
+  if (/wandahoi|wonderhoy/i.test(clean)) return false
   if (/animal/i.test(clean)) return false
   return true
 }
@@ -1468,6 +1470,18 @@ export function isMotionCompatibleWithLine(params: {
     return { ok: false, reason: 'special_clear_motion_in_dialogue' }
   }
   const text = (params.content ?? '').trim()
+  // Wonderhoy 是笑梦/司的招牌欢呼姿势，不是普通「开心」动作。普通道谢、平静
+  // 台词上突然来一下会像角色抽风；只有明确欢快的招呼/欢呼句才允许。
+  if (/wandahoi|wonderhoy/i.test(clean)) {
+    const cheerfulCue =
+      (params.emotion === '开心' || params.emotion === '惊讶') &&
+      !params.prevTense &&
+      !DESPAIR_TEXT_RE.test(text) &&
+      /来了|早上好|一起|加油|开心|耶|哈|欢迎|出发|上吧|哦|☆|！/.test(text)
+    if (!cheerfulCue) {
+      return { ok: false, reason: 'wonderhoy_motion_without_cheer_context' }
+    }
+  }
   const ctxTagCheck = isContextTagCompatibleWithText(info.contextTag, text)
   if (!ctxTagCheck.ok) {
     return ctxTagCheck

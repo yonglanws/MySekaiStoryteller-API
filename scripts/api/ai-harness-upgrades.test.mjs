@@ -16,6 +16,8 @@ import {
 import {
   annotateFacialName,
   isFacialCompatibleWithLine,
+  isMotionAutoPickAllowed,
+  isMotionCompatibleWithLine,
   pickMoodMatchedFacial,
   pickNeutralFacial
 } from '../../out-host/host/ai/facialSemantics.js'
@@ -223,6 +225,35 @@ test('eerie facials are rejected outside explicit dark context and never auto-pi
     pickMoodMatchedFacial(['face_e_01', 'face_smile_01', 'face_normal_01'], 'surprise'),
     'face_e_01',
     '情绪兜底不能自动选阴间脸'
+  )
+})
+
+test('Wonderhoy motion is only allowed on cheerful greeting lines', () => {
+  const tsukasaPath = '13tsukasa_normal/13tsukasa_normal_3.0_f_t05/13tsukasa_normal.model3.json'
+  assert.equal(
+    isMotionCompatibleWithLine({
+      motion: 'm-tsukasa-wandahoi01',
+      modelPath: tsukasaPath,
+      emotion: '开心',
+      content: '……谢啦，类，热可可很好喝。'
+    }).ok,
+    false,
+    '普通道谢句不能突然做 Wonderhoy 动作'
+  )
+  assert.equal(
+    isMotionCompatibleWithLine({
+      motion: 'm-tsukasa-wandahoi01',
+      modelPath: tsukasaPath,
+      emotion: '开心',
+      content: '大家早上好！'
+    }).ok,
+    true,
+    '欢快招呼句允许 Wonderhoy 动作'
+  )
+  assert.equal(
+    isMotionAutoPickAllowed('m-tsukasa-wandahoi01', tsukasaPath),
+    false,
+    '入场/续演兜底不能自动选 Wonderhoy 动作'
   )
 })
 
