@@ -575,7 +575,10 @@ export function normalizeCastPlan(
   ]
     .filter(Boolean)
     .join(' ')
-  const defaultBg = normalizeBackground(view, doc.background ?? doc.image ?? doc.scene, planBgHint)
+  const backgroundLock = view.explicitBackgroundLock(options.scene)
+  const defaultBg =
+    backgroundLock ||
+    normalizeBackground(view, doc.background ?? doc.image ?? doc.scene, planBgHint)
   const rawScenes = Array.isArray(doc.scenes) ? doc.scenes : []
   const scenes: StagedScenePlan[] = []
   for (const [index, item] of rawScenes.slice(0, 4).entries()) {
@@ -612,11 +615,10 @@ export function normalizeCastPlan(
     scenes.push({
       id: str(item.id).trim() || `s${index + 1}`,
       summary: sceneSummary,
-      background: normalizeBackground(
-        view,
-        item.background ?? item.image ?? defaultBg,
-        sceneBgHint
-      ),
+      background:
+        backgroundLock && !isFlashback && !isSekai
+          ? backgroundLock
+          : normalizeBackground(view, item.background ?? item.image ?? defaultBg, sceneBgHint),
       ambient: normalizeAmbient(item.ambient ?? item.timeOfDay),
       ...(sceneTelop ? { telop: sceneTelop } : {}),
       ...(scenePlaceInfo ? { placeInfo: scenePlaceInfo } : {}),
@@ -792,6 +794,7 @@ export function normalizeCastPlan(
     outline: outline.length > 0 ? outline : scenes.map((s) => s.summary).filter(Boolean),
     cast,
     background: scenes[0]?.background || defaultBg,
+    ...(backgroundLock ? { backgroundLock } : {}),
     scenes,
     ...(understanding ? { understanding } : {}),
     ...(pairwiseAddress ? { pairwiseAddress } : {}),
@@ -822,7 +825,9 @@ export function fallbackCastPlan(view: CatalogView, options: StagedPromptOptions
   const models =
     mentioned.length >= 2 ? mentioned.slice(0, 5) : pool.slice(0, Math.min(2, pool.length))
   const cast = models.map((model) => castMemberFor(view, model))
+  const backgroundLock = view.explicitBackgroundLock(options.scene)
   const bg =
+    backgroundLock ||
     view.pickScenicFallbackImage(`${options.scene} ${cast.map((c) => c.name).join(' ')}`) ||
     view.defaultImage()
   const fallbackUnitHint = inferUnitFromText(options.scene)
@@ -842,6 +847,7 @@ export function fallbackCastPlan(view: CatalogView, options: StagedPromptOptions
     outline: [],
     cast,
     background: bg,
+    ...(backgroundLock ? { backgroundLock } : {}),
     ...(pairwiseAddress ? { pairwiseAddress } : {}),
     scenes: [
       {

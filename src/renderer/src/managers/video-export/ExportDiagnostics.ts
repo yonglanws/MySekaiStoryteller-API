@@ -145,8 +145,8 @@ export function buildExportDiagnostics(input: ExportDiagnosticsInput): ExportDia
       modelId?: number
     }
     if (snippet.type === 'LayoutAppear') {
-      // 没写 motion/facial 时 LayoutAppear 会走 startEntryMotion 的默认动作兜底，
-      // 不是站桩；官方语料里大量 Appear 本来就不带动作，不能逐条报异常。
+      // 官方语料里大量 Appear 本来就不带动作；生成端只在首句没有动作时才写入场
+      // motion，其余交给紧随其后的 Talk，不能逐条报异常。
       layoutAppears++
     }
     if (snippet.type === 'LayoutClear') layoutClears++

@@ -16,6 +16,7 @@ import {
 import {
   annotateFacialName,
   isFacialCompatibleWithLine,
+  pickMoodMatchedFacial,
   pickNeutralFacial
 } from '../../out-host/host/ai/facialSemantics.js'
 import { annotateMotionForDirection } from '../../out-host/host/ai/staged/actingHelpers.js'
@@ -190,6 +191,41 @@ test('requirement #1: facial semantics block smile on sad/apologetic lines and s
   assert.notEqual(l2Act.facial, 'face_smile_01', 'sad line must never inherit previous smile')
 })
 
+test('eerie facials are rejected outside explicit dark context and never auto-picked', () => {
+  assert.equal(
+    isFacialCompatibleWithLine({
+      facial: 'face_e_01',
+      emotion: '惊讶',
+      content: '诶，真的吗？'
+    }).ok,
+    false,
+    '裂口笑不能挂在普通惊讶句上'
+  )
+  assert.equal(
+    isFacialCompatibleWithLine({
+      facial: 'face_emptiness_01',
+      emotion: '平静',
+      content: '今天天气真好。'
+    }).ok,
+    false,
+    '空洞脸不能挂在普通日常句上'
+  )
+  assert.equal(
+    isFacialCompatibleWithLine({
+      facial: 'face_e_01',
+      emotion: '平静',
+      content: '镜子里的自己像坏掉了一样，空洞地笑着。'
+    }).ok,
+    true,
+    '台词明确黑暗/坏掉语境时允许阴间脸'
+  )
+  assert.notEqual(
+    pickMoodMatchedFacial(['face_e_01', 'face_smile_01', 'face_normal_01'], 'surprise'),
+    'face_e_01',
+    '情绪兜底不能自动选阴间脸'
+  )
+})
+
 test('requirement #2: 2-char scene gives both characters body motions without simultaneous at=0 collisions', () => {
   const view = makeView()
   const plan = makePlan(view)
@@ -323,6 +359,38 @@ test('requirement #6 & #7: no forced multi-act prompts and 2-char solo Center cu
   const slideMoves = fixed.snippets.filter((s) => s.type === 'Move')
   assert.ok(soloAppears.length >= 1, '2-char solo inner-thought cutaway fades speaker to Center')
   assert.equal(slideMoves.length, 0, '2-char solo cutaway must use fade rather than Move slide')
+})
+
+test('normalizeStaging caps solo/duo stageGroup churn to avoid constant fade-outs', () => {
+  const view = makeView()
+  const plan = makePlan(view)
+  const dialogue = {
+    title: '切镜节流',
+    lines: Array.from({ length: 20 }, (_, index) => ({
+      id: `l${index + 1}`,
+      speaker: index % 2 === 0 ? '瑞希' : '绘名',
+      content: `第 ${index + 1} 句普通对话。`,
+      emotion: '平静'
+    }))
+  }
+  const staging = normalizeStaging(
+    {
+      scenes: [
+        { id: 's1', fromLineId: 'l1', background: 'bg_rooftop.jpg', activeCast: ['瑞希', '绘名'] }
+      ],
+      // 模型每句都想在单人 Center 与双人同框之间切一次
+      events: dialogue.lines.map((line, index) => ({
+        lineId: line.id,
+        stageGroup: { activeCast: index % 2 === 0 ? ['瑞希', '绘名'] : ['绘名'] }
+      }))
+    },
+    view,
+    plan,
+    dialogue
+  )
+  const groupEvents = staging.events.filter((event) => event.stageGroup)
+  const soloCuts = groupEvents.filter((event) => event.stageGroup?.activeCast.length === 1)
+  assert.ok(soloCuts.length <= 3, `20 句双人场单人特写应节流到 3 次以内，实际 ${soloCuts.length}`)
 })
 
 test('requirement #8: strips spoken parenthetical actions while preserving inner thoughts', () => {

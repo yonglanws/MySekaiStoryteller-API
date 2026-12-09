@@ -118,6 +118,8 @@ export interface StagedCastPlan {
   outline: string[]
   cast: StagedCastMember[]
   background: string
+  /** 用户提示词里明确点名的背景；分幕不得改动（回忆 / SEKAI 场景除外）。 */
+  backgroundLock?: string
   scenes?: StagedScenePlan[]
   /** 深度提示词理解（可选，向后兼容） */
   understanding?: StagedPromptUnderstanding

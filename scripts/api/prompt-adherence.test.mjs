@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url'
 import {
   findSpokenInnerMonologue,
   lintDialogueFidelity,
+  repairDialogueAddresses,
   splitSpokenContent,
   stripStorySpokenParentheticals
 } from '../../out-host/host/ai/dialogueLinter.js'
@@ -186,6 +187,135 @@ test('normalizeCastPlan enforces explicitly named characters over model drift', 
     '主演',
     '模型已给点名角色写的 role 要保留'
   )
+})
+
+function makeBackgroundView() {
+  const base = makeView()
+  return new CatalogView({
+    models: base.models,
+    images: [
+      'cloud/bg_a000401.webp',
+      'cloud/bg_a000701.webp',
+      'cloud/bg_d000201.webp',
+      'cloud/bg_e000902.webp'
+    ],
+    imageDetails: [
+      {
+        id: 'bg_a000401',
+        file: 'cloud/bg_a000401.webp',
+        name: '宫益坂女子学园 教室',
+        aliases: ['教室'],
+        category: '校园',
+        timeOfDay: '白天',
+        indoor: '室内',
+        source: 'cloud'
+      },
+      {
+        id: 'bg_a000701',
+        file: 'cloud/bg_a000701.webp',
+        name: '神山高校 天台',
+        aliases: ['天台'],
+        category: '校园',
+        timeOfDay: '白天',
+        indoor: '室外',
+        source: 'cloud'
+      },
+      {
+        id: 'bg_d000201',
+        file: 'cloud/bg_d000201.webp',
+        name: '奇幻乐园·舞台',
+        aliases: ['舞台'],
+        category: '演出与排练',
+        timeOfDay: '白天',
+        indoor: '室外',
+        source: 'cloud'
+      },
+      {
+        id: 'bg_e000902',
+        file: 'cloud/bg_e000902.webp',
+        name: '宵崎家 厨房',
+        aliases: ['厨房'],
+        category: '住宅与房间',
+        timeOfDay: '黄昏',
+        indoor: '室内',
+        source: 'cloud'
+      }
+    ],
+    voices: [],
+    bgm: base.bgm,
+    bgmDetails: base.bgmDetails
+  })
+}
+
+test('normalizeCastPlan locks an explicitly named background over the model choice', () => {
+  const plan = normalizeCastPlan(
+    {
+      cast: [
+        { modelId: 1013, name: '司', role: '主演' },
+        { modelId: 1002, name: '咲希', role: '妹妹' }
+      ],
+      background: 'cloud/bg_a000701.webp',
+      scenes: [
+        {
+          id: 's1',
+          summary: '两人在舞台排练',
+          background: 'cloud/bg_a000701.webp',
+          activeCast: ['司', '咲希']
+        }
+      ]
+    },
+    makeBackgroundView(),
+    {
+      scene: '司和咲希在奇幻乐园的舞台排练，背景：奇幻乐园·舞台',
+      personas: [],
+      targetMinutes: 3
+    }
+  )
+  assert.equal(plan.backgroundLock, 'cloud/bg_d000201.webp')
+  assert.equal(plan.background, 'cloud/bg_d000201.webp')
+  assert.equal(plan.scenes?.[0]?.background, 'cloud/bg_d000201.webp')
+})
+
+test('multi-location prompts are not locked to one background', () => {
+  const plan = normalizeCastPlan(
+    {
+      cast: [
+        { modelId: 1013, name: '司', role: '主演' },
+        { modelId: 1002, name: '咲希', role: '妹妹' }
+      ],
+      background: 'cloud/bg_a000401.webp'
+    },
+    makeBackgroundView(),
+    {
+      scene: '司先在教室和咲希说话，然后两个人一起走去天台',
+      personas: [],
+      targetMinutes: 3
+    }
+  )
+  assert.equal(plan.backgroundLock, undefined)
+})
+
+test('repairDialogueAddresses fixes honorific variants without touching ordinary nouns', () => {
+  const dialogue = {
+    title: '称呼',
+    lines: [
+      { id: 'l1', speaker: '咲希', content: '类桑，你看见哥哥了吗？' },
+      { id: 'l2', speaker: '咲希', content: '绘名的画真好看。' },
+      { id: 'l3', speaker: '咲希', content: '类先生也快来！' }
+    ]
+  }
+  const fixed = repairDialogueAddresses(dialogue, {
+    cast: [
+      { name: '咲希', fullName: '天马咲希' },
+      { name: '类', fullName: '神代类' },
+      { name: '绘名', fullName: '东云绘名' }
+    ],
+    pairwiseAddress: [{ from: '咲希', to: '类', zh: '类先生' }]
+  })
+  assert.equal(fixed, 1)
+  assert.equal(dialogue.lines[0].content, '类先生，你看见哥哥了吗？')
+  assert.equal(dialogue.lines[1].content, '绘名的画真好看。')
+  assert.equal(dialogue.lines[2].content, '类先生也快来！')
 })
 
 test('normalizeDialogue parses the inner subtext channel from object and string lines', () => {

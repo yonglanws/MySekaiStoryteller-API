@@ -823,6 +823,85 @@ function isSlow100Slide(snippet: JsonRecord): boolean {
   return moveSpeed === 'Slow' && fromSide === toSide && Math.abs(fromOff - toOff) === 100
 }
 
+/**
+ * Wonderhoy 是凤笑梦的招牌招呼，不是全剧组的语气词。模型经常在紧张/悲伤场景里
+ * 突然塞一句「Wonderhoy——」，或者让其他角色也喊，观感非常出戏。这里做确定性收口：
+ * 只有笑梦本人在真正欢快的招呼/欢呼里、全场最多保留 1 次；其余一律改成普通感叹。
+ */
+const WONDERHOY_ANY_RE = /Wonderho[～~]?y|Wonderhoi|ワンダホーイ/gi
+const WONDERHOY_TEST_RE = /Wonderho[～~]?y|Wonderhoi|ワンダホーイ/i
+const WONDERHOY_TENSE_RE =
+  /哭|泣|呜|对不起|抱歉|害怕|难过|伤心|绝望|血|刀|死|别走|不要|住手|崩溃|自残|伤口/
+const WONDERHOY_CHEER_RE = /来了|早上好|一起|加油|开心|耶|哈|欢迎|出发|上吧|哦|☆|！/
+
+function sanitizeWonderhoyTics(story: StoryData | JsonRecord): number {
+  const snippets = Array.isArray((story as JsonRecord).snippets)
+    ? ((story as JsonRecord).snippets as JsonRecord[])
+    : []
+  const models = Array.isArray((story as JsonRecord).models)
+    ? ((story as JsonRecord).models as JsonRecord[])
+    : []
+  const modelPathById = new Map<number, string>()
+  for (const model of models) {
+    if (!isRecord(model)) continue
+    const id = num(model.id, -1)
+    const path = str(model.model)
+    if (id >= 0 && path) modelPathById.set(id, path)
+  }
+  const talks = snippets.filter((snippet) => snippet.type === 'Talk')
+  const allowedSpeakers = new Set<number>()
+  let fixed = 0
+
+  for (let i = 0; i < talks.length; i++) {
+    const data = isRecord(talks[i].data) ? (talks[i].data as JsonRecord) : {}
+    const content = str(data.content)
+    if (!WONDERHOY_TEST_RE.test(content)) continue
+
+    const modelId = num(data.modelId, -1)
+    const path = modelPathById.get(modelId) ?? ''
+    const speaker = str(data.speaker)
+    const isEmu = /(?:14emu|emu)/i.test(path) || /笑梦|Emu/i.test(speaker)
+    const emotion = str(data.emotion)
+    const cheerful = emotion === '开心' || emotion === '惊讶'
+    const tenseWindow = talks
+      .slice(Math.max(0, i - 2), Math.min(talks.length, i + 3))
+      .some((talk) => {
+        const row = isRecord(talk.data) ? (talk.data as JsonRecord) : {}
+        const rowEmotion = str(row.emotion)
+        return (
+          rowEmotion === '伤心' ||
+          rowEmotion === '生气' ||
+          rowEmotion === '害怕' ||
+          WONDERHOY_TENSE_RE.test(str(row.content))
+        )
+      })
+    const cheerCue = WONDERHOY_CHEER_RE.test(content)
+    const allow = isEmu && cheerful && !tenseWindow && cheerCue && !allowedSpeakers.has(modelId)
+    if (allow) {
+      allowedSpeakers.add(modelId)
+      continue
+    }
+
+    const next = content
+      .replace(/连\s*Wonderho[～~]?y\s*都/gi, '连口号都')
+      .replace(WONDERHOY_ANY_RE, '哇')
+      .replace(/哇{2,}/g, '哇')
+      .trim()
+    if (next && next !== content) {
+      data.content = next
+      // 已翻译的剧本（导出预检）要同步日文配音，避免字幕改了口号、音频还在喊。
+      const ttsText = str(data.ttsText)
+      if (ttsText && WONDERHOY_TEST_RE.test(ttsText)) {
+        data.ttsText = ttsText
+          .replace(/ワンダホーイ/gi, 'わあ')
+          .replace(/Wonderho[～~]?y|Wonderhoi/gi, 'わあ')
+      }
+      fixed += 1
+    }
+  }
+  return fixed
+}
+
 /** 对已构建或外部传入的剧本做只读官方合规检查。 */
 export function lintOfficialStory(
   story: StoryData | JsonRecord,
@@ -831,6 +910,11 @@ export function lintOfficialStory(
   const snippets = Array.isArray(story.snippets) ? (story.snippets as JsonRecord[]) : []
   const issues: string[] = []
   const warnings: string[] = []
+
+  const wonderhoyFixed = sanitizeWonderhoyTics(story)
+  if (wonderhoyFixed > 0) {
+    warnings.push(`已把 ${wonderhoyFixed} 处不属于笑梦欢快招呼的 Wonderhoy 改成普通感叹`)
+  }
 
   const talks = snippets.filter((s) => s.type === 'Talk')
   const talkCount = talks.length

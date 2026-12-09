@@ -1737,6 +1737,15 @@ export function composeStory(
     mergeLegacyDirectionIntoStaging(view, dialogue, direction, effectiveStaging)
   }
 
+  // 用户在提示词里点名了背景：所有非回忆 / 非 SEKAI 幕次一律用这张图，
+  // 不让分幕、direction.background2 或模型改掉。
+  if (plan.backgroundLock) {
+    for (const scene of effectiveStaging.scenes) {
+      if (scene.isFlashback || scene.isSekai) continue
+      scene.background = plan.backgroundLock
+    }
+  }
+
   const imageMap = new Map<string, number>()
   const images: Array<{ id: number; image: string }> = []
   const castHint = cast.map((c) => c.name).join(' ')

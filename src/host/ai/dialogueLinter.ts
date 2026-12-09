@@ -689,6 +689,59 @@ function matchesSpeakerName(
   return Boolean(member && (member.name === target || member.fullName === target))
 }
 
+const ADDRESS_HONORIFIC_SUFFIX = '君|酱|桑|亲|同学|前辈|学长|学姐|先生|小姐|老师'
+
+/**
+ * 称呼确定性修复：LLM 精修后仍可能把「类先生」写成「类桑」、把「小宁宁」写成
+ * 「宁宁酱」。这里只替换**称呼位置**上的错误形式（带敬称，或后面紧跟句读），
+ * 不碰「绘名的画」「天马家的」这类普通名词，避免把台词改坏。
+ */
+export function repairDialogueAddresses(
+  dialogue: StagedDialogue,
+  context: DialogueLintContext
+): number {
+  const addresses = context.pairwiseAddress ?? []
+  const cast = context.cast ?? []
+  if (addresses.length === 0 || cast.length === 0) return 0
+  const escapeRe = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  let repaired = 0
+
+  for (const rule of addresses) {
+    const zh = rule.zh?.trim()
+    const to = rule.to?.trim()
+    const from = rule.from?.trim()
+    if (!from || !to || !zh) continue
+    const member = cast.find((entry) => entry.name === to || entry.fullName === to)
+    const toShort = member?.name ?? to
+    const toFull = member?.fullName ?? to
+    const wrongForms = [...new Set([toShort, toFull].filter((name) => name && name !== zh))]
+
+    for (const line of dialogue.lines) {
+      if (!matchesSpeakerName(line.speaker, from, cast)) continue
+      if (line.content.includes(zh)) continue
+      let next = line.content
+      for (const wrong of wrongForms) {
+        const escaped = escapeRe(wrong)
+        // 带敬称的错误形式：类桑 / 宁宁酱 / 司君
+        next = next.replace(new RegExp(`${escaped}(?:${ADDRESS_HONORIFIC_SUFFIX})`, 'g'), zh)
+        // 称呼位置：句首或标点/引号之后，后面紧跟句读/空白/结尾
+        next = next.replace(
+          new RegExp(
+            `(^|[，,。！!？?…、；;：:\\s「『“"])${escaped}(?=[，,。！!？?…、；;：:\\s」』”"]|$)`,
+            'g'
+          ),
+          `$1${zh}`
+        )
+      }
+      if (next !== line.content) {
+        line.content = next
+        repaired += 1
+      }
+    }
+  }
+  return repaired
+}
+
 /**
  * 零延迟、确定性官方质感反套路对白 Linter。
  *

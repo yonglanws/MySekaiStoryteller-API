@@ -1328,12 +1328,57 @@ export function isFacialCompatibleWithLine(params: {
     return { ok: false, reason: 'angry_on_sad_or_regret' }
   }
 
+  // 8) 轻喜剧/日常场：没有负面台词线索时，说话者或听者都不能突然挂哭泣/生气/冷脸。
+  //    听者刚被逗笑、说话者只是吐槽一句，旁边却出现一张悲伤脸，会像切错镜头。
+  if (
+    cheerfulScene &&
+    !hasNegCue &&
+    !ctx.apologyOrRegret &&
+    !DESPAIR_TEXT_RE.test(text) &&
+    (info.role === 'sad' ||
+      info.role === 'cry' ||
+      info.role === 'angry' ||
+      info.role === 'cold_hollow')
+  ) {
+    return { ok: false, reason: 'negative_facial_in_cheerful_scene' }
+  }
+
+  // 9) 阴间脸（空洞/冷眼/阴影/裂口笑/失神泪笑）只允许出现在明确黑暗语境；
+  //    普通开心、日常、轻喜剧里出现会像角色坏掉，必须回退到正常情绪脸。
+  if (
+    isEerieFacialName(facial) &&
+    !isRestrainedDeadpanFacial(facial, restrainedRole) &&
+    !DARK_FACIAL_CONTEXT_RE.test(text)
+  ) {
+    return { ok: false, reason: 'eerie_facial_without_dark_context' }
+  }
+
   return { ok: true }
 }
 
 export interface MotionCompatibilityResult {
   ok: boolean
   reason?: string
+}
+
+/**
+ * 官方表情包里少量「阴间脸」：空洞、冷眼、阴影、裂口笑、失神泪笑。
+ * 这些脸只有在台词本身明确黑暗/绝望/自嘲语境时才允许出现，不能被情绪兜底
+ * 随机选中，否则普通对话会突然出现一张像坏掉一样的脸。
+ */
+const EERIE_FACIAL_NAME_RE = /^face_(?:e(?:_|$)|emptiness|shadow|slitmouth|coldeyes)/i
+const DARK_VARIANT_FACIAL_NAME_RE = /^face_dark|^face_nhi/i
+const DARK_FACIAL_CONTEXT_RE =
+  /黑暗|漆黑|阴影|空洞|失神|崩坏|坏掉|疯狂|疯子|绝望|窒息|死亡|死掉|消失|阴郁|阴沉|冷眼|嘲弄|冷笑|黑化|被操控|人偶|没有感情|面无表情|强颜欢笑|假笑|自嘲|诅咒|深渊|自残|伤口|血迹|刀锋/
+
+export function isEerieFacialName(facial: string): boolean {
+  const lower = facial.trim().toLowerCase()
+  return EERIE_FACIAL_NAME_RE.test(lower) || DARK_VARIANT_FACIAL_NAME_RE.test(lower)
+}
+
+/** 真冬/克制角色的默认死鱼眼是人物设定，不算随机阴间脸。 */
+function isRestrainedDeadpanFacial(facial: string, restrainedRole?: boolean): boolean {
+  return Boolean(restrainedRole) && /^face_(?:darknormal|nhinormal)/i.test(facial.trim())
 }
 
 /**
@@ -1590,6 +1635,7 @@ export function pickNeutralFacial(
     if (facials.includes(cand)) return cand
   }
   for (const f of facials) {
+    if (isEerieFacialName(f) && !isRestrainedDeadpanFacial(f, restrainedRole)) continue
     const role = inspectModelFacial(modelPath, f, modelsRoot).role
     if (role === 'neutral' || role === 'serious') return f
   }
@@ -1597,7 +1643,11 @@ export function pickNeutralFacial(
     return defaultFacial
   }
   return (
-    facials.find((f) => !isSmileLikeFacial(f, modelPath, modelsRoot)) ??
+    facials.find(
+      (f) =>
+        !isSmileLikeFacial(f, modelPath, modelsRoot) &&
+        (!isEerieFacialName(f) || isRestrainedDeadpanFacial(f, restrainedRole))
+    ) ??
     defaultFacial ??
     facials[0] ??
     'face_normal_01'
@@ -1691,7 +1741,12 @@ export function pickMoodMatchedFacial(
   restrainedRole?: boolean,
   modelsRoot?: string
 ): string {
-  const orderedFacials = sortFacialsByVariantPreference(facials, modelPath)
+  const sorted = sortFacialsByVariantPreference(facials, modelPath)
+  // 情绪兜底绝不选「阴间脸」；真冬等克制角色的死鱼眼是设定，单独放行。
+  const safeFacials = sorted.filter(
+    (f) => !isEerieFacialName(f) || isRestrainedDeadpanFacial(f, restrainedRole)
+  )
+  const orderedFacials = safeFacials.length > 0 ? safeFacials : sorted
   const targetMood = dramaticMoodToTargetMood(mood)
   const roles =
     targetMood === 'neutral' && restrainedRole

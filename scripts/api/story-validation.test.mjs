@@ -7,6 +7,7 @@ import {
   sePromptList
 } from '../../out-host/host/ai/scenarioCues.js'
 import { sanitizeDisplayText, validateAndFixStory } from '../../out-host/host/ai/validate.js'
+import { lintOfficialStory } from '../../out-host/host/ai/officialLinter.js'
 import { StorySchema } from '../../out-host/common/types/Story.js'
 
 function makeView() {
@@ -1647,4 +1648,63 @@ test('drops adjacent duplicate PlaySe cues', () => {
     'only one of the two adjacent identical PlaySe cues should remain'
   )
   assert.ok(warnings.some((warning) => warning.includes('相邻重复的 PlaySe')))
+})
+
+test('strips Wonderhoy from non-Emu speakers and tense scenes', () => {
+  const story = {
+    models: [
+      { id: 1, model: '20mizuki_normal/20mizuki_normal_3.0_t04/20mizuki_normal.model3.json' }
+    ],
+    snippets: [
+      {
+        type: 'Talk',
+        delay: 0,
+        data: {
+          modelId: 1,
+          speaker: '瑞希',
+          content: 'Wonderhoy——今天也加油吧！',
+          emotion: '开心'
+        }
+      },
+      {
+        type: 'Talk',
+        delay: 0,
+        data: {
+          modelId: 1,
+          speaker: '瑞希',
+          content: '我连Wonderhoy都喊不出来。',
+          emotion: '伤心'
+        }
+      }
+    ]
+  }
+  const report = lintOfficialStory(story)
+  const contents = story.snippets
+    .filter((snippet) => snippet.type === 'Talk')
+    .map((snippet) => snippet.data.content)
+  assert.equal(contents[0], '哇——今天也加油吧！')
+  assert.equal(contents[1], '我连口号都喊不出来。')
+  assert.ok(report.warnings.some((warning) => warning.includes('Wonderhoy')))
+})
+
+test('keeps one cheerful Wonderhoy when Emu herself says it', () => {
+  const story = {
+    models: [
+      { id: 3, model: '14emu_normal/14emu_normal_3.0_f_t05/14emu_normal.model3.json' }
+    ],
+    snippets: [
+      {
+        type: 'Talk',
+        delay: 0,
+        data: {
+          modelId: 3,
+          speaker: '笑梦',
+          content: '大家早上好！Wonderhoy☆',
+          emotion: '开心'
+        }
+      }
+    ]
+  }
+  lintOfficialStory(story)
+  assert.equal(story.snippets[0].data.content, '大家早上好！Wonderhoy☆')
 })

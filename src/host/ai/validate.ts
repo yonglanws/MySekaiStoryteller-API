@@ -2270,9 +2270,12 @@ function enrichDynamicFocusStaging(
     }
   }
 
-  // 2) 若当前切镜偏少（< 26 次/40T），为内心独白、连续同人段与情绪/叙事焦点句插入原地淡出淡入的 Center 特写切镜
+  // 2) 若当前切镜明显偏少，为内心独白、连续同人段与情绪/叙事焦点句插入原地淡出淡入的 Center 特写切镜
   const existingAppears = snippets.filter((s) => s.type === 'LayoutAppear').length
-  if ((existingAppears / talkCount) * 40 >= 26) return
+  // 官方 2.04 个布局动作/句包含 Move/Shake/Depth，不是整组 Clear+Appear。
+  // 生成端已经按幕规划过单人特写时，这里再补只会让角色反复淡出淡入；只在
+  // 入场次数明显偏少（< 0.35/句）时补，且全场最多 1 处。
+  if (existingAppears / talkCount >= 0.35) return
 
   const targetAppears = Math.min(Math.round(talkCount * 0.78), Math.ceil(talkCount * 0.85))
   let projectedAppears = existingAppears
@@ -2339,6 +2342,7 @@ function enrichDynamicFocusStaging(
   let addedCuts = 0
 
   for (let i = 0; i < snippets.length && projectedAppears < targetAppears; i++) {
+    if (addedCuts >= 1) break
     const s = snippets[i]
     if (!isRecord(s)) continue
     const kind = toStr(s.type)

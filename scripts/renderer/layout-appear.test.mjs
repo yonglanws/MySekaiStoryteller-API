@@ -9,7 +9,8 @@
  * 这个测试锁死：
  * 1. startMotions 必须在 show/move 之前完成（模型 alpha=0 时启动动作）；
  * 2. 入场只等转场，不再 waitForMotionsFinished；
- * 3. 没有 motion/facial 时走 startEntryMotion 兜底，不能站桩。
+ * 3. 只有连 motion/facial 都没有的裸入场才走 startEntryMotion 兜底；剧本给了表情时
+ *    不再自动补动作，首句的动作交给紧随其后的 Talk，避免入场动作被拦腰打断。
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -241,8 +242,9 @@ test('LayoutAppear keeps a valid facial when only the body motion is invalid', a
     makeApp(model),
     appearData({ motion: 'missing-motion', facial: 'face_smile_01' })
   ).runSnippet()
-  assert.ok(calls.includes('startEntryMotion:done'), calls.join(','))
-  assert.ok(calls.includes('entryFacial:keep'), calls.join(','))
+  // 剧本已经给了表情，说明首句动作由 Talk 承担；这里不能再补一个入场动作，
+  // 否则 1.5s 的动作会在第一句开口时被拦腰打断，手臂停在半空。
+  assert.equal(calls.includes('startEntryMotion:done'), false, calls.join(','))
   assert.ok(
     calls.some((call) => call.includes('face_smile_01')),
     '合法表情应先由 startMotions 应用'

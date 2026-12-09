@@ -883,6 +883,97 @@ function enrichStagingBaseline(
   }
 }
 
+/**
+ * 单人 Center <-> 双人 Left/Right 的切镜每切一次都要整组 LayoutClear + LayoutAppear，
+ * 模型会反复淡出淡入、动作被打断。官方双人场 35 句大约只有 3~6 次焦点切换，
+ * 这里给模型输出做确定性节流：同幕最多 6 次（>=3 人 10 次），两次至少隔 3 句。
+ * 被丢掉的 stageGroup 不会让说话人消失——composer 的 ensureSpeakerOnStage 会兜底。
+ */
+function capStageGroupChurn(
+  staging: StagedStaging,
+  plan: StagedCastPlan,
+  dialogue: StagedDialogue
+): void {
+  if (plan.cast.length < 2 || staging.events.length === 0) return
+  const scenes = staging.scenes
+  if (scenes.length === 0) return
+  const sceneIndexAt = (lineIndex: number): number => {
+    for (let i = scenes.length - 1; i >= 0; i--) {
+      if (lineIndex >= scenes[i].fromIndex) return i
+    }
+    return 0
+  }
+  const currentSize = new Map<number, number>()
+  for (let i = 0; i < scenes.length; i++) {
+    currentSize.set(i, scenes[i].activeCast?.length || Math.min(2, plan.cast.length))
+  }
+  const lineCount = Math.max(1, dialogue.lines.length)
+  const isTwoPerson = plan.cast.length === 2
+  const maxSoloCuts = Math.min(6, Math.max(2, Math.floor(lineCount / 6)))
+  const maxGroupChanges = Math.min(10, Math.max(3, Math.floor(lineCount / 4)))
+  const soloCuts = new Map<number, number>()
+  const groupChanges = new Map<number, number>()
+  const lastSoloAt = new Map<number, number>()
+  const lastGroupAt = new Map<number, number>()
+  const kept: StagedStagingEvent[] = []
+
+  for (const event of [...staging.events].sort((a, b) => a.lineIndex - b.lineIndex)) {
+    if (!event.stageGroup) {
+      kept.push(event)
+      continue
+    }
+    const sceneIndex = sceneIndexAt(event.lineIndex)
+    const targetSize = event.stageGroup.activeCast.length
+    const previousSize = currentSize.get(sceneIndex) ?? targetSize
+
+    if (isTwoPerson) {
+      // 双人场只节流「单人 Center 特写」：这是整组 Clear + Appear 的真正来源。
+      // 双人恢复事件始终保留，否则被丢掉的 solo 可能让舞台卡在单人。
+      if (targetSize !== 1) {
+        currentSize.set(sceneIndex, targetSize)
+        kept.push(event)
+        continue
+      }
+      const used = soloCuts.get(sceneIndex) ?? 0
+      const last = lastSoloAt.get(sceneIndex)
+      if (used >= maxSoloCuts || (last !== undefined && event.lineIndex - last < 3)) {
+        const { stageGroup: _dropped, ...rest } = event
+        if (Object.keys(rest).some((key) => key !== 'lineId' && key !== 'lineIndex')) {
+          kept.push(rest as StagedStagingEvent)
+        }
+        continue
+      }
+      soloCuts.set(sceneIndex, used + 1)
+      lastSoloAt.set(sceneIndex, event.lineIndex)
+      currentSize.set(sceneIndex, targetSize)
+      kept.push(event)
+      continue
+    }
+
+    // >=3 人：分组切换本身是必要的，但同样限制频率与次数。
+    const isChange = targetSize !== previousSize
+    const used = groupChanges.get(sceneIndex) ?? 0
+    const last = lastGroupAt.get(sceneIndex)
+    if (
+      isChange &&
+      (used >= maxGroupChanges || (last !== undefined && event.lineIndex - last < 2))
+    ) {
+      const { stageGroup: _dropped, ...rest } = event
+      if (Object.keys(rest).some((key) => key !== 'lineId' && key !== 'lineIndex')) {
+        kept.push(rest as StagedStagingEvent)
+      }
+      continue
+    }
+    if (isChange) {
+      groupChanges.set(sceneIndex, used + 1)
+      lastGroupAt.set(sceneIndex, event.lineIndex)
+    }
+    currentSize.set(sceneIndex, targetSize)
+    kept.push(event)
+  }
+  staging.events = kept
+}
+
 export function normalizeStaging(
   raw: unknown,
   view: CatalogView,
@@ -1125,5 +1216,7 @@ export function normalizeStaging(
     }
   }
 
-  return enrichStagingBaseline({ scenes, events }, view, plan, dialogue)
+  const normalized: StagedStaging = { scenes, events }
+  capStageGroupChurn(normalized, plan, dialogue)
+  return enrichStagingBaseline(normalized, view, plan, dialogue)
 }

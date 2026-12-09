@@ -1230,6 +1230,98 @@ export class CatalogView {
   }
 
   /**
+   * 用户提示词里明确点名的背景：`背景：咖啡厅` / `场景：天台` / `地点：教室`，
+   * 或直接写出目录里的完整背景名。命中时返回登记文件，生成端据此锁定背景，
+   * 不再让模型改成别的场景。
+   *
+   * 只有「一个明确地点」才锁：用户写了多个不同地点（先…然后…）时返回 null，
+   * 交给分幕规划逐幕选背景，避免把多场景剧情硬锁成一张图。
+   */
+  explicitBackgroundLock(text: string): string | null {
+    const raw = String(text ?? '').trim()
+    if (!raw) return null
+    const compactRaw = raw.replace(/\s+/g, '')
+
+    const usable = (entry: CatalogImage | null): CatalogImage | null =>
+      entry && !isSolidOrCurtainBackground(entry) ? entry : null
+
+    // 1) 显式标签优先：背景：/场景：/地点：
+    const labelled: CatalogImage[] = []
+    const labelRe = /(?:背景|场景|地点|场所|舞台背景)\s*[:：]\s*([^\n，。；;！？!?]{2,40})/g
+    for (const match of raw.matchAll(labelRe)) {
+      const entry = usable(this.canonicalImageEntry(match[1]?.trim()))
+      if (entry && !labelled.some((item) => item.file === entry.file)) labelled.push(entry)
+    }
+    if (labelled.length === 1) return labelled[0].file
+    if (labelled.length > 1) return null
+
+    // 2) 目录里的完整名字 / 别名直接出现（至少 3 个字，避免「教室」这种泛词误锁）
+    const genericNameRe =
+      /^(?:神山高校|神山高中|宫益坂女子学园|宮益坂女子学園|宫益坂女子高校|学校|校园|教室|街道|房间)$/
+    const direct: Array<{ entry: CatalogImage; hitLength: number }> = []
+    for (const detail of this.imageDetailsList()) {
+      if (isSolidOrCurtainBackground(detail)) continue
+      const names = [detail.name, ...(detail.aliases ?? [])]
+        .map((name) => String(name ?? '').replace(/\s+/g, ''))
+        .filter((name) => name.length >= 3 && !genericNameRe.test(name))
+      for (const name of names) {
+        if (compactRaw.includes(name)) {
+          direct.push({ entry: detail, hitLength: name.length })
+          break
+        }
+      }
+    }
+    if (direct.length > 0) {
+      direct.sort((a, b) => b.hitLength - a.hitLength || a.entry.file.localeCompare(b.entry.file))
+      const baseName = (entry: CatalogImage): string => entry.name.replace(/\s+/g, '')
+      const uniqueBases = new Set(direct.map((item) => baseName(item.entry)))
+      // 多个不同地点：用户可能在描述换场，不锁
+      if (uniqueBases.size > 1) return null
+      const hints = extractSemanticBgHints(raw)
+      const timeHint = hints.timeHint
+      const timed = direct.find((item) => timeHint && item.entry.timeOfDay === timeHint)
+      return (timed ?? direct[0]).entry.file
+    }
+
+    // 3) 只写了地点词（「在咖啡厅」「天台上的对话」）：必须只有一个明确地点
+    const hints = extractSemanticBgHints(raw)
+    const strongPlaces = new Set([
+      '教室',
+      '空教室',
+      '音乐教室',
+      '天台',
+      '走廊',
+      '操场',
+      '中庭',
+      '校门',
+      '卧室',
+      '房间',
+      '客厅',
+      '厨房',
+      '餐厅',
+      '咖啡',
+      '医院',
+      '排练',
+      '舞台',
+      '游乐园',
+      '奇幻乐园',
+      '涩谷',
+      '街道',
+      '公园',
+      '车站',
+      '海'
+    ])
+    const places = new Set(
+      [...strongPlaces].filter((token) => compactRaw.includes(token.replace(/\s+/g, '')))
+    )
+    if (places.size !== 1) return null
+    const query = [hints.schoolHint, ...hints.tokens, hints.timeHint]
+      .filter((part): part is string => Boolean(part))
+      .join(' ')
+    return usable(this.canonicalImageEntry(query || raw))?.file ?? null
+  }
+
+  /**
    * 语义兜底背景：按场景上下文（地点/考场/时段/出场角色所属学校等）挑选最贴合的非纯色场景图；
    * 永远排除纯黑/纯色转场幕布（如 bg_a000000）与剧情插画，未命中时回落至安全的日常默认背景。
    */
@@ -2006,7 +2098,7 @@ ChangeLayoutMode → BlackOut → ChangeBackgroundImage → BlackIn → （可�
 - **停顿节奏**：约 90% 的 Talk 设 \`delay: 0\`；仅在沉默/转折/静默反应后使用 \`delay: 1.0\` 或 \`1.5\`，不要每句写 0.1/0.15。
 - **自然连说与潜台词（贴合原作节奏）**：避免机械一问一答交替，同一角色常用 2~3 句自然连说（先短反应，再跟进想法）。**每句 content 都会被角色语音念出来：禁止任何括号内容**——既不写「（微笑）」「（挠头）」「（叹气）」等舞台动作括号，也不写「（……她其实也很在意吧）」这类内心独白（动作神态用 motion/facial 表现，心理活动只靠说出口的话、改口与停顿「……」流露）。
 - 每个 Talk 只写 content（中文）；**不要写 ttsText**，宿主会统一翻译成日文后再配音。
-- 站内固定译名：凤笑梦口号写 **Wonderhoy**，草薙宁宁机器人写 **宁宁号**。
+- 站内固定译名：凤笑梦口号写 **Wonderhoy**，但只在笑梦本人真正欢快的招呼/欢呼里最多用 1 次；紧张、悲伤、严肃场景不要喊口号，也不要把它当语气词。草薙宁宁机器人写 **宁宁号**。
 
 ## 台词排版硬规则（防止字幕溢出，违反必被退回修正）
 

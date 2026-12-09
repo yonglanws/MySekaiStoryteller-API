@@ -61,7 +61,11 @@ import {
 } from './staged'
 import { validateAndFixStory, type ValidationResult } from './validate'
 import { sanitizeStorySekaiBgms } from './bgmGuard'
-import { lintDialogueFidelity, stripStorySpokenParentheticals } from './dialogueLinter'
+import {
+  lintDialogueFidelity,
+  repairDialogueAddresses,
+  stripStorySpokenParentheticals
+} from './dialogueLinter'
 import {
   buildLocalizedDirectorReviewHints,
   runPhase1Exploration,
@@ -1211,6 +1215,16 @@ export class StoryWriter {
       )
     }
     dialogue = cleanedDialogue
+
+    // 称呼确定性兜底：LLM 精修后仍可能把「类先生」写成「类桑」、把「小宁宁」写成
+    // 「宁宁酱」。只替换称呼位置上的错误形式，不改普通名词。
+    const addressRepaired = repairDialogueAddresses(dialogue, {
+      ...plan,
+      personas: lintPersonas
+    })
+    if (addressRepaired > 0) {
+      this.logger.info(`[AI] 称呼兜底修正了 ${addressRepaired} 句`)
+    }
 
     // ---- 2.5 语音导演（Voice Direction）与舞台调度并行 -------------------------------------------------------
     // 不再做机械的「句号改省略号」：按比例硬凑省略号会让所有角色都成了同一种欲言又止的腔调。

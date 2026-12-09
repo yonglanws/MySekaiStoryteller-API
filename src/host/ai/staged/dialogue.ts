@@ -137,7 +137,7 @@ export function buildDialoguePrompt(
     /笑梦|宁宁|司|类|emu|nene|tsukasa|rui/i.test(`${c.name} ${c.path}`)
   )
   const termHint = hasWxs
-    ? '\n- 术语固定：笑梦口号写 **Wonderhoy**，宁宁的机器人写 **宁宁号**。'
+    ? '\n- 术语固定：笑梦的口号写 **Wonderhoy**，但只在真正欢快的招呼/欢呼里最多用 1 次；紧张、悲伤、严肃场景不要喊口号，也不要当语气词。宁宁的机器人写 **宁宁号**。'
     : ''
 
   const a = plan.cast[0]
