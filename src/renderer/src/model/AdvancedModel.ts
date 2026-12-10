@@ -1742,6 +1742,9 @@ export default class AdvancedModel extends Live2DModel {
    * 站立姿态候选：优先模型自带的静态站立动作（`*-default01`），其次最平静的
    * `normal` 点头——它的首尾关键帧手臂都是自然下垂（ParamArmL1/R1 ≈ -40），
    * 播完就是标准站姿，不会像随机表演动作那样把手臂留在半空。
+   *
+   * v1 命名是 `w-normal-nod01`，v2 是 `w-normal01-nod` / `m-normal13-nod`，
+   * 所以只能按「末段是 nod/tilthead 且名字里有 normal」来认，不能写死前缀。
    */
   public standingPoseCandidates(): string[] {
     const all = this.listBodyMotionDefinitions()
@@ -1749,12 +1752,21 @@ export default class AdvancedModel extends Live2DModel {
     if (this.defaultMotionName && this.hasMotion(this.defaultMotionName)) {
       names.push(this.defaultMotionName)
     }
+    const isCalmStem = (name: string, stems: RegExp): boolean => {
+      if (!/normal/i.test(name)) return false
+      if (/special|animal|greeting|wave|shakehand/i.test(name)) return false
+      const segments = name.split('-')
+      const stem = segments[segments.length - 1] ?? ''
+      return stems.test(stem)
+    }
     const calm = all
-      .filter((name) => /^[wm]-normal-nod\d*$/i.test(name))
+      .filter((name) => isCalmStem(name, /^(?:nod)\d*$/i))
       .sort()
     for (const name of calm) names.push(name)
     if (names.length === 0) {
-      const fallback = all.filter((name) => /^[wm]-normal-(?:nod|tilthead)\d*$/i.test(name)).sort()
+      const fallback = all
+        .filter((name) => isCalmStem(name, /^(?:nod|tilthead)\d*$/i))
+        .sort()
       for (const name of fallback) names.push(name)
     }
     return names
