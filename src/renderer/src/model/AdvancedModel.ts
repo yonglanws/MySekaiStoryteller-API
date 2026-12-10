@@ -1734,7 +1734,30 @@ export default class AdvancedModel extends Live2DModel {
     const pool = normalFamily.length >= 2 ? normalFamily : basePool
     const names = new Set(pool)
     if (this.defaultMotionName) names.add(this.defaultMotionName)
+    for (const name of this.standingPoseCandidates()) names.add(name)
     return [...names]
+  }
+
+  /**
+   * 站立姿态候选：优先模型自带的静态站立动作（`*-default01`），其次最平静的
+   * `normal` 点头——它的首尾关键帧手臂都是自然下垂（ParamArmL1/R1 ≈ -40），
+   * 播完就是标准站姿，不会像随机表演动作那样把手臂留在半空。
+   */
+  public standingPoseCandidates(): string[] {
+    const all = this.listBodyMotionDefinitions()
+    const names: string[] = []
+    if (this.defaultMotionName && this.hasMotion(this.defaultMotionName)) {
+      names.push(this.defaultMotionName)
+    }
+    const calm = all
+      .filter((name) => /^[wm]-normal-nod\d*$/i.test(name))
+      .sort()
+    for (const name of calm) names.push(name)
+    if (names.length === 0) {
+      const fallback = all.filter((name) => /^[wm]-normal-(?:nod|tilthead)\d*$/i.test(name)).sort()
+      for (const name of fallback) names.push(name)
+    }
+    return names
   }
 
   private loadedMotion(name: string): unknown {
@@ -1793,6 +1816,33 @@ export default class AdvancedModel extends Live2DModel {
         traceSnippetIndex
       )
     }
+  }
+
+  /**
+   * 入场站立姿态：剧本没给动作时必须把身体从模型原始参数（手臂横向张开的 T 字）
+   * 摆到自然站姿。什么都不播的话，角色会一直以 T 字挂到第一句带动作的台词，
+   * 听者甚至整场都是 T 字。随机补一个表演动作又会被下一句拦腰打断、把手臂留在半空，
+   * 所以这里只播静态站立 / 最平静的点头，播完就是标准站姿。
+   */
+  public async startStandingPose(
+    applyDefaultFacial = false,
+    traceSnippetIndex?: number
+  ): Promise<void> {
+    if (applyDefaultFacial && this.defaultFacialName) {
+      await this.applyFacial(this.defaultFacialName, true, traceSnippetIndex)
+    }
+    const motion = this.standingPoseCandidates().find((name) => this.isMotionCached(name))
+    if (!motion) return
+    await this.applyMotion(
+      motion,
+      true,
+      this.facialIsolationParamIds({
+        includeEyeOpen: false,
+        includeMouthOpen: true,
+        includeNonEyeOpenFacial: true
+      }),
+      traceSnippetIndex
+    )
   }
 
   private eyeParameterIds(): string[] {

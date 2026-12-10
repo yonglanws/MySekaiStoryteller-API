@@ -87,12 +87,11 @@ export default class LayoutAppearSnippet extends BaseSnippet {
         }
       }
     }
-    // 剧本只给表情、没给动作时，不要再自动补一个入场动作：生成端已经按官方
-    // 约四分之一的入场动作比例决定要不要写 motion，首句的动作由紧随其后的
-    // Talk（at=0）承担。这里再补一个 1.5s 的随机动作，会被下一句在 0.75s 处
-    // 拦腰打断，留下手臂停在半空的怪姿势。只有连表情都没有的裸入场才补默认姿态。
-    if (!entryMotion && !wasShown && !this.data.data.facial) {
-      await model.startEntryMotion(true, this.snippetIndex)
+    // 剧本只给表情、没给动作时，不能什么都不播：模型原始参数是手臂横向张开的 T 字，
+    // 听者会一直以 T 字站到第一句带动作的台词。这里补一个静态站立姿态（不是随机
+    // 表演动作——那种会被下一句在 0.75s 处拦腰打断，留下手臂停在半空的怪姿势）。
+    if (!entryMotion && !wasShown) {
+      await model.startStandingPose?.(!this.data.data.facial, this.snippetIndex)
     }
 
     // 官方 `LayoutOp::Appear` 的可选 depth（Front / Back 锁定层级；其余不动 sibling order）

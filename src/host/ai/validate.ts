@@ -255,6 +255,11 @@ function isFacialStrictlyCompatible(params: {
 
 function inferValidationMood(content: string, emotion: string): facialSemanticsMod.TargetMood {
   const emo = emotion.trim()
+  // 笑场台词优先：emotion 阶段常把「对不起嘛，谁让你太好笑了」标成伤心，
+  // 顺着 emotion 走会补出一张哭脸。台词本身在笑就按开心处理。
+  if (facialSemanticsMod.hasComedicLaughterCue(content) && emo !== '生气' && emo !== '害怕') {
+    return 'smile'
+  }
   if (emo === '伤心') return 'sad'
   if (emo === '生气') return 'angry'
   if (emo === '害怕') return 'trouble'
@@ -270,8 +275,90 @@ function inferValidationMood(content: string, emotion: string): facialSemanticsM
   return 'neutral'
 }
 
-function isRestrainedActor(modelName: string, modelPath: string): boolean {
-  if (typeof personasValidationApi.characterActingProfile === 'function') {
+/**
+ * 夸张动作的整场占比上限（占台词句数）。官方最新剧情里前倾/摇头/移开视线/开心/
+ * 得意这些动作合计不到一成，生成端却经常整场反复用，角色看起来一直在比划。
+ * 超出上限的部分换成平静的点头/歪头/摆姿。
+ */
+const THEATRICAL_MOTION_SHARE_CAPS: ReadonlyArray<readonly [RegExp, number]> = [
+  [/forward/i, 0.05],
+  [/shakehead/i, 0.04],
+  [/lookaway/i, 0.02],
+  [/glad|poseglad/i, 0.03],
+  [/smug|wink|pride|piece/i, 0.02]
+]
+
+const CALM_BODY_MOTION_RE = /-(?:nod|tilthead|pose|posenod|posetilthead)\d*$/i
+
+function pickCalmBodyMotion(
+  view: CatalogView,
+  modelId: number,
+  used: Set<string>
+): string {
+  const model = view.modelById(modelId)
+  if (!model) return ''
+  const promptSet = new Set(view.promptMotions(model))
+  const pool = [...view.promptMotions(model), ...(model.motions ?? []).filter((m) => !promptSet.has(m))]
+    .filter(
+      (name) =>
+        CALM_BODY_MOTION_RE.test(name) &&
+        !isStandingMotion(name) &&
+        !/special|animal|greeting|wave|shakehand/i.test(name) &&
+        !facialSemanticsMod.inspectModelMotion(model.path, name).contextTag &&
+        !used.has(name)
+    )
+    .sort((a, b) => Number(/^[wm]-normal/i.test(b)) - Number(/^[wm]-normal/i.test(a)) || a.localeCompare(b))
+  for (const name of pool) {
+    const verified = ensureRealCatalogAnimation(view, modelId, 'motion', name)
+    if (verified) return verified
+  }
+  return ''
+}
+
+function capTheatricalBodyMotions(
+  story: JsonRecord,
+  view: CatalogView,
+  warn: (message: string) => void
+): void {
+  const snippets = Array.isArray(story.snippets) ? (story.snippets as JsonRecord[]) : []
+  const talks = snippets.filter((s) => isRecord(s) && s.type === 'Talk' && isRecord(s.data))
+  if (talks.length < 8) return
+
+  const entries: Array<{ target: JsonRecord; motion: string; modelId: number }> = []
+  for (const snippet of talks) {
+    const data = snippet.data as JsonRecord
+    const speakerId = toNumber(data.modelId, -1)
+    const own = toStr(data.motion)
+    if (own) entries.push({ target: data, motion: own, modelId: speakerId })
+    for (const action of (data.actions ?? []) as unknown[]) {
+      if (!isRecord(action)) continue
+      if (toNumber(action.modelId, speakerId) !== speakerId) continue
+      const motion = toStr(action.motion)
+      if (motion) entries.push({ target: action, motion, modelId: speakerId })
+    }
+  }
+  if (entries.length === 0) return
+
+  const used = new Set<string>(entries.map((entry) => entry.motion))
+  let replaced = 0
+  for (const [pattern, share] of THEATRICAL_MOTION_SHARE_CAPS) {
+    const cap = Math.max(1, Math.round(share * talks.length))
+    const matching = entries.filter((entry) => pattern.test(entry.motion))
+    if (matching.length <= cap) continue
+    for (const entry of matching.slice(cap)) {
+      const replacement = pickCalmBodyMotion(view, entry.modelId, used)
+      if (!replacement) continue
+      used.add(replacement)
+      entry.target.motion = replacement
+      replaced += 1
+    }
+  }
+  if (replaced > 0) {
+    warn(`已把 ${replaced} 处超出官方占比的夸张动作换成平静的点头/歪头/摆姿`)
+  }
+}
+
+function isRestrainedActor(modelName: string, modelPath: string): boolean {  if (typeof personasValidationApi.characterActingProfile === 'function') {
     return personasValidationApi.characterActingProfile(`${modelName} ${modelPath}`).restrained
   }
   return /真冬|mafuyu/i.test(`${modelName} ${modelPath}`)
@@ -4352,6 +4439,7 @@ export function validateAndFixStory(
   repairActingMismatches(story, view, warn)
   ensureListenerReactivity(story, view, warn)
   diversifyActingAndPreTalkMotions(story, view, warn)
+  capTheatricalBodyMotions(story, view, warn)
   // 确定性限制整场 ttsSpecialScene 占比 <= 15%，并重新钳制被降级句子的语速
   {
     const talkDatas = (story.snippets as JsonRecord[])

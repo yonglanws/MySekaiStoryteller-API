@@ -9,8 +9,8 @@
  * 这个测试锁死：
  * 1. startMotions 必须在 show/move 之前完成（模型 alpha=0 时启动动作）；
  * 2. 入场只等转场，不再 waitForMotionsFinished；
- * 3. 只有连 motion/facial 都没有的裸入场才走 startEntryMotion 兜底；剧本给了表情时
- *    不再自动补动作，首句的动作交给紧随其后的 Talk，避免入场动作被拦腰打断。
+ * 3. 剧本没给动作时补静态站立姿态（startStandingPose）：什么都不播角色会停在模型
+ *    原始参数上，手臂横向张开成 T 字；但也不能补随机表演动作，那会被第一句拦腰打断。
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -128,6 +128,12 @@ function makeModel(calls, gate) {
       if (gate) await gate
       calls.push('startEntryMotion:done')
     },
+    async startStandingPose(applyDefaultFacial = false) {
+      calls.push(applyDefaultFacial ? 'standingFacial:default' : 'standingFacial:keep')
+      calls.push('startStandingPose:begin')
+      if (gate) await gate
+      calls.push('startStandingPose:done')
+    },
     async show() {
       calls.push('show')
     },
@@ -206,16 +212,16 @@ test('LayoutAppear starts the entry motion before the model becomes visible', as
   assert.equal(calls[calls.length - 1], 'startBodyIdleLoop')
 })
 
-test('LayoutAppear falls back to startEntryMotion when the script has no motion', async () => {
+test('LayoutAppear falls back to a standing pose when the script has no motion', async () => {
   const f = fixture()
   const calls = []
   const model = makeModel(calls, null)
   const LayoutAppearSnippet = f.load('snippets/LayoutAppearSnippet.ts').default
   await new LayoutAppearSnippet(makeApp(model), appearData({ motion: '', facial: '' })).runSnippet()
-  assert.ok(calls.includes('startEntryMotion:done'), calls.join(','))
+  assert.ok(calls.includes('startStandingPose:done'), calls.join(','))
   assert.ok(
-    calls.indexOf('startEntryMotion:done') < calls.indexOf('show'),
-    `entry motion before show: ${calls.join(',')}`
+    calls.indexOf('startStandingPose:done') < calls.indexOf('show'),
+    `standing pose before show: ${calls.join(',')}`
   )
 })
 
@@ -228,12 +234,12 @@ test('LayoutAppear replaces an invalid script motion with the model fallback', a
     makeApp(model),
     appearData({ motion: 'missing-motion', facial: '' })
   ).runSnippet()
-  assert.ok(calls.includes('startEntryMotion:done'), calls.join(','))
-  assert.ok(calls.includes('entryFacial:default'), calls.join(','))
+  assert.ok(calls.includes('startStandingPose:done'), calls.join(','))
+  assert.ok(calls.includes('standingFacial:default'), calls.join(','))
   assert.ok(!calls.some((call) => call.includes('missing-motion')), calls.join(','))
 })
 
-test('LayoutAppear keeps a valid facial when only the body motion is invalid', async () => {
+test('LayoutAppear keeps a valid facial and still leaves the T-pose when only the body motion is invalid', async () => {
   const f = fixture()
   const calls = []
   const model = makeModel(calls, null)
@@ -242,9 +248,11 @@ test('LayoutAppear keeps a valid facial when only the body motion is invalid', a
     makeApp(model),
     appearData({ motion: 'missing-motion', facial: 'face_smile_01' })
   ).runSnippet()
-  // 剧本已经给了表情，说明首句动作由 Talk 承担；这里不能再补一个入场动作，
-  // 否则 1.5s 的动作会在第一句开口时被拦腰打断，手臂停在半空。
+  // 剧本给了表情就不能再补随机表演动作（1.5s 动作会被第一句拦腰打断，手臂停在半空），
+  // 但必须补静态站立姿态：什么都不播角色会停在模型原始参数上，手臂横向张开成 T 字。
   assert.equal(calls.includes('startEntryMotion:done'), false, calls.join(','))
+  assert.ok(calls.includes('startStandingPose:done'), calls.join(','))
+  assert.ok(calls.includes('standingFacial:keep'), calls.join(','))
   assert.ok(
     calls.some((call) => call.includes('face_smile_01')),
     '合法表情应先由 startMotions 应用'

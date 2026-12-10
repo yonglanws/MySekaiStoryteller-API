@@ -967,6 +967,21 @@ const SURPRISE_TEXT_RE =
 const GENUINE_SURPRISE_TEXT_RE =
   /(?:^|[，。！？\s「（(])(?:咦|诶|欸|哎|啊咧|吓我一跳|吓了一跳|真的吗|怎么会|居然|骗人|不会吧|什么意思|等一下|发生了什么|怎么突然|没想到|竟然)|(?:\?!|？！)/
 const SHY_TEXT_RE = /(?:才没有|才不是|别看我|好害羞|脸红|讨厌啦|哪有那样|少、少啰嗦)/
+
+/**
+ * 笑场台词：道歉、吐槽里带笑意的句子（「笑死」「哈哈哈」「太好笑」）。
+ * 这类句子里的「对不起 / 惨了」只是玩笑口吻，不能当负面语境处理。
+ */
+const COMEDIC_LAUGHTER_RE =
+  /(?:笑死|哈哈哈|哈哈|太好笑|笑出来|笑到|憋着.{0,4}笑|噗——|噗嗤|笑场|逗笑|笑岔)/
+
+export function hasComedicLaughterCue(text: string): boolean {
+  return COMEDIC_LAUGHTER_RE.test(String(text ?? ''))
+}
+
+/** 阴沉 / 拆穿 / 独自硬扛的台词：不能配欢快、得意或打招呼动作。 */
+const OMINOUS_TEXT_RE =
+  /(?:根本没有|瞒着|一个人扛|装不下去|不对劲|阴沉|冷笑|嘲讽|别装了|安静得|太安静|假装|演给|面具|阴森|诡异)/
 const RESOLVE_TEXT_RE = /(?:决定|一定|必须|绝对要|不会逃|试一次|认真听|听我说|交给我吧)/
 const REASSURE_TEXT_RE =
   /(?:没关系|别担心|不用担心|慢慢来|有我在|辛苦了|别勉强|不用勉强|休息一下|不用急)/
@@ -1157,38 +1172,74 @@ export function isFacialCompatibleWithLine(params: {
     restrainedRole,
     cheerfulScene
   })
+  // 笑场台词（「哈哈哈」「笑死」「太好笑」）：道歉、吐槽里带笑意的句子不是难过。
+  // 没有这条，emotion 阶段给的「伤心」+ 文本里的「对不起/惨了」会把一张哭脸挂到
+  // 正在笑的角色脸上；「笑死了，咱俩这也太惨了吧」也会被判成负面语境而丢掉笑脸。
+  const laughOverride =
+    hasComedicLaughterCue(text) &&
+    !DESPAIR_TEXT_RE.test(text) &&
+    !/(?:哭|泣|泪|呜咽|嗚咽)/.test(text) &&
+    emo !== '生气' &&
+    emo !== '害怕'
+  // 笑场台词里的「对不起 / 为什么」只是玩笑口吻，不算哭戏对峙。
+  const cryConfront = !laughOverride && CRY_DESPAIR_CONFRONT_RE.test(text)
+  const apologyOrRegret = laughOverride ? false : ctx.apologyOrRegret
+  // 轻喜剧场里的玩笑式抱怨（「气死人了，奖品一个都没拿到啦」+ 开心）：不是负面语境。
+  const mockComplaint =
+    Boolean(cheerfulScene) &&
+    emo === '开心' &&
+    !DESPAIR_TEXT_RE.test(text) &&
+    !cryConfront &&
+    !apologyOrRegret
+  const ctxMood = laughOverride || mockComplaint ? 'cheerful_banter' : ctx.mood
   const hasNegCue =
-    (NEGATIVE_TEXT_CUE_RE.test(text) || NEGATED_JOY_RE.test(text)) && ctx.mood !== 'gentle_reassure'
-  const hasPosCue = POSITIVE_TEXT_CUE_RE.test(text) && !NEGATED_JOY_RE.test(text)
+    !laughOverride &&
+    !mockComplaint &&
+    (NEGATIVE_TEXT_CUE_RE.test(text) || NEGATED_JOY_RE.test(text)) &&
+    ctx.mood !== 'gentle_reassure'
+  const hasPosCue = (POSITIVE_TEXT_CUE_RE.test(text) && !NEGATED_JOY_RE.test(text)) || laughOverride
   const isLightComicListenerSurprise =
     Boolean(isListener) &&
     Boolean(cheerfulScene) &&
     emo === '惊讶' &&
     !hasNegCue &&
-    !ctx.apologyOrRegret &&
+    !apologyOrRegret &&
     !DESPAIR_TEXT_RE.test(text) &&
-    !CRY_DESPAIR_CONFRONT_RE.test(text) &&
+    !cryConfront &&
     !/(?:出事|糟了|不好了|怎么会|骗人|吓)/.test(text)
   const isTenseEmotion =
-    emo === '生气' ||
-    emo === '伤心' ||
-    emo === '害怕' ||
-    (emo === '惊讶' && !isLightComicListenerSurprise)
+    !laughOverride &&
+    (emo === '生气' ||
+      emo === '伤心' ||
+      emo === '害怕' ||
+      (emo === '惊讶' && !isLightComicListenerSurprise))
   const isNegativeOrConfrontation =
     isTenseEmotion ||
     hasNegCue ||
-    ctx.apologyOrRegret ||
-    ctx.mood === 'sad_regret' ||
-    ctx.mood === 'angry_frustration' ||
-    (ctx.mood === 'surprise' && !isLightComicListenerSurprise) ||
+    apologyOrRegret ||
+    ctxMood === 'sad_regret' ||
+    ctxMood === 'angry_frustration' ||
+    (ctxMood === 'surprise' && !isLightComicListenerSurprise) ||
     DESPAIR_TEXT_RE.test(text) ||
-    CRY_DESPAIR_CONFRONT_RE.test(text)
+    cryConfront
   const hasPositiveMouth = info.mouthForm !== undefined && info.mouthForm >= 0.2
   const allowsWrySmile =
     EXPLICIT_WRY_SMILE_TEXT_RE.test(text) &&
     emo !== '生气' &&
     emo !== '惊讶' &&
     !/(?:哭|泣|呜|不行|崩溃|绝望|窒息|别走|再见|闭嘴|烦死|气死|什么！？)/.test(text)
+
+  // 0) 笑场台词上不许挂哭脸/怒脸/冷脸/困扰：角色明明在笑却一脸阴沉，像坏掉。
+  if (
+    laughOverride &&
+    (info.role === 'sad' ||
+      info.role === 'cry' ||
+      info.role === 'angry' ||
+      info.role === 'cold_hollow' ||
+      info.role === 'closed_troubled')
+  ) {
+    return { ok: false, reason: 'negative_facial_on_laughter' }
+  }
 
   // 1) 明确负面/紧张/道歉/惊愕/哭泣对峙语境：严禁纯正微笑/俏皮表情，且任何嘴角上扬(mouthForm >= 0.2 / wry_smile / tearful_smile)
   //    均严格拦截，除非台词本身明确表达苦笑/含泪安抚笑意
@@ -1216,18 +1267,18 @@ export function isFacialCompatibleWithLine(params: {
     !restrainedRole &&
     emo === '开心' &&
     !hasNegCue &&
-    !ctx.apologyOrRegret &&
+    !apologyOrRegret &&
     !DESPAIR_TEXT_RE.test(text) &&
-    !CRY_DESPAIR_CONFRONT_RE.test(text) &&
+    !cryConfront &&
     !/(?:没事|没关系|不用|别管|不在意|而已|罢了)/.test(text) &&
     /(?:涂鸦|明天|四个人|大家|一起|去庆功|走吧)/.test(text)
   const isCheerfulHappyTurn =
     Boolean(cheerfulScene) &&
     emo === '开心' &&
     !hasNegCue &&
-    !ctx.apologyOrRegret &&
+    !apologyOrRegret &&
     !DESPAIR_TEXT_RE.test(text) &&
-    !CRY_DESPAIR_CONFRONT_RE.test(text)
+    !cryConfront
   const isGenuineHappyOrReconcile =
     GENUINE_HAPPY_OR_RECONCILIATION_RE.test(text) || isCheerfulHappyTurn || isWarmGroupClosure
   if (
@@ -1284,16 +1335,16 @@ export function isFacialCompatibleWithLine(params: {
 
   // 4) 认真决心 / 温柔安慰 / 严肃独白时，避免得意俏皮脸（wink/smug/doya）
   if (
-    (ctx.mood === 'inner_resolve' ||
-      ctx.mood === 'gentle_reassure' ||
-      (ctx.mood === 'thinking_monologue' && hasNegCue)) &&
+    (ctxMood === 'inner_resolve' ||
+      ctxMood === 'gentle_reassure' ||
+      (ctxMood === 'thinking_monologue' && hasNegCue)) &&
     info.role === 'playful'
   ) {
     return { ok: false, reason: 'playful_on_earnest_or_monologue' }
   }
 
   // 5) 温柔安抚时不用怒脸/冷眼
-  if (ctx.mood === 'gentle_reassure' && (info.role === 'angry' || info.role === 'cold_hollow')) {
+  if (ctxMood === 'gentle_reassure' && (info.role === 'angry' || info.role === 'cold_hollow')) {
     return { ok: false, reason: 'angry_on_reassure' }
   }
 
@@ -1302,11 +1353,12 @@ export function isFacialCompatibleWithLine(params: {
   const isScaredOnFear = emo === '害怕' && /scared/i.test(facial)
   if (
     !isListener &&
+    !laughOverride &&
     info.role === 'surprise' &&
     !isGenuineShock &&
     !isScaredOnFear &&
-    (ctx.mood === 'sad_regret' ||
-      ctx.mood === 'thinking_monologue' ||
+    (ctxMood === 'sad_regret' ||
+      ctxMood === 'thinking_monologue' ||
       DESPAIR_TEXT_RE.test(text) ||
       emo === '伤心')
   ) {
@@ -1321,8 +1373,8 @@ export function isFacialCompatibleWithLine(params: {
     !ANGRY_TEXT_RE.test(text) &&
     (emo === '伤心' ||
       emo === '害怕' ||
-      ctx.mood === 'sad_regret' ||
-      ctx.apologyOrRegret ||
+      ctxMood === 'sad_regret' ||
+      apologyOrRegret ||
       SELF_BLAME_REGRET_RE.test(text))
   ) {
     return { ok: false, reason: 'angry_on_sad_or_regret' }
@@ -1333,8 +1385,11 @@ export function isFacialCompatibleWithLine(params: {
   if (
     cheerfulScene &&
     !hasNegCue &&
-    !ctx.apologyOrRegret &&
+    !apologyOrRegret &&
     !DESPAIR_TEXT_RE.test(text) &&
+    // 台词本身就在生气（吐槽/拌嘴）时允许挂怒脸；否则整场喜剧里所有生气都会被
+    // 换成惊讶脸，角色想吵架却一脸震惊。
+    !(info.role === 'angry' && (emo === '生气' || ANGRY_TEXT_RE.test(text))) &&
     (info.role === 'sad' ||
       info.role === 'cry' ||
       info.role === 'angry' ||
@@ -1366,10 +1421,10 @@ export interface MotionCompatibilityResult {
  * 这些脸只有在台词本身明确黑暗/绝望/自嘲语境时才允许出现，不能被情绪兜底
  * 随机选中，否则普通对话会突然出现一张像坏掉一样的脸。
  */
-const EERIE_FACIAL_NAME_RE = /^face_(?:e(?:_|$)|emptiness|shadow|slitmouth|coldeyes)/i
+const EERIE_FACIAL_NAME_RE = /^face_(?:e(?:_|$)|emptiness|shadow|slitmouth|coldeyes|ncsmile)/i
 const DARK_VARIANT_FACIAL_NAME_RE = /^face_dark|^face_nhi/i
 const DARK_FACIAL_CONTEXT_RE =
-  /黑暗|漆黑|阴影|空洞|失神|崩坏|坏掉|疯狂|疯子|绝望|窒息|死亡|死掉|消失|阴郁|阴沉|冷眼|嘲弄|冷笑|黑化|被操控|人偶|没有感情|面无表情|强颜欢笑|假笑|自嘲|诅咒|深渊|自残|伤口|血迹|刀锋/
+  /黑暗|漆黑|阴影|空洞|失神|崩坏|坏掉|疯狂|疯子|绝望|窒息|死亡|死掉|消失|阴郁|阴沉|冷眼|嘲弄|冷笑|黑化|被操控|人偶|没有感情|面无表情|强颜欢笑|假笑|自嘲|诅咒|深渊|自残|伤口|血迹|刀锋|诡异|阴森|吓人|恐怖|装出来|装作|面具|演戏/
 
 export function isEerieFacialName(facial: string): boolean {
   const lower = facial.trim().toLowerCase()
@@ -1481,6 +1536,27 @@ export function isMotionCompatibleWithLine(params: {
     if (!cheerfulCue) {
       return { ok: false, reason: 'wonderhoy_motion_without_cheer_context' }
     }
+  }
+  // 握拳打气（guts）同样是明确的加油/庆祝动作：平静、阴沉、盘问的台词上出现
+  // 「加油」姿势会像角色抽风，只允许在欢快或鼓劲的句子上用。
+  if (/(?:^|[-_])guts\d*$/i.test(clean) || /guts/i.test(clean)) {
+    const cheerCue =
+      (params.emotion === '开心' || params.emotion === '惊讶') &&
+      !params.prevTense &&
+      !DESPAIR_TEXT_RE.test(text) &&
+      !OMINOUS_TEXT_RE.test(text) &&
+      /加油|好耶|上吧|冲|一起|来了|赢|必胜|成功|太好了|干得漂亮|！|!/.test(text)
+    if (!cheerCue) {
+      return { ok: false, reason: 'guts_motion_without_cheer_context' }
+    }
+  }
+  // 阴沉/拆穿/独自硬扛的台词上不许挂欢快、得意或打招呼动作：
+  // 「呵呵呵。司，你安静得有点过头了呢」配一个握拳打气就是典型的动作怪异。
+  if (
+    OMINOUS_TEXT_RE.test(text) &&
+    (info.role === 'glad' || info.role === 'playful' || info.role === 'greeting')
+  ) {
+    return { ok: false, reason: 'cheerful_motion_on_ominous_line' }
   }
   const ctxTagCheck = isContextTagCompatibleWithText(info.contextTag, text)
   if (!ctxTagCheck.ok) {

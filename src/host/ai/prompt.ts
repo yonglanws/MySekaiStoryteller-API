@@ -32,6 +32,7 @@ import {
   isBgmAllowedInScene
 } from './bgmGuard'
 import { CURATED_SCENARIO_SES, isBannedGenerationSe, resolveScenarioSe } from './scenarioCues'
+import { CHARACTERS } from '../assets/names'
 import {
   OFFICIAL_FACIAL_PROMPT_KINDS,
   OFFICIAL_MOTION_PROMPT_KINDS,
@@ -152,6 +153,91 @@ function fillTemplate(template: string, mapping: Record<string, string>): string
     'g'
   )
   return template.replace(pattern, (match) => mapping[match] ?? match)
+}
+
+const compactText = (value: string): string => value.toLowerCase().replace(/\s+/g, '')
+
+const ROOM_QUERY_RE = /房间|卧室|屋里|家中|家里|自家/
+
+const UMBRELLA_BG_NAME_RE =
+  /^(?:神山高校|神山高中|宫益坂女子学园|宮益坂女子學園|宫益坂女子高校|学校|校园|街道|涩谷|涩谷街景)$/
+
+/**
+ * 剧情句里点名了具体地点时的硬匹配：角色房间（`绘名在房间里画画`、`奏的房间`）
+ * 与目录里的完整背景名 / 别名（`家庭餐厅里吃薯条`）。
+ *
+ * 这类线索必须先于「泛词 + 没有时段就白天优先」的语义兜底：泛词命中会让所有同类
+ * 背景同分，再被白天优先判给别人的房间；只有深夜版本的名字（如「奏的房间」）更会
+ * 被直接判出局，结果是司的卧室配上了奏的音乐工作室。
+ */
+function pickNamedBackgroundHit(
+  query: string,
+  details: CatalogImage[]
+): { entry: CatalogImage; ownerRoom: boolean } | null {
+  if (query.length < 2) return null
+  const timeHint = extractQueryTimeHint(query)
+  const rank = (entry: CatalogImage): number => {
+    if (timeHint) {
+      if (entry.timeOfDay === timeHint) return 0
+      if (
+        (timeHint === '夜晚' && entry.timeOfDay === '深夜') ||
+        (timeHint === '深夜' && entry.timeOfDay === '夜晚')
+      )
+        return 1
+      if (entry.timeOfDay === '通用') return 2
+      return 3
+    }
+    if (!entry.timeOfDay || entry.timeOfDay === '白天') return 0
+    if (entry.timeOfDay === '通用') return 1
+    if (entry.timeOfDay === '黄昏') return 2
+    return 3
+  }
+
+  const hits: Array<{ entry: CatalogImage; weight: number; ownerRoom: boolean }> = []
+
+  if (ROOM_QUERY_RE.test(query)) {
+    for (const character of CHARACTERS) {
+      const full = compactText(character.name)
+      const short = compactText(character.shortName)
+      const mentions =
+        query.includes(full) ||
+        query.includes(`${short}的房间`) ||
+        query.includes(`${short}的卧室`) ||
+        new RegExp(`${short.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}在.{0,10}(?:房间|卧室|家)`).test(
+          query
+        )
+      if (!mentions) continue
+      for (const entry of details) {
+        const name = compactText(entry.name ?? '')
+        const owned =
+          (name.startsWith(`${short}的`) || name.startsWith(`${full}的`)) && /房间|卧室/.test(name)
+        if (owned) hits.push({ entry, weight: 100 + short.length, ownerRoom: true })
+      }
+    }
+  }
+
+  // 学校名这类「伞状」名字（神山高校 / 宫益坂女子学园）以及是别的更具体名字前缀的条目
+  // 交给语义兜底处理：查询里同时出现「神山高校 教室」时该选教室，不是学校外景。
+  const allNames = details.map((entry) => compactText(entry.name ?? ''))
+  for (const entry of details) {
+    const names = [entry.name ?? '', ...(entry.aliases ?? [])]
+      .map(compactText)
+      .filter((name) => name.length >= 2 && query.includes(name))
+    if (names.length === 0) continue
+    const longest = names.reduce((a, b) => (b.length > a.length ? b : a))
+    if (UMBRELLA_BG_NAME_RE.test(longest)) continue
+    if (allNames.some((other) => other.length > longest.length && other.startsWith(longest))) continue
+    hits.push({ entry, weight: longest.length, ownerRoom: false })
+  }
+
+  if (hits.length === 0) return null
+  hits.sort(
+    (a, b) =>
+      b.weight - a.weight ||
+      rank(a.entry) - rank(b.entry) ||
+      (a.entry.id ?? a.entry.file).localeCompare(b.entry.id ?? b.entry.file)
+  )
+  return { entry: hits[0].entry, ownerRoom: hits[0].ownerRoom }
 }
 
 export interface CatalogSe {
@@ -1013,6 +1099,17 @@ export class CatalogView {
     const compactLower = lower.replace(/\s+/g, '')
     const compactStripped = stripped.replace(/\s+/g, '')
 
+    // 剧情句里点名了具体地点（「奏的房间」「家庭餐厅里吃薯条」「绘名在房间里画画」）：
+    // 这是硬线索，必须先于「泛词 + 白天优先」的语义兜底。否则「房间」这种泛词会让
+    // 所有房间同分，再被「没有时段提示时白天优先」判给实乃理的房间；「奏的房间」这种
+    // 只有深夜版本的名字更会被直接判出局。
+    const namedHit = pickNamedBackgroundHit(
+      compactStripped.length >= 2 ? compactStripped : compactLower,
+      effectiveDetails
+    )
+    // 角色房间是硬线索（只有这个角色的房间才对），不再回落语义兜底。
+    if (namedHit?.ownerRoom) return namedHit.entry
+
     const timeRank = (entry: CatalogImage): number => {
       if (timeHint) {
         if (entry.timeOfDay === timeHint) return 0
@@ -1050,6 +1147,13 @@ export class CatalogView {
       }
       if (searchTokens.length === 0) return null
 
+      // 已经是目录通用标签的词（教室 / 天台 / 舞台 …）靠标签命中就能分出学校与时段，
+      // 这时再给「名字里带这个词」加权重会把音乐教室顶到神山高校教室前面。
+      const genericTagTokens = new Set<string>()
+      for (const entry of effectiveDetails) {
+        for (const tag of entry.tags ?? []) genericTagTokens.add(tag.toLowerCase())
+      }
+
       let best: { entry: CatalogImage; matchedTokens: number; score: number } | null = null
       for (const entry of effectiveDetails) {
         const nameLower = entry.name.toLowerCase()
@@ -1069,6 +1173,15 @@ export class CatalogView {
           } else if (nameLower.includes(tok) || compactName.includes(compactTok)) {
             score += 12
             matchedTokens += 1
+            // 名字本身就是这个地点（「家庭餐厅」对「餐厅」）：比别名/分类里顺带出现的
+            // 「咖啡餐厅」「商业与餐饮」更贴合，否则快餐店/饭店这类泛词会被判给音乐咖啡厅。
+            if (
+              !genericTagTokens.has(tok) &&
+              !genericTagTokens.has(compactTok) &&
+              compactName.length <= compactTok.length + 4
+            ) {
+              score += 14
+            }
           } else if (
             aliasesLower.some((a) => a.includes(tok) || a.replace(/\s+/g, '').includes(compactTok))
           ) {
@@ -1120,6 +1233,22 @@ export class CatalogView {
       return best
     }
 
+    // 目录里的完整背景名直接出现在剧情句里：先按名字命中，但保留「名字只登记了
+    // 夜晚版本时改用同地点白天语义命中」的既有兜底（神山高校教室 → 三年一班）。
+    if (namedHit) {
+      if (timeRank(namedHit.entry) >= 3) {
+        const semanticAlt = bestSemanticMatch()
+        if (
+          semanticAlt &&
+          timeRank(semanticAlt.entry) <= 1 &&
+          semanticAlt.matchedTokens >= Math.min(2, Math.max(1, hints.tokens.length))
+        ) {
+          return semanticAlt.entry
+        }
+      }
+      return namedHit.entry
+    }
+
     const exactNames = effectiveDetails.filter((detail) => {
       const nameLower = detail.name.toLowerCase()
       const compactName = nameLower.replace(/\s+/g, '')
@@ -1166,6 +1295,22 @@ export class CatalogView {
 
     const fuzzyQuery = stripped || lower
     const compactFuzzy = fuzzyQuery.replace(/\s+/g, '')
+    const nameHitRank = (detail: CatalogImage): number => {
+      const nameLower = detail.name.toLowerCase()
+      const compactName = nameLower.replace(/\s+/g, '')
+      if (nameLower.includes(fuzzyQuery) || (compactFuzzy.length >= 2 && compactName.includes(compactFuzzy)))
+        return 0
+      if (
+        (detail.aliases ?? []).some(
+          (alias) =>
+            alias.toLowerCase().includes(fuzzyQuery) ||
+            (compactFuzzy.length >= 2 &&
+              alias.toLowerCase().replace(/\s+/g, '').includes(compactFuzzy))
+        )
+      )
+        return 1
+      return 2
+    }
     const byName = effectiveDetails
       .filter((detail) => {
         const nameLower = detail.name.toLowerCase()
@@ -1188,6 +1333,8 @@ export class CatalogView {
             Number(!hints.wantSekai && b.category === 'SEKAI世界') ||
           Number(!hints.wantCall && a.category === '线上通话') -
             Number(!hints.wantCall && b.category === '线上通话') ||
+          // 名字命中优先于别名命中：泛词「餐厅」不该因为某条别名里带「咖啡餐厅」就配到纽约小巷。
+          nameHitRank(a) - nameHitRank(b) ||
           timeRank(a) - timeRank(b) ||
           Number(Boolean(hints.schoolHint && !entryHasSchool(a, hints.schoolHint))) -
             Number(Boolean(hints.schoolHint && !entryHasSchool(b, hints.schoolHint))) ||
