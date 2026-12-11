@@ -7,6 +7,7 @@ import { test } from 'node:test'
 import { CatalogView } from '../../out-host/host/ai/prompt.js'
 import { findModel } from '../../out-host/host/ai/agent/actingSemantics.js'
 import { executeResearchTool } from '../../out-host/host/ai/agent/toolkitResearch.js'
+import { filterByCast } from '../../out-host/host/ai/storyWriter.js'
 
 const model = (id, name, extra = {}) => ({
   id,
@@ -67,6 +68,24 @@ test('findModel resolves kinship and childhood aliases to sub characters, not th
   // 普通点名仍然落在主角色上
   assert.equal(findModel(view, undefined, '真冬')?.id, 18)
   assert.equal(findModel(view, undefined, '一歌')?.id, 1)
+})
+
+test('filterByCast keeps aliased sub characters instead of dropping them from the cast', () => {
+  const filtered = filterByCast(view, ['真冬的母亲', '瑞希姐姐', '幼年一歌'])
+  assert.deepEqual(
+    filtered.models.map((entry) => entry.id).sort((a, b) => a - b),
+    [1001, 1018, 1020]
+  )
+  assert.ok(
+    !filtered.models.some((entry) => [1, 18, 20].includes(entry.id)),
+    'the main characters must not replace the named sub characters'
+  )
+
+  const mainOnly = filterByCast(view, ['真冬'])
+  assert.deepEqual(
+    mainOnly.models.map((entry) => entry.id),
+    [18]
+  )
 })
 
 test('search_assets model kind returns sub characters with aliases', async () => {

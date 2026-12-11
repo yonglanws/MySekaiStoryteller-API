@@ -203,20 +203,28 @@ const REPAIR_HINT = `上一次输出无法使用：{error}
 请只输出修复后的完整 JSON（仅含 models、images、snippets），保留原有剧情、台词与表演，不要解释，不要 markdown。
 注意：角色必须在 LayoutAppear 之后才能说话/表演；Normal 模式同屏最多 2 人（Left/Right），Three 模式同屏最多 3 人（Left/Center/Right），同槽位不能重叠两人。`
 
-function filterByCast(view: CatalogView, cast: string[] | undefined): CatalogView {
+export function filterByCast(view: CatalogView, cast: string[] | undefined): CatalogView {
   if (!cast || cast.length === 0) return view
   const tokens = cast.map((token) => token.trim().toLowerCase()).filter(Boolean)
   const matched = view.models.filter((model) =>
     tokens.some((token) => {
+      const tokenNoDe = token.replace(/的/g, '')
       const name = model.name.toLowerCase()
       const shortName = (model.shortName ?? '').toLowerCase()
       const cloudId = (model.cloudId ?? '').toLowerCase()
+      const aliases = (model.aliases ?? []).map((alias) => alias.toLowerCase())
+      const aliasNoDeHit = aliases.some((alias) => {
+        const aliasNoDe = alias.replace(/的/g, '')
+        return aliasNoDe.length >= 2 && aliasNoDe === tokenNoDe
+      })
       const numeric = /^\d+$/.test(token)
       return (
         String(model.id) === token ||
         name === token ||
         shortName === token ||
         (cloudId !== '' && cloudId === token) ||
+        aliases.includes(token) ||
+        aliasNoDeHit ||
         // 数字 token 只做精确 id 匹配；否则 cast ["1"] 会把 10~19 也一起选中
         (!numeric &&
           (String(model.id).toLowerCase().includes(token) ||
