@@ -11,9 +11,11 @@ import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 import {
+  modelNeedsRepair,
   resolveGlobalBgm,
   resolveStoryCloudAssets
 } from '../../out-host/host/assets/cloudAssets.js'
+import { MOTION_BUNDLES_SIDECAR } from '../../out-host/host/assets/shared.js'
 import {
   fetchBuffer,
   markCanonicalOriginFailed,
@@ -947,5 +949,66 @@ test('shared canonical origin preference propagates between moesekai and media',
     assert.equal(canonicalFallbackUrls(sampleUrl)[0], sampleUrl)
   } finally {
     resetCanonicalOriginPreference()
+  }
+})
+
+test('modelNeedsRepair ignores motions the converter recorded as skippedEmptyMotions', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'msst-repair-sidecar-'))
+  try {
+    fs.mkdirSync(path.join(dir, 'motion'), { recursive: true })
+    fs.writeFileSync(path.join(dir, 'model.moc3'), 'moc')
+    fs.writeFileSync(path.join(dir, 'texture_00.png'), 'png')
+    fs.writeFileSync(path.join(dir, 'motion', 'nod01.motion3.json'), '{}')
+    const modelJson = path.join(dir, 'model.model3.json')
+    fs.writeFileSync(
+      modelJson,
+      JSON.stringify({
+        Version: 3,
+        FileReferences: {
+          Moc: 'model.moc3',
+          Textures: ['texture_00.png'],
+          Motions: {
+            'w-normal-nod01': [{ File: 'motion/nod01.motion3.json' }]
+          }
+        }
+      })
+    )
+    const entry = {
+      id: '01ichika_normal',
+      characterId: 1,
+      name: '星乃一歌',
+      shortName: '一歌',
+      bundle: 'live2d/model/01ichika_normal',
+      motionBundles: ['live2d/motion/01ichika_motion_base'],
+      path: 'cloud/01ichika_normal/model/model.model3.json',
+      motions: ['w-normal-nod01', 'w-normal-empty01'],
+      facials: [],
+      defaultMotion: 'w-normal-nod01',
+      defaultFacial: ''
+    }
+
+    assert.equal(modelNeedsRepair(entry, modelJson), true, 'missing motion without sidecar needs repair')
+
+    fs.writeFileSync(
+      path.join(dir, MOTION_BUNDLES_SIDECAR),
+      JSON.stringify({
+        version: 1,
+        bundles: ['live2d/motion/01ichika_motion_base'],
+        skippedEmptyMotions: ['w-normal-empty01']
+      })
+    )
+    assert.equal(
+      modelNeedsRepair(entry, modelJson),
+      false,
+      'a motion with zero converted curves must not trigger repeated re-download'
+    )
+
+    assert.equal(
+      modelNeedsRepair({ ...entry, motions: ['w-normal-nod01', 'w-normal-missing'] }, modelJson),
+      true,
+      'a genuinely missing motion still needs repair'
+    )
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
   }
 })

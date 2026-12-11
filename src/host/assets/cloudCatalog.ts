@@ -87,6 +87,7 @@ interface ModelMetaRecord {
   outfitLabel?: string
   isDefault?: boolean
   isSubCharacter?: boolean
+  aliases?: string[]
   model3Path?: string
   cloudPath?: string
 }
@@ -131,6 +132,7 @@ export interface CloudModelEntry {
   outfitLabel?: string
   isDefault?: boolean
   isSubCharacter?: boolean
+  aliases?: string[]
   bundle: string
   motionBundles: string[]
   /** 相对 resources/models/，指向尚未物化的 model3.json */
@@ -459,10 +461,12 @@ export async function buildCloudCatalog(
   })
   progress(`云端模型索引：${index.models.length} 个模型，全量选角/换装候选 ${selected.length} 个`)
 
-  // 本地 mock 测试或极小索引直接拉 _ripper.json；真实远端全量索引优先复用离线 model-metadata.json 的 model3Path
-  const isMockOrSmallIndex =
-    index.models.length <= 50 ||
-    /^https?:\/\/(127\.0\.0\.1|localhost)(:|\/|$)/i.test(settings.indexBase)
+  // 仅 JP 区真实全量索引复用离线 model-metadata.json（由 JP 区生成）的静态 model3Path；
+  // CN 区各模型版本后缀常与 JP 不同，必须拉取 CN 清单避免后缀失配导致反复重下。
+  const useStaticModelPath =
+    settings.region === 'jp' &&
+    index.models.length > 50 &&
+    !/^https?:\/\/(127\.0\.0\.1|localhost)(:|\/|$)/i.test(settings.indexBase)
   const ripperCache: RipperCache = new Map()
 
   const models = (
@@ -474,7 +478,7 @@ export async function buildCloudCatalog(
         libraryRoot,
         requestOptions,
         ripperCache,
-        !isMockOrSmallIndex,
+        useStaticModelPath,
         progress
       )
       if (!actions) return null
@@ -496,6 +500,7 @@ export async function buildCloudCatalog(
         ...(staticMeta?.isSubCharacter || (!character && entry.kind !== 'character')
           ? { isSubCharacter: true }
           : {}),
+        ...(staticMeta?.aliases?.length ? { aliases: staticMeta.aliases } : {}),
         bundle: entry.bundle,
         motionBundles: [
           ...new Set(

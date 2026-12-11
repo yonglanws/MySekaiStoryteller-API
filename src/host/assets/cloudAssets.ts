@@ -871,7 +871,30 @@ function isModelCoreComplete(modelJsonPath: string): boolean {
   }
 }
 
-function modelNeedsRepair(entry: CloudModelEntry, modelJsonPath: string): boolean {
+function findCachedCloudModelRelPath(resourcesDir: string, modelId: string): string | null {
+  const modelRoot = path.join(resourcesDir, 'models', 'cloud', modelId)
+  if (!fs.existsSync(modelRoot)) return null
+  try {
+    const entries = fs.readdirSync(modelRoot, { withFileTypes: true })
+    for (const sub of entries) {
+      if (!sub.isDirectory()) continue
+      const subDir = path.join(modelRoot, sub.name)
+      const files = fs.readdirSync(subDir)
+      const m3 = files.find((f) => f.endsWith('.model3.json'))
+      if (m3) {
+        const candidate = `cloud/${modelId}/${sub.name}/${m3}`
+        if (isModelCoreComplete(path.join(resourcesDir, 'models', ...candidate.split('/')))) {
+          return candidate
+        }
+      }
+    }
+  } catch {
+    return null
+  }
+  return null
+}
+
+export function modelNeedsRepair(entry: CloudModelEntry, modelJsonPath: string): boolean {
   if (!isModelCoreComplete(modelJsonPath)) return true
   const modelDir = path.dirname(modelJsonPath)
   try {
@@ -882,8 +905,26 @@ function modelNeedsRepair(entry: CloudModelEntry, modelJsonPath: string): boolea
     }
     const refs = model3?.FileReferences
     if (!refs) return true
+
+    const sidecarPath = path.join(modelDir, MOTION_BUNDLES_SIDECAR)
+    let sidecar: { bundles?: string[]; skippedEmptyMotions?: string[] } | null = null
+    if (isNonEmptyFile(sidecarPath)) {
+      try {
+        sidecar = JSON.parse(fs.readFileSync(sidecarPath, 'utf-8')) as {
+          bundles?: string[]
+          skippedEmptyMotions?: string[]
+        }
+      } catch {
+        sidecar = null
+      }
+    }
+    const skippedEmpty = new Set(
+      Array.isArray(sidecar?.skippedEmptyMotions) ? sidecar.skippedEmptyMotions : []
+    )
+
     const indexed = refs.Motions ?? {}
     for (const motionName of entry.motions ?? []) {
+      if (skippedEmpty.has(motionName)) continue
       const fileRel = Array.isArray(indexed[motionName]) ? indexed[motionName][0]?.File : undefined
       if (!fileRel || !isNonEmptyFile(path.join(modelDir, ...fileRel.split('/')))) {
         return true
@@ -892,9 +933,7 @@ function modelNeedsRepair(entry: CloudModelEntry, modelJsonPath: string): boolea
 
     const expectedRequired = (entry.motionBundles ?? []).filter(Boolean)
     if (expectedRequired.length > 0 || entry.id.startsWith('v2_')) {
-      const sidecarPath = path.join(modelDir, MOTION_BUNDLES_SIDECAR)
-      if (!isNonEmptyFile(sidecarPath)) return true
-      const sidecar = JSON.parse(fs.readFileSync(sidecarPath, 'utf-8')) as { bundles?: string[] }
+      if (!sidecar) return true
       const recorded = new Set(Array.isArray(sidecar?.bundles) ? sidecar.bundles : [])
       for (const bundle of expectedRequired) {
         if (!recorded.has(bundle)) return true
@@ -914,14 +953,23 @@ function effectiveBodyMotions(entry: CloudModelEntry, resourcesDir: string): str
   return local.length > 0 ? local : entry.motions
 }
 
-/** 自身动作包为空的模型，找出可借用动作的同角色服装（同世代优先、默认服装优先）。 */
+/** 自身动作包为空的模型，找出可借用动作的同角色服装（支持 26 主角与 sub_* 配角）。 */
 function findMotionDonor(
   entry: CloudModelEntry,
   ctx: CloudAssetContext
 ): CloudModelEntry | null {
-  if (!ctx.catalog || typeof entry.characterId !== 'number') return null
+  if (!ctx.catalog) return null
+  const isSubTarget =
+    typeof entry.characterId !== 'number' && entry.id.toLowerCase().replace(/^v2_/, '').startsWith('sub_')
+  if (typeof entry.characterId !== 'number' && !isSubTarget) return null
   const pool = ctx.catalog.models
-    .filter((candidate) => candidate.characterId === entry.characterId && candidate.id !== entry.id)
+    .filter((candidate) => {
+      if (candidate.id === entry.id) return false
+      if (typeof entry.characterId === 'number') {
+        return candidate.characterId === entry.characterId
+      }
+      return candidate.id.toLowerCase().replace(/^v2_/, '').startsWith('sub_')
+    })
     .map((candidate) => ({
       entry: candidate,
       id: candidate.id,
@@ -1026,15 +1074,33 @@ async function tryFallbackCharacterModel(
   failedEntry: CloudModelEntry,
   ctx: CloudAssetContext
 ): Promise<{ id: string; path: string } | null> {
-  if (!ctx.catalog || typeof failedEntry.characterId !== 'number') return null
+  if (!ctx.catalog) return null
   const wantV2 = failedEntry.id.startsWith('v2_')
-  const sameCharacter = ctx.catalog.models.filter(
-    (entry) =>
-      entry.characterId === failedEntry.characterId &&
-      entry.id !== failedEntry.id &&
-      !isBackViewCloudId(entry.id) &&
-      !/black\d*$/i.test(entry.id)
-  )
+  const subStem = (id: string): string =>
+    id
+      .toLowerCase()
+      .replace(/^v2_/, '')
+      .replace(/^sub_/, '')
+      .replace(/(?:_live|_rw|_sunset|_lesson|_cloth|_jc|_js|_patient|_zoom|young|\d+)$/gi, '')
+  const sameCharacter =
+    typeof failedEntry.characterId === 'number'
+      ? ctx.catalog.models.filter(
+          (entry) =>
+            entry.characterId === failedEntry.characterId &&
+            entry.id !== failedEntry.id &&
+            !isBackViewCloudId(entry.id) &&
+            !/black\d*$/i.test(entry.id)
+        )
+      : failedEntry.id.toLowerCase().replace(/^v2_/, '').startsWith('sub_')
+        ? ctx.catalog.models.filter(
+            (entry) =>
+              entry.id !== failedEntry.id &&
+              entry.id.toLowerCase().replace(/^v2_/, '').startsWith('sub_') &&
+              subStem(entry.id) === subStem(failedEntry.id) &&
+              !isBackViewCloudId(entry.id) &&
+              !/black\d*$/i.test(entry.id)
+          )
+        : []
   if (sameCharacter.length === 0) return null
 
   const cachedReady: Array<{ entry: CloudModelEntry; full: boolean }> = []
@@ -1084,19 +1150,34 @@ async function ensureModel(
   concurrencyOverride?: number
 ): Promise<string> {
   const modelsDir = path.join(ctx.resourcesDir, 'models', 'cloud')
-  const modelJson = path.join(ctx.resourcesDir, 'models', ...entry.path.split('/'))
+  let modelJson = path.join(ctx.resourcesDir, 'models', ...entry.path.split('/'))
+  if (!fs.existsSync(modelJson)) {
+    const cachedRel = findCachedCloudModelRelPath(ctx.resourcesDir, entry.id)
+    if (cachedRel) {
+      entry.path = cachedRel
+      modelJson = path.join(ctx.resourcesDir, 'models', ...cachedRel.split('/'))
+    }
+  }
   if (!modelNeedsRepair(entry, modelJson) && !needsBorrowedMotions(entry, modelJson, ctx)) {
     return entry.path
   }
 
   const lockKey = `${path.resolve(ctx.resourcesDir)}::${entry.id}`
   return withSingleFlight(modelLocks, lockKey, async () => {
-    if (!modelNeedsRepair(entry, modelJson)) {
-      await borrowDonorMotions(entry, modelJson, ctx)
+    let lockedJson = path.join(ctx.resourcesDir, 'models', ...entry.path.split('/'))
+    if (!fs.existsSync(lockedJson)) {
+      const cachedRel = findCachedCloudModelRelPath(ctx.resourcesDir, entry.id)
+      if (cachedRel) {
+        entry.path = cachedRel
+        lockedJson = path.join(ctx.resourcesDir, 'models', ...cachedRel.split('/'))
+      }
+    }
+    if (!modelNeedsRepair(entry, lockedJson)) {
+      await borrowDonorMotions(entry, lockedJson, ctx)
       return entry.path
     }
     if (!ctx.catalog) throw new Error('cloud catalog unavailable')
-    const repairing = fs.existsSync(modelJson)
+    const repairing = fs.existsSync(lockedJson)
     ctx.logger.info(
       `[Cloud] ${repairing ? '校验并补全' : '下载'} Live2D 模型 ${entry.id}（${entry.name}）…`
     )
@@ -1120,11 +1201,14 @@ async function ensureModel(
       },
       (message) => ctx.logger.info(`[Cloud] ${message}`)
     )
+    const resolvedRel = `cloud/${result.path}`
+    entry.path = resolvedRel
+    const actualModelJson = path.join(ctx.resourcesDir, 'models', 'cloud', ...result.path.split('/'))
     ctx.logger.info(
       `[Cloud] Live2D 模型 ${entry.id} → models/cloud/${result.path}（${result.motions} 动作 / ${result.facials} 表情）`
     )
-    await borrowDonorMotions(entry, modelJson, ctx)
-    return `cloud/${result.path}`
+    await borrowDonorMotions(entry, actualModelJson, ctx)
+    return resolvedRel
   })
 }
 
@@ -1287,13 +1371,18 @@ export async function resolveStoryCloudAssets(
   const modelsWork = mapPool(story.models, modelConcurrency, async (model, idx) => {
     const rawRef = model.model
     const { normRef, isCloudRef, cloudEntry } = resolveModelRef(rawRef)
+    const effectiveNormRef =
+      isCloudRef && !localModelExists(ctx.resourcesDir, normRef) && cloudEntry
+        ? (findCachedCloudModelRelPath(ctx.resourcesDir, cloudEntry.id) ?? normRef)
+        : normRef
 
-    if ((!isCloudOnly || isCloudRef) && localModelExists(ctx.resourcesDir, normRef)) {
-      const localPath = path.join(ctx.resourcesDir, 'models', ...normRef.split('/'))
+    if ((!isCloudOnly || isCloudRef) && localModelExists(ctx.resourcesDir, effectiveNormRef)) {
+      const localPath = path.join(ctx.resourcesDir, 'models', ...effectiveNormRef.split('/'))
       const coreComplete = !isCloudRef || isModelCoreComplete(localPath)
       if (coreComplete) {
-        if (isCloudRef && rawRef !== normRef) {
-          model.model = normRef
+        if (isCloudRef && rawRef !== effectiveNormRef) {
+          model.model = effectiveNormRef
+          if (cloudEntry) cloudEntry.path = effectiveNormRef
         }
         if (
           isCloudRef &&
