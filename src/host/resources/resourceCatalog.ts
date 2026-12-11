@@ -46,6 +46,8 @@ export interface CatalogModel {
   isDefault?: boolean
   /** 是否为配角/联动角色 */
   isSubCharacter?: boolean
+  /** 中文别名 / 口语称呼，用于点名、探索与检索 */
+  aliases?: string[]
 }
 
 export interface CatalogImage {
@@ -616,7 +618,9 @@ export class ResourceCatalog {
     if (kind === 'model' || kind === 'all') {
       out.models = data.models
         .filter((m) =>
-          matches(`${m.cloudId ?? ''} ${m.name} ${m.shortName ?? ''} ${m.unit ?? ''} ${m.outfitCategory ?? ''} ${m.outfitLabel ?? ''}`)
+          matches(
+            `${m.cloudId ?? ''} ${m.name} ${m.shortName ?? ''} ${(m.aliases ?? []).join(' ')} ${m.unit ?? ''} ${m.outfitCategory ?? ''} ${m.outfitLabel ?? ''}`
+          )
         )
         .slice(0, limit)
     }
@@ -892,6 +896,7 @@ export class ResourceCatalog {
         ...(entry.outfitLabel ? { outfitLabel: entry.outfitLabel } : {}),
         isDefault: entry.isDefault !== false,
         ...(entry.isSubCharacter ? { isSubCharacter: true } : {}),
+        ...(entry.aliases?.length ? { aliases: entry.aliases } : {}),
         ...(motionDonor ? { motionDonor } : {})
       })
     }

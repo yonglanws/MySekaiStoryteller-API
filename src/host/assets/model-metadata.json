@@ -1,6 +1,6 @@
 {
   "format": "msst.model-metadata/1",
-  "generatedAt": "2026-11-25T16:41:09.953Z",
+  "generatedAt": "2026-12-11T21:37:02.186Z",
   "models": {
     "01ichika_cloth001": {
       "id": "01ichika_cloth001",
@@ -1581,8 +1581,8 @@
       "outfitLabel": "活动演出服(cloth001)",
       "isDefault": false,
       "isSubCharacter": false,
-      "model3Path": "13tsukasa_cloth001_3.0_f_t02.model3.json",
-      "cloudPath": "cloud/13tsukasa_cloth001/13tsukasa_cloth001_3.0_f_t02/13tsukasa_cloth001_3.0_f_t02.model3.json"
+      "model3Path": "13tsukasa_cloth001_3.0_f_t03.model3.json",
+      "cloudPath": "cloud/13tsukasa_cloth001/13tsukasa_cloth001_3.0_f_t03/13tsukasa_cloth001_3.0_f_t03.model3.json"
     },
     "13tsukasa_dc": {
       "id": "13tsukasa_dc",
@@ -1903,8 +1903,8 @@
       "outfitLabel": "活动演出服(cloth001)",
       "isDefault": false,
       "isSubCharacter": false,
-      "model3Path": "16rui_a_cloth001_3.0_f_t04.model3.json",
-      "cloudPath": "cloud/16rui_cloth001/16rui_a_cloth001_3.0_f_t04/16rui_a_cloth001_3.0_f_t04.model3.json"
+      "model3Path": "16rui_a_cloth001_3.0_f_t05.model3.json",
+      "cloudPath": "cloud/16rui_cloth001/16rui_a_cloth001_3.0_f_t05/16rui_a_cloth001_3.0_f_t05.model3.json"
     },
     "16rui_culture": {
       "id": "16rui_culture",
@@ -2757,8 +2757,8 @@
       "outfitLabel": "乐园世界(WxS风)",
       "isDefault": false,
       "isSubCharacter": false,
-      "model3Path": "23len_wonder_3.0_f_t03.model3.json",
-      "cloudPath": "cloud/23len_wonder/23len_wonder_3.0_f_t03/23len_wonder_3.0_f_t03.model3.json"
+      "model3Path": "23len_wonder_3.0_f_t05.model3.json",
+      "cloudPath": "cloud/23len_wonder/23len_wonder_3.0_f_t05/23len_wonder_3.0_f_t05.model3.json"
     },
     "24luka_april001": {
       "id": "24luka_april001",
@@ -3184,57 +3184,93 @@
       "id": "sub_airichild",
       "characterId": null,
       "kind": "sub",
-      "name": "sub_airichild",
-      "shortName": "sub_airichild",
-      "unit": "联动/特别",
-      "outfitCategory": "特殊",
+      "name": "幼年桃井爱莉",
+      "shortName": "幼年爱莉",
+      "unit": "MORE MORE JUMP!",
+      "outfitCategory": "童年",
       "outfitLabel": "幼年时期",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "07sub_airichild_t07.model3.json",
-      "cloudPath": "cloud/sub_airichild/07sub_airichild_t07/07sub_airichild_t07.model3.json"
+      "cloudPath": "cloud/sub_airichild/07sub_airichild_t07/07sub_airichild_t07.model3.json",
+      "aliases": [
+        "幼年桃井爱莉",
+        "幼年爱莉",
+        "童年桃井爱莉",
+        "童年爱莉",
+        "小时候的桃井爱莉",
+        "小时候的爱莉",
+        "小爱莉"
+      ]
     },
     "sub_akitochild": {
       "id": "sub_akitochild",
       "characterId": null,
       "kind": "sub",
-      "name": "sub_akitochild",
-      "shortName": "sub_akitochild",
-      "unit": "联动/特别",
-      "outfitCategory": "特殊",
+      "name": "幼年东云彰人",
+      "shortName": "幼年彰人",
+      "unit": "Vivid BAD SQUAD",
+      "outfitCategory": "童年",
       "outfitLabel": "幼年时期",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_akitochild_t01.model3.json",
-      "cloudPath": "cloud/sub_akitochild/sub_akitochild_t01/sub_akitochild_t01.model3.json"
+      "cloudPath": "cloud/sub_akitochild/sub_akitochild_t01/sub_akitochild_t01.model3.json",
+      "aliases": [
+        "幼年东云彰人",
+        "幼年彰人",
+        "童年东云彰人",
+        "童年彰人",
+        "小时候的东云彰人",
+        "小时候的彰人",
+        "小彰人"
+      ]
     },
     "sub_akitochild02": {
       "id": "sub_akitochild02",
       "characterId": null,
       "kind": "sub",
-      "name": "sub_akitochild02",
-      "shortName": "sub_akitochild02",
-      "unit": "联动/特别",
-      "outfitCategory": "特殊",
+      "name": "幼年东云彰人",
+      "shortName": "幼年彰人",
+      "unit": "Vivid BAD SQUAD",
+      "outfitCategory": "童年",
       "outfitLabel": "幼年时期",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_akitochild02_t04.model3.json",
-      "cloudPath": "cloud/sub_akitochild02/sub_akitochild02_t04/sub_akitochild02_t04.model3.json"
+      "cloudPath": "cloud/sub_akitochild02/sub_akitochild02_t04/sub_akitochild02_t04.model3.json",
+      "aliases": [
+        "幼年东云彰人",
+        "幼年彰人",
+        "童年东云彰人",
+        "童年彰人",
+        "小时候的东云彰人",
+        "小时候的彰人",
+        "小彰人"
+      ]
     },
     "sub_anchild": {
       "id": "sub_anchild",
       "characterId": null,
       "kind": "sub",
-      "name": "sub_anchild",
-      "shortName": "sub_anchild",
-      "unit": "联动/特别",
-      "outfitCategory": "特殊",
+      "name": "幼年白石杏",
+      "shortName": "幼年杏",
+      "unit": "Vivid BAD SQUAD",
+      "outfitCategory": "童年",
       "outfitLabel": "幼年时期",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_anchild_t05.model3.json",
-      "cloudPath": "cloud/sub_anchild/sub_anchild_t05/sub_anchild_t05.model3.json"
+      "cloudPath": "cloud/sub_anchild/sub_anchild_t05/sub_anchild_t05.model3.json",
+      "aliases": [
+        "幼年白石杏",
+        "幼年杏",
+        "童年白石杏",
+        "童年杏",
+        "小时候的白石杏",
+        "小时候的杏",
+        "小杏"
+      ]
     },
     "sub_anfather": {
       "id": "sub_anfather",
@@ -3248,21 +3284,33 @@
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_anfather_t06.model3.json",
-      "cloudPath": "cloud/sub_anfather/sub_anfather_t06/sub_anfather_t06.model3.json"
+      "cloudPath": "cloud/sub_anfather/sub_anfather_t06/sub_anfather_t06.model3.json",
+      "aliases": [
+        "白石谦",
+        "谦",
+        "杏的爸爸",
+        "杏爸爸",
+        "店长"
+      ]
     },
     "sub_anfatheryoung": {
       "id": "sub_anfatheryoung",
       "characterId": null,
       "kind": "sub",
-      "name": "sub_anfatheryoung",
-      "shortName": "sub_anfatheryoung",
-      "unit": "联动/特别",
+      "name": "白石谦",
+      "shortName": "谦",
+      "unit": "Vivid BAD SQUAD",
       "outfitCategory": "活动",
-      "outfitLabel": "特别服装(sub_anfatheryoung)",
+      "outfitLabel": "年轻时期的白石谦",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_anfatheryoung_t04.model3.json",
-      "cloudPath": "cloud/sub_anfatheryoung/sub_anfatheryoung_t04/sub_anfatheryoung_t04.model3.json"
+      "cloudPath": "cloud/sub_anfatheryoung/sub_anfatheryoung_t04/sub_anfatheryoung_t04.model3.json",
+      "aliases": [
+        "年轻白石谦",
+        "年轻的谦",
+        "白石谦"
+      ]
     },
     "sub_arata": {
       "id": "sub_arata",
@@ -3276,21 +3324,31 @@
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_arata_t08.model3.json",
-      "cloudPath": "cloud/sub_arata/sub_arata_t08/sub_arata_t08.model3.json"
+      "cloudPath": "cloud/sub_arata/sub_arata_t08/sub_arata_t08.model3.json",
+      "aliases": [
+        "远野新",
+        "新",
+        "arata"
+      ]
     },
     "sub_arata02": {
       "id": "sub_arata02",
       "characterId": null,
       "kind": "sub",
-      "name": "sub_arata02",
-      "shortName": "sub_arata02",
-      "unit": "联动/特别",
+      "name": "远野新",
+      "shortName": "新",
+      "unit": "Vivid BAD SQUAD",
       "outfitCategory": "活动",
-      "outfitLabel": "特别服装(sub_arata02)",
+      "outfitLabel": "远野新（常服/新造型）",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_arata_t04.model3.json",
-      "cloudPath": "cloud/sub_arata02/sub_arata_t04/sub_arata_t04.model3.json"
+      "cloudPath": "cloud/sub_arata02/sub_arata_t04/sub_arata_t04.model3.json",
+      "aliases": [
+        "远野新",
+        "新",
+        "arata"
+      ]
     },
     "sub_arisa": {
       "id": "sub_arisa",
@@ -3304,21 +3362,29 @@
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_arisa_t06.model3.json",
-      "cloudPath": "cloud/sub_arisa/sub_arisa_t06/sub_arisa_t06.model3.json"
+      "cloudPath": "cloud/sub_arisa/sub_arisa_t06/sub_arisa_t06.model3.json",
+      "aliases": [
+        "爱里沙",
+        "arisa"
+      ]
     },
     "sub_arisa02": {
       "id": "sub_arisa02",
       "characterId": null,
       "kind": "sub",
-      "name": "sub_arisa02",
-      "shortName": "sub_arisa02",
-      "unit": "联动/特别",
+      "name": "爱里沙",
+      "shortName": "爱里沙",
+      "unit": "MORE MORE JUMP!",
       "outfitCategory": "活动",
-      "outfitLabel": "特别服装(sub_arisa02)",
+      "outfitLabel": "QT 偶像成员（新造型）",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_arisa02_t05.model3.json",
-      "cloudPath": "cloud/sub_arisa02/sub_arisa02_t05/sub_arisa02_t05.model3.json"
+      "cloudPath": "cloud/sub_arisa02/sub_arisa02_t05/sub_arisa02_t05.model3.json",
+      "aliases": [
+        "爱里沙",
+        "arisa"
+      ]
     },
     "sub_asahi": {
       "id": "sub_asahi",
@@ -3332,105 +3398,139 @@
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_troupemember_t04.model3.json",
-      "cloudPath": "cloud/sub_asahi/sub_troupemember_t04/sub_troupemember_t04.model3.json"
+      "cloudPath": "cloud/sub_asahi/sub_troupemember_t04/sub_troupemember_t04.model3.json",
+      "aliases": [
+        "朝日",
+        "asahi"
+      ]
     },
     "sub_asrunp": {
       "id": "sub_asrunp",
       "characterId": null,
       "kind": "sub",
-      "name": "sub_asrunp",
-      "shortName": "sub_asrunp",
-      "unit": "联动/特别",
+      "name": "ASRUN制作人",
+      "shortName": "ASRUN制作人",
+      "unit": "MORE MORE JUMP!",
       "outfitCategory": "活动",
-      "outfitLabel": "特别服装(sub_asrunp)",
+      "outfitLabel": "ASRUN 制作人",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_asrunp_t08.model3.json",
-      "cloudPath": "cloud/sub_asrunp/sub_asrunp_t08/sub_asrunp_t08.model3.json"
+      "cloudPath": "cloud/sub_asrunp/sub_asrunp_t08/sub_asrunp_t08.model3.json",
+      "aliases": [
+        "ASRUN制作人",
+        "制作人"
+      ]
     },
     "sub_bakunoreki": {
       "id": "sub_bakunoreki",
       "characterId": null,
       "kind": "sub",
-      "name": "sub_bakunoreki",
-      "shortName": "sub_bakunoreki",
-      "unit": "联动/特别",
+      "name": "爆之历",
+      "shortName": "爆之历",
+      "unit": "Wonderlands×Showtime",
       "outfitCategory": "活动",
-      "outfitLabel": "特别服装(sub_bakunoreki)",
+      "outfitLabel": "剧情配角",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_bakuyakoyomi_t07.model3.json",
-      "cloudPath": "cloud/sub_bakunoreki/sub_bakuyakoyomi_t07/sub_bakuyakoyomi_t07.model3.json"
+      "cloudPath": "cloud/sub_bakunoreki/sub_bakuyakoyomi_t07/sub_bakuyakoyomi_t07.model3.json",
+      "aliases": [
+        "爆之历"
+      ]
     },
     "sub_byakkomachi": {
       "id": "sub_byakkomachi",
       "characterId": null,
       "kind": "sub",
-      "name": "sub_byakkomachi",
-      "shortName": "sub_byakkomachi",
-      "unit": "联动/特别",
+      "name": "白小町",
+      "shortName": "白小町",
+      "unit": "Wonderlands×Showtime",
       "outfitCategory": "活动",
-      "outfitLabel": "特别服装(sub_byakkomachi)",
+      "outfitLabel": "剧中剧角色",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_byakkomachi_t04.model3.json",
-      "cloudPath": "cloud/sub_byakkomachi/sub_byakkomachi_t04/sub_byakkomachi_t04.model3.json"
+      "cloudPath": "cloud/sub_byakkomachi/sub_byakkomachi_t04/sub_byakkomachi_t04.model3.json",
+      "aliases": [
+        "白小町"
+      ]
     },
     "sub_chairman": {
       "id": "sub_chairman",
       "characterId": null,
       "kind": "sub",
-      "name": "sub_chairman",
-      "shortName": "sub_chairman",
-      "unit": "联动/特别",
+      "name": "理事长",
+      "shortName": "理事长",
+      "unit": "Wonderlands×Showtime",
       "outfitCategory": "活动",
-      "outfitLabel": "特别服装(sub_chairman)",
+      "outfitLabel": "理事长 / 剧场负责人",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_chairman_t06.model3.json",
-      "cloudPath": "cloud/sub_chairman/sub_chairman_t06/sub_chairman_t06.model3.json"
+      "cloudPath": "cloud/sub_chairman/sub_chairman_t06/sub_chairman_t06.model3.json",
+      "aliases": [
+        "理事长",
+        "会长"
+      ]
     },
     "sub_cordnukio": {
       "id": "sub_cordnukio",
       "characterId": null,
       "kind": "sub",
-      "name": "sub_cordnukio",
-      "shortName": "sub_cordnukio",
-      "unit": "联动/特别",
+      "name": "玩偶师配角",
+      "shortName": "玩偶师配角",
+      "unit": "Wonderlands×Showtime",
       "outfitCategory": "活动",
-      "outfitLabel": "特别服装(sub_cordnukio)",
+      "outfitLabel": "剧情配角",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_cordnukio_3.0_t08.model3.json",
-      "cloudPath": "cloud/sub_cordnukio/sub_cordnukio_3.0_t08/sub_cordnukio_3.0_t08.model3.json"
+      "cloudPath": "cloud/sub_cordnukio/sub_cordnukio_3.0_t08/sub_cordnukio_3.0_t08.model3.json",
+      "aliases": [
+        "cordnukio"
+      ]
     },
     "sub_diva": {
       "id": "sub_diva",
       "characterId": null,
       "kind": "sub",
-      "name": "sub_diva",
-      "shortName": "sub_diva",
-      "unit": "联动/特别",
+      "name": "歌姬",
+      "shortName": "歌姬",
+      "unit": "Vivid BAD SQUAD",
       "outfitCategory": "活动",
-      "outfitLabel": "特别服装(sub_diva)",
+      "outfitLabel": "活动中登场的歌姬角色",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_diva_t04.model3.json",
-      "cloudPath": "cloud/sub_diva/sub_diva_t04/sub_diva_t04.model3.json"
+      "cloudPath": "cloud/sub_diva/sub_diva_t04/sub_diva_t04.model3.json",
+      "aliases": [
+        "歌姬",
+        "diva"
+      ]
     },
     "sub_emuchild": {
       "id": "sub_emuchild",
       "characterId": null,
       "kind": "sub",
-      "name": "sub_emuchild",
-      "shortName": "sub_emuchild",
-      "unit": "联动/特别",
-      "outfitCategory": "特殊",
+      "name": "幼年凤笑梦",
+      "shortName": "幼年笑梦",
+      "unit": "Wonderlands×Showtime",
+      "outfitCategory": "童年",
       "outfitLabel": "幼年时期",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_emuchild_t05.model3.json",
-      "cloudPath": "cloud/sub_emuchild/sub_emuchild_t05/sub_emuchild_t05.model3.json"
+      "cloudPath": "cloud/sub_emuchild/sub_emuchild_t05/sub_emuchild_t05.model3.json",
+      "aliases": [
+        "幼年凤笑梦",
+        "幼年笑梦",
+        "童年凤笑梦",
+        "童年笑梦",
+        "小时候的凤笑梦",
+        "小时候的笑梦",
+        "小笑梦"
+      ]
     },
     "sub_futaba": {
       "id": "sub_futaba",
@@ -3444,77 +3544,105 @@
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_futaba_t03.model3.json",
-      "cloudPath": "cloud/sub_futaba/sub_futaba_t03/sub_futaba_t03.model3.json"
+      "cloudPath": "cloud/sub_futaba/sub_futaba_t03/sub_futaba_t03.model3.json",
+      "aliases": [
+        "双叶",
+        "futaba"
+      ]
     },
     "sub_hanano": {
       "id": "sub_hanano",
       "characterId": null,
       "kind": "sub",
-      "name": "sub_hanano",
-      "shortName": "sub_hanano",
-      "unit": "联动/特别",
+      "name": "花乃",
+      "shortName": "花乃",
+      "unit": "MORE MORE JUMP!",
       "outfitCategory": "活动",
-      "outfitLabel": "特别服装(sub_hanano)",
+      "outfitLabel": "MMJ 剧情配角（花乃）",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_hanano_t02.model3.json",
-      "cloudPath": "cloud/sub_hanano/sub_hanano_t02/sub_hanano_t02.model3.json"
+      "cloudPath": "cloud/sub_hanano/sub_hanano_t02/sub_hanano_t02.model3.json",
+      "aliases": [
+        "花乃",
+        "hanano"
+      ]
     },
     "sub_harukachild": {
       "id": "sub_harukachild",
       "characterId": null,
       "kind": "sub",
-      "name": "sub_harukachild",
-      "shortName": "sub_harukachild",
-      "unit": "联动/特别",
-      "outfitCategory": "特殊",
+      "name": "幼年桐谷遥",
+      "shortName": "幼年遥",
+      "unit": "MORE MORE JUMP!",
+      "outfitCategory": "童年",
       "outfitLabel": "幼年时期",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_harukachild_t03.model3.json",
-      "cloudPath": "cloud/sub_harukachild/sub_harukachild_t03/sub_harukachild_t03.model3.json"
+      "cloudPath": "cloud/sub_harukachild/sub_harukachild_t03/sub_harukachild_t03.model3.json",
+      "aliases": [
+        "幼年桐谷遥",
+        "幼年遥",
+        "童年桐谷遥",
+        "童年遥",
+        "小时候的桐谷遥",
+        "小时候的遥",
+        "小遥"
+      ]
     },
     "sub_harukafan": {
       "id": "sub_harukafan",
       "characterId": null,
       "kind": "sub",
-      "name": "sub_harukafan",
-      "shortName": "sub_harukafan",
-      "unit": "联动/特别",
+      "name": "桐谷遥粉丝",
+      "shortName": "遥的粉丝",
+      "unit": "MORE MORE JUMP!",
       "outfitCategory": "活动",
-      "outfitLabel": "特别服装(sub_harukafan)",
+      "outfitLabel": "桐谷遥粉丝",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_harukafan_t03.model3.json",
-      "cloudPath": "cloud/sub_harukafan/sub_harukafan_t03/sub_harukafan_t03.model3.json"
+      "cloudPath": "cloud/sub_harukafan/sub_harukafan_t03/sub_harukafan_t03.model3.json",
+      "aliases": [
+        "遥粉丝",
+        "粉丝"
+      ]
     },
     "sub_hikarin": {
       "id": "sub_hikarin",
       "characterId": null,
       "kind": "sub",
-      "name": "sub_hikarin",
-      "shortName": "sub_hikarin",
-      "unit": "联动/特别",
+      "name": "光凛",
+      "shortName": "光凛",
+      "unit": "MORE MORE JUMP!",
       "outfitCategory": "活动",
-      "outfitLabel": "特别服装(sub_hikarin)",
+      "outfitLabel": "偶像配角（光凛）",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_hikarin_t07.model3.json",
-      "cloudPath": "cloud/sub_hikarin/sub_hikarin_t07/sub_hikarin_t07.model3.json"
+      "cloudPath": "cloud/sub_hikarin/sub_hikarin_t07/sub_hikarin_t07.model3.json",
+      "aliases": [
+        "光凛",
+        "hikarin"
+      ]
     },
     "sub_igs_princess": {
       "id": "sub_igs_princess",
       "characterId": null,
       "kind": "sub",
-      "name": "sub_igs_princess",
-      "shortName": "sub_igs_princess",
-      "unit": "联动/特别",
+      "name": "公主",
+      "shortName": "公主",
+      "unit": "Wonderlands×Showtime",
       "outfitCategory": "活动",
-      "outfitLabel": "特别服装(sub_igs_princess)",
+      "outfitLabel": "剧中剧公主角色",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_igs_princess_t05.model3.json",
-      "cloudPath": "cloud/sub_igs_princess/sub_igs_princess_t05/sub_igs_princess_t05.model3.json"
+      "cloudPath": "cloud/sub_igs_princess/sub_igs_princess_t05/sub_igs_princess_t05.model3.json",
+      "aliases": [
+        "公主"
+      ]
     },
     "sub_iori": {
       "id": "sub_iori",
@@ -3528,21 +3656,34 @@
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_iori_t03.model3.json",
-      "cloudPath": "cloud/sub_iori/sub_iori_t03/sub_iori_t03.model3.json"
+      "cloudPath": "cloud/sub_iori/sub_iori_t03/sub_iori_t03.model3.json",
+      "aliases": [
+        "伊织",
+        "iori"
+      ]
     },
     "sub_kanadechild": {
       "id": "sub_kanadechild",
       "characterId": null,
       "kind": "sub",
-      "name": "sub_kanadechild",
-      "shortName": "sub_kanadechild",
-      "unit": "联动/特别",
-      "outfitCategory": "特殊",
+      "name": "幼年宵崎奏",
+      "shortName": "幼年奏",
+      "unit": "25时，Nightcord de.",
+      "outfitCategory": "童年",
       "outfitLabel": "幼年时期",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_kanadechild_t03.model3.json",
-      "cloudPath": "cloud/sub_kanadechild/sub_kanadechild_t03/sub_kanadechild_t03.model3.json"
+      "cloudPath": "cloud/sub_kanadechild/sub_kanadechild_t03/sub_kanadechild_t03.model3.json",
+      "aliases": [
+        "幼年宵崎奏",
+        "幼年奏",
+        "童年宵崎奏",
+        "童年奏",
+        "小时候的宵崎奏",
+        "小时候的奏",
+        "小奏"
+      ]
     },
     "sub_kanadefather": {
       "id": "sub_kanadefather",
@@ -3556,7 +3697,14 @@
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "extra31_01_1031a_t02.model3.json",
-      "cloudPath": "cloud/sub_kanadefather/extra31_01_1031a_t02/extra31_01_1031a_t02.model3.json"
+      "cloudPath": "cloud/sub_kanadefather/extra31_01_1031a_t02/extra31_01_1031a_t02.model3.json",
+      "aliases": [
+        "奏的父亲",
+        "奏的爸爸",
+        "奏爸爸",
+        "宵崎父",
+        "宵崎先生"
+      ]
     },
     "sub_kanademother": {
       "id": "sub_kanademother",
@@ -3570,49 +3718,72 @@
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_kanademother_t02.model3.json",
-      "cloudPath": "cloud/sub_kanademother/sub_kanademother_t02/sub_kanademother_t02.model3.json"
+      "cloudPath": "cloud/sub_kanademother/sub_kanademother_t02/sub_kanademother_t02.model3.json",
+      "aliases": [
+        "奏的母亲",
+        "奏的妈妈",
+        "奏妈妈",
+        "宵崎母",
+        "宵崎太太",
+        "小奏的妈妈"
+      ]
     },
     "sub_liondancerobot": {
       "id": "sub_liondancerobot",
       "characterId": null,
       "kind": "sub",
-      "name": "sub_liondancerobot",
-      "shortName": "sub_liondancerobot",
-      "unit": "联动/特别",
+      "name": "舞狮机器人",
+      "shortName": "舞狮机器人",
+      "unit": "Wonderlands×Showtime",
       "outfitCategory": "活动",
-      "outfitLabel": "特别服装(sub_liondancerobot)",
+      "outfitLabel": "类制作的舞狮机器人",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_liondancerobot_t03.model3.json",
-      "cloudPath": "cloud/sub_liondancerobot/sub_liondancerobot_t03/sub_liondancerobot_t03.model3.json"
+      "cloudPath": "cloud/sub_liondancerobot/sub_liondancerobot_t03/sub_liondancerobot_t03.model3.json",
+      "aliases": [
+        "舞狮机器人"
+      ]
     },
     "sub_liondancerobot02": {
       "id": "sub_liondancerobot02",
       "characterId": null,
       "kind": "sub",
-      "name": "sub_liondancerobot02",
-      "shortName": "sub_liondancerobot02",
-      "unit": "联动/特别",
+      "name": "舞狮机器人",
+      "shortName": "舞狮机器人",
+      "unit": "Wonderlands×Showtime",
       "outfitCategory": "活动",
-      "outfitLabel": "特别服装(sub_liondancerobot02)",
+      "outfitLabel": "类制作的舞狮机器人（二号）",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_liondancerobot02_t01.model3.json",
-      "cloudPath": "cloud/sub_liondancerobot02/sub_liondancerobot02_t01/sub_liondancerobot02_t01.model3.json"
+      "cloudPath": "cloud/sub_liondancerobot02/sub_liondancerobot02_t01/sub_liondancerobot02_t01.model3.json",
+      "aliases": [
+        "舞狮机器人"
+      ]
     },
     "sub_mafuyuchild": {
       "id": "sub_mafuyuchild",
       "characterId": null,
       "kind": "sub",
-      "name": "sub_mafuyuchild",
-      "shortName": "sub_mafuyuchild",
-      "unit": "联动/特别",
-      "outfitCategory": "特殊",
+      "name": "幼年朝比奈真冬",
+      "shortName": "幼年真冬",
+      "unit": "25时，Nightcord de.",
+      "outfitCategory": "童年",
       "outfitLabel": "幼年时期",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_mafuyuchild_t03.model3.json",
-      "cloudPath": "cloud/sub_mafuyuchild/sub_mafuyuchild_t03/sub_mafuyuchild_t03.model3.json"
+      "cloudPath": "cloud/sub_mafuyuchild/sub_mafuyuchild_t03/sub_mafuyuchild_t03.model3.json",
+      "aliases": [
+        "幼年朝比奈真冬",
+        "幼年真冬",
+        "童年朝比奈真冬",
+        "童年真冬",
+        "小时候的朝比奈真冬",
+        "小时候的真冬",
+        "小真冬"
+      ]
     },
     "sub_mafuyufather": {
       "id": "sub_mafuyufather",
@@ -3626,7 +3797,14 @@
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_mahuyufather_t03.model3.json",
-      "cloudPath": "cloud/sub_mafuyufather/sub_mahuyufather_t03/sub_mahuyufather_t03.model3.json"
+      "cloudPath": "cloud/sub_mafuyufather/sub_mahuyufather_t03/sub_mahuyufather_t03.model3.json",
+      "aliases": [
+        "真冬的父亲",
+        "真冬的爸爸",
+        "真冬爸爸",
+        "真冬父亲",
+        "朝比奈父"
+      ]
     },
     "sub_mafuyumother": {
       "id": "sub_mafuyumother",
@@ -3640,7 +3818,16 @@
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_mafuyumother_t05.model3.json",
-      "cloudPath": "cloud/sub_mafuyumother/sub_mafuyumother_t05/sub_mafuyumother_t05.model3.json"
+      "cloudPath": "cloud/sub_mafuyumother/sub_mafuyumother_t05/sub_mafuyumother_t05.model3.json",
+      "aliases": [
+        "真冬的母亲",
+        "真冬妈妈",
+        "真冬的妈妈",
+        "真冬母亲",
+        "真冬妈",
+        "朝比奈母",
+        "朝比奈太太"
+      ]
     },
     "sub_mikudayo": {
       "id": "sub_mikudayo",
@@ -3654,7 +3841,11 @@
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_mikudayo_t02.model3.json",
-      "cloudPath": "cloud/sub_mikudayo/sub_mikudayo_t02/sub_mikudayo_t02.model3.json"
+      "cloudPath": "cloud/sub_mikudayo/sub_mikudayo_t02/sub_mikudayo_t02.model3.json",
+      "aliases": [
+        "初音打油",
+        "ミクダヨー"
+      ]
     },
     "sub_mikudayoteacher": {
       "id": "sub_mikudayoteacher",
@@ -3668,97 +3859,139 @@
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_mikudayoteacher_t01.model3.json",
-      "cloudPath": "cloud/sub_mikudayoteacher/sub_mikudayoteacher_t01/sub_mikudayoteacher_t01.model3.json"
+      "cloudPath": "cloud/sub_mikudayoteacher/sub_mikudayoteacher_t01/sub_mikudayoteacher_t01.model3.json",
+      "aliases": [
+        "打油老师",
+        "初音打油老师",
+        "初音老师"
+      ]
     },
     "sub_mio": {
       "id": "sub_mio",
       "characterId": null,
       "kind": "sub",
-      "name": "sub_mio",
-      "shortName": "sub_mio",
-      "unit": "联动/特别",
+      "name": "澪",
+      "shortName": "澪",
+      "unit": "Leo/need",
       "outfitCategory": "活动",
-      "outfitLabel": "特别服装(sub_mio)",
+      "outfitLabel": "剧情配角（澪）",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_standoutbase_t03.model3.json",
-      "cloudPath": "cloud/sub_mio/sub_standoutbase_t03/sub_standoutbase_t03.model3.json"
+      "cloudPath": "cloud/sub_mio/sub_standoutbase_t03/sub_standoutbase_t03.model3.json",
+      "aliases": [
+        "澪",
+        "mio"
+      ]
     },
     "sub_miu": {
       "id": "sub_miu",
       "characterId": null,
       "kind": "sub",
-      "name": "sub_miu",
-      "shortName": "sub_miu",
-      "unit": "联动/特别",
+      "name": "美羽",
+      "shortName": "美羽",
+      "unit": "25时，Nightcord de.",
       "outfitCategory": "活动",
-      "outfitLabel": "特别服装(sub_miu)",
+      "outfitLabel": "剧情配角（美羽）",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_miunormal_t04.model3.json",
-      "cloudPath": "cloud/sub_miu/sub_miunormal_t04/sub_miunormal_t04.model3.json"
+      "cloudPath": "cloud/sub_miu/sub_miunormal_t04/sub_miunormal_t04.model3.json",
+      "aliases": [
+        "美羽",
+        "miu"
+      ]
     },
     "sub_mizukichild": {
       "id": "sub_mizukichild",
       "characterId": null,
       "kind": "sub",
-      "name": "sub_mizukichild",
-      "shortName": "sub_mizukichild",
-      "unit": "联动/特别",
-      "outfitCategory": "特殊",
+      "name": "幼年晓山瑞希",
+      "shortName": "幼年瑞希",
+      "unit": "25时，Nightcord de.",
+      "outfitCategory": "童年",
       "outfitLabel": "幼年时期",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_mizukichild.model3.json",
-      "cloudPath": "cloud/sub_mizukichild/sub_mizukichild/sub_mizukichild.model3.json"
+      "cloudPath": "cloud/sub_mizukichild/sub_mizukichild/sub_mizukichild.model3.json",
+      "aliases": [
+        "幼年晓山瑞希",
+        "幼年瑞希",
+        "童年晓山瑞希",
+        "童年瑞希",
+        "小时候的晓山瑞希",
+        "小时候的瑞希",
+        "小瑞希"
+      ]
     },
     "sub_mizukisister": {
       "id": "sub_mizukisister",
       "characterId": null,
       "kind": "sub",
-      "name": "晓山由衣（瑞希姐姐）",
-      "shortName": "瑞希姐姐",
+      "name": "晓山优希",
+      "shortName": "优希",
       "unit": "25时，Nightcord de.",
       "outfitCategory": "活动",
       "outfitLabel": "晓山瑞希的姐姐",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_mizukisister_t03.model3.json",
-      "cloudPath": "cloud/sub_mizukisister/sub_mizukisister_t03/sub_mizukisister_t03.model3.json"
+      "cloudPath": "cloud/sub_mizukisister/sub_mizukisister_t03/sub_mizukisister_t03.model3.json",
+      "aliases": [
+        "晓山优希",
+        "优希",
+        "瑞希姐姐",
+        "瑞希的姐姐",
+        "晓山由衣",
+        "yuuki"
+      ]
     },
     "sub_mizukisister_jc": {
       "id": "sub_mizukisister_jc",
       "characterId": null,
       "kind": "sub",
-      "name": "sub_mizukisister_jc",
-      "shortName": "sub_mizukisister_jc",
-      "unit": "联动/特别",
+      "name": "晓山优希",
+      "shortName": "优希",
+      "unit": "25时，Nightcord de.",
       "outfitCategory": "活动",
-      "outfitLabel": "特别服装(sub_mizukisister_jc)",
+      "outfitLabel": "初中时期的晓山优希（瑞希姐姐）",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_mizukisister_jc.model3.json",
-      "cloudPath": "cloud/sub_mizukisister_jc/sub_mizukisister_jc/sub_mizukisister_jc.model3.json"
+      "cloudPath": "cloud/sub_mizukisister_jc/sub_mizukisister_jc/sub_mizukisister_jc.model3.json",
+      "aliases": [
+        "晓山优希",
+        "优希",
+        "瑞希姐姐",
+        "国中优希",
+        "初中优希"
+      ]
     },
     "sub_mrmrhouse_landlord": {
       "id": "sub_mrmrhouse_landlord",
       "characterId": null,
       "kind": "sub",
-      "name": "sub_mrmrhouse_landlord",
-      "shortName": "sub_mrmrhouse_landlord",
-      "unit": "联动/特别",
+      "name": "合租屋房东",
+      "shortName": "房东",
+      "unit": "MORE MORE JUMP!",
       "outfitCategory": "活动",
-      "outfitLabel": "特别服装(sub_mrmrhouse_landlord)",
+      "outfitLabel": "MMJ 合租屋房东",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_mrmrhouse_landlord_t02.model3.json",
-      "cloudPath": "cloud/sub_mrmrhouse_landlord/sub_mrmrhouse_landlord_t02/sub_mrmrhouse_landlord_t02.model3.json"
+      "cloudPath": "cloud/sub_mrmrhouse_landlord/sub_mrmrhouse_landlord_t02/sub_mrmrhouse_landlord_t02.model3.json",
+      "aliases": [
+        "房东",
+        "房东太太",
+        "合租屋房东"
+      ]
     },
     "sub_nagi": {
       "id": "sub_nagi",
       "characterId": null,
       "kind": "sub",
-      "name": "小豆泽/白石前辈 凪",
+      "name": "古泷凪",
       "shortName": "凪",
       "unit": "Vivid BAD SQUAD",
       "outfitCategory": "活动",
@@ -3766,63 +3999,94 @@
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_nagi_t03.model3.json",
-      "cloudPath": "cloud/sub_nagi/sub_nagi_t03/sub_nagi_t03.model3.json"
+      "cloudPath": "cloud/sub_nagi/sub_nagi_t03/sub_nagi_t03.model3.json",
+      "aliases": [
+        "古泷凪",
+        "凪",
+        "凪姐",
+        "nagi"
+      ]
     },
     "sub_nagi_patient": {
       "id": "sub_nagi_patient",
       "characterId": null,
       "kind": "sub",
-      "name": "sub_nagi_patient",
-      "shortName": "sub_nagi_patient",
-      "unit": "联动/特别",
+      "name": "古泷凪",
+      "shortName": "凪",
+      "unit": "Vivid BAD SQUAD",
       "outfitCategory": "活动",
-      "outfitLabel": "特别服装(sub_nagi_patient)",
+      "outfitLabel": "病服时期的古泷凪",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_nagi_patient_t02.model3.json",
-      "cloudPath": "cloud/sub_nagi_patient/sub_nagi_patient_t02/sub_nagi_patient_t02.model3.json"
+      "cloudPath": "cloud/sub_nagi_patient/sub_nagi_patient_t02/sub_nagi_patient_t02.model3.json",
+      "aliases": [
+        "病服古泷凪",
+        "住院的凪",
+        "古泷凪",
+        "凪"
+      ]
     },
     "sub_nagiyoung": {
       "id": "sub_nagiyoung",
       "characterId": null,
       "kind": "sub",
-      "name": "sub_nagiyoung",
-      "shortName": "sub_nagiyoung",
-      "unit": "联动/特别",
+      "name": "古泷凪",
+      "shortName": "凪",
+      "unit": "Vivid BAD SQUAD",
       "outfitCategory": "活动",
-      "outfitLabel": "特别服装(sub_nagiyoung)",
+      "outfitLabel": "年轻时期的古泷凪",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_nagiyoung_t01.model3.json",
-      "cloudPath": "cloud/sub_nagiyoung/sub_nagiyoung_t01/sub_nagiyoung_t01.model3.json"
+      "cloudPath": "cloud/sub_nagiyoung/sub_nagiyoung_t01/sub_nagiyoung_t01.model3.json",
+      "aliases": [
+        "年轻古泷凪",
+        "年轻的凪",
+        "古泷凪",
+        "凪"
+      ]
     },
     "sub_nanamin": {
       "id": "sub_nanamin",
       "characterId": null,
       "kind": "sub",
-      "name": "sub_nanamin",
-      "shortName": "sub_nanamin",
-      "unit": "联动/特别",
+      "name": "七海",
+      "shortName": "七海",
+      "unit": "MORE MORE JUMP!",
       "outfitCategory": "活动",
-      "outfitLabel": "特别服装(sub_nanamin)",
+      "outfitLabel": "偶像配角（七海）",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_nanamin_t01.model3.json",
-      "cloudPath": "cloud/sub_nanamin/sub_nanamin_t01/sub_nanamin_t01.model3.json"
+      "cloudPath": "cloud/sub_nanamin/sub_nanamin_t01/sub_nanamin_t01.model3.json",
+      "aliases": [
+        "七海",
+        "nanamin"
+      ]
     },
     "sub_nenechild": {
       "id": "sub_nenechild",
       "characterId": null,
       "kind": "sub",
-      "name": "sub_nenechild",
-      "shortName": "sub_nenechild",
-      "unit": "联动/特别",
-      "outfitCategory": "特殊",
+      "name": "幼年草薙宁宁",
+      "shortName": "幼年宁宁",
+      "unit": "Wonderlands×Showtime",
+      "outfitCategory": "童年",
       "outfitLabel": "幼年时期",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "15nene_child_t09.model3.json",
-      "cloudPath": "cloud/sub_nenechild/15nene_child_t09/15nene_child_t09.model3.json"
+      "cloudPath": "cloud/sub_nenechild/15nene_child_t09/15nene_child_t09.model3.json",
+      "aliases": [
+        "幼年草薙宁宁",
+        "幼年宁宁",
+        "童年草薙宁宁",
+        "童年宁宁",
+        "小时候的草薙宁宁",
+        "小时候的宁宁",
+        "小宁宁"
+      ]
     },
     "sub_nenedayo": {
       "id": "sub_nenedayo",
@@ -3836,35 +4100,52 @@
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_nenedayo_3.0_t03.model3.json",
-      "cloudPath": "cloud/sub_nenedayo/sub_nenedayo_3.0_t03/sub_nenedayo_3.0_t03.model3.json"
+      "cloudPath": "cloud/sub_nenedayo/sub_nenedayo_3.0_t03/sub_nenedayo_3.0_t03.model3.json",
+      "aliases": [
+        "宁宁号",
+        "NeneRobo",
+        "ネネロボ"
+      ]
     },
     "sub_otoribrother1": {
       "id": "sub_otoribrother1",
       "characterId": null,
       "kind": "sub",
-      "name": "sub_otoribrother1",
-      "shortName": "sub_otoribrother1",
-      "unit": "联动/特别",
+      "name": "凤晶介",
+      "shortName": "晶介",
+      "unit": "Wonderlands×Showtime",
       "outfitCategory": "活动",
-      "outfitLabel": "特别服装(sub_otoribrother1)",
+      "outfitLabel": "凤笑梦的大哥",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_otoribrother1_t01.model3.json",
-      "cloudPath": "cloud/sub_otoribrother1/sub_otoribrother1_t01/sub_otoribrother1_t01.model3.json"
+      "cloudPath": "cloud/sub_otoribrother1/sub_otoribrother1_t01/sub_otoribrother1_t01.model3.json",
+      "aliases": [
+        "凤晶介",
+        "晶介",
+        "笑梦大哥",
+        "笑梦的大哥"
+      ]
     },
     "sub_otoribrother2": {
       "id": "sub_otoribrother2",
       "characterId": null,
       "kind": "sub",
-      "name": "sub_otoribrother2",
-      "shortName": "sub_otoribrother2",
-      "unit": "联动/特别",
+      "name": "凤庆介",
+      "shortName": "庆介",
+      "unit": "Wonderlands×Showtime",
       "outfitCategory": "活动",
-      "outfitLabel": "特别服装(sub_otoribrother2)",
+      "outfitLabel": "凤笑梦的二哥",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_otoribrother2_t01.model3.json",
-      "cloudPath": "cloud/sub_otoribrother2/sub_otoribrother2_t01/sub_otoribrother2_t01.model3.json"
+      "cloudPath": "cloud/sub_otoribrother2/sub_otoribrother2_t01/sub_otoribrother2_t01.model3.json",
+      "aliases": [
+        "凤庆介",
+        "庆介",
+        "笑梦二哥",
+        "笑梦的二哥"
+      ]
     },
     "sub_otorifather": {
       "id": "sub_otorifather",
@@ -3878,21 +4159,34 @@
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_emufather_t01.model3.json",
-      "cloudPath": "cloud/sub_otorifather/sub_emufather_t01/sub_emufather_t01.model3.json"
+      "cloudPath": "cloud/sub_otorifather/sub_emufather_t01/sub_emufather_t01.model3.json",
+      "aliases": [
+        "凤父",
+        "笑梦的爸爸",
+        "笑梦爸爸",
+        "笑梦父亲"
+      ]
     },
     "sub_otorirakunosuke": {
       "id": "sub_otorirakunosuke",
       "characterId": null,
       "kind": "sub",
-      "name": "sub_otorirakunosuke",
-      "shortName": "sub_otorirakunosuke",
-      "unit": "联动/特别",
+      "name": "凤乐之助",
+      "shortName": "乐之助",
+      "unit": "Wonderlands×Showtime",
       "outfitCategory": "活动",
-      "outfitLabel": "特别服装(sub_otorirakunosuke)",
+      "outfitLabel": "凤笑梦的祖父",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_otorirakunosuke_t01.model3.json",
-      "cloudPath": "cloud/sub_otorirakunosuke/sub_otorirakunosuke_t01/sub_otorirakunosuke_t01.model3.json"
+      "cloudPath": "cloud/sub_otorirakunosuke/sub_otorirakunosuke_t01/sub_otorirakunosuke_t01.model3.json",
+      "aliases": [
+        "凤乐之助",
+        "乐之助",
+        "笑梦爷爷",
+        "笑梦祖父",
+        "笑梦的爷爷"
+      ]
     },
     "sub_otorisister": {
       "id": "sub_otorisister",
@@ -3906,35 +4200,50 @@
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_otorisister_t04.model3.json",
-      "cloudPath": "cloud/sub_otorisister/sub_otorisister_t04/sub_otorisister_t04.model3.json"
+      "cloudPath": "cloud/sub_otorisister/sub_otorisister_t04/sub_otorisister_t04.model3.json",
+      "aliases": [
+        "凤日向",
+        "笑梦姐姐",
+        "笑梦的姐姐"
+      ]
     },
     "sub_partner": {
       "id": "sub_partner",
       "characterId": null,
       "kind": "sub",
-      "name": "大河（相棒）",
+      "name": "大河",
       "shortName": "大河",
       "unit": "Vivid BAD SQUAD",
       "outfitCategory": "活动",
-      "outfitLabel": "传说活动搭档",
+      "outfitLabel": "传说活动搭档（RAD WEEKEND）",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_partner_t06.model3.json",
-      "cloudPath": "cloud/sub_partner/sub_partner_t06/sub_partner_t06.model3.json"
+      "cloudPath": "cloud/sub_partner/sub_partner_t06/sub_partner_t06.model3.json",
+      "aliases": [
+        "大河",
+        "大河（相棒）",
+        "相棒",
+        "taiga"
+      ]
     },
     "sub_partneryoung": {
       "id": "sub_partneryoung",
       "characterId": null,
       "kind": "sub",
-      "name": "sub_partneryoung",
-      "shortName": "sub_partneryoung",
-      "unit": "联动/特别",
+      "name": "大河",
+      "shortName": "大河",
+      "unit": "Vivid BAD SQUAD",
       "outfitCategory": "活动",
-      "outfitLabel": "特别服装(sub_partneryoung)",
+      "outfitLabel": "年轻时期的大河",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_partneryoung_t04.model3.json",
-      "cloudPath": "cloud/sub_partneryoung/sub_partneryoung_t04/sub_partneryoung_t04.model3.json"
+      "cloudPath": "cloud/sub_partneryoung/sub_partneryoung_t04/sub_partneryoung_t04.model3.json",
+      "aliases": [
+        "年轻大河",
+        "大河"
+      ]
     },
     "sub_riho": {
       "id": "sub_riho",
@@ -3944,123 +4253,165 @@
       "shortName": "里穗",
       "unit": "MORE MORE JUMP!",
       "outfitCategory": "活动",
-      "outfitLabel": "剧情配角",
+      "outfitLabel": "剧情配角（偶像）",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_riho_t02.model3.json",
-      "cloudPath": "cloud/sub_riho/sub_riho_t02/sub_riho_t02.model3.json"
+      "cloudPath": "cloud/sub_riho/sub_riho_t02/sub_riho_t02.model3.json",
+      "aliases": [
+        "里穗"
+      ]
     },
     "sub_rilley": {
       "id": "sub_rilley",
       "characterId": null,
       "kind": "sub",
-      "name": "sub_rilley",
-      "shortName": "sub_rilley",
-      "unit": "联动/特别",
+      "name": "莱利",
+      "shortName": "莱利",
+      "unit": "Wonderlands×Showtime",
       "outfitCategory": "活动",
-      "outfitLabel": "特别服装(sub_rilley)",
+      "outfitLabel": "海外剧团演出家 / 莱利",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_rilley_t02.model3.json",
-      "cloudPath": "cloud/sub_rilley/sub_rilley_t02/sub_rilley_t02.model3.json"
+      "cloudPath": "cloud/sub_rilley/sub_rilley_t02/sub_rilley_t02.model3.json",
+      "aliases": [
+        "莱利",
+        "rilley",
+        "Riley"
+      ]
     },
     "sub_rilleyyoung": {
       "id": "sub_rilleyyoung",
       "characterId": null,
       "kind": "sub",
-      "name": "sub_rilleyyoung",
-      "shortName": "sub_rilleyyoung",
-      "unit": "联动/特别",
+      "name": "莱利",
+      "shortName": "莱利",
+      "unit": "Wonderlands×Showtime",
       "outfitCategory": "活动",
-      "outfitLabel": "特别服装(sub_rilleyyoung)",
+      "outfitLabel": "年轻时期的莱利",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_rilleyyoung_t03.model3.json",
-      "cloudPath": "cloud/sub_rilleyyoung/sub_rilleyyoung_t03/sub_rilleyyoung_t03.model3.json"
+      "cloudPath": "cloud/sub_rilleyyoung/sub_rilleyyoung_t03/sub_rilleyyoung_t03.model3.json",
+      "aliases": [
+        "年轻莱利",
+        "莱利",
+        "rilley"
+      ]
     },
     "sub_rival_douglas": {
       "id": "sub_rival_douglas",
       "characterId": null,
       "kind": "sub",
-      "name": "sub_rival_douglas",
-      "shortName": "sub_rival_douglas",
-      "unit": "联动/特别",
+      "name": "道格拉斯",
+      "shortName": "道格拉斯",
+      "unit": "Vivid BAD SQUAD",
       "outfitCategory": "活动",
-      "outfitLabel": "特别服装(sub_rival_douglas)",
+      "outfitLabel": "竞争对手/海外音乐人道格拉斯",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_rival_douglas_t03.model3.json",
-      "cloudPath": "cloud/sub_rival_douglas/sub_rival_douglas_t03/sub_rival_douglas_t03.model3.json"
+      "cloudPath": "cloud/sub_rival_douglas/sub_rival_douglas_t03/sub_rival_douglas_t03.model3.json",
+      "aliases": [
+        "道格拉斯",
+        "douglas"
+      ]
     },
     "sub_rivalsisters_elena": {
       "id": "sub_rivalsisters_elena",
       "characterId": null,
       "kind": "sub",
-      "name": "sub_rivalsisters_elena",
-      "shortName": "sub_rivalsisters_elena",
-      "unit": "联动/特别",
+      "name": "艾琳娜",
+      "shortName": "艾琳娜",
+      "unit": "MORE MORE JUMP!",
       "outfitCategory": "活动",
-      "outfitLabel": "特别服装(sub_rivalsisters_elena)",
+      "outfitLabel": "海外偶像组合艾琳娜",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_vivibasrival01_t02.model3.json",
-      "cloudPath": "cloud/sub_rivalsisters_elena/sub_vivibasrival01_t02/sub_vivibasrival01_t02.model3.json"
+      "cloudPath": "cloud/sub_rivalsisters_elena/sub_vivibasrival01_t02/sub_vivibasrival01_t02.model3.json",
+      "aliases": [
+        "艾琳娜",
+        "elena"
+      ]
     },
     "sub_rivalsisters_rebecca": {
       "id": "sub_rivalsisters_rebecca",
       "characterId": null,
       "kind": "sub",
-      "name": "sub_rivalsisters_rebecca",
-      "shortName": "sub_rivalsisters_rebecca",
-      "unit": "联动/特别",
+      "name": "丽贝卡",
+      "shortName": "丽贝卡",
+      "unit": "MORE MORE JUMP!",
       "outfitCategory": "活动",
-      "outfitLabel": "特别服装(sub_rivalsisters_rebecca)",
+      "outfitLabel": "海外偶像组合丽贝卡",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_vivibasrival02_t03.model3.json",
-      "cloudPath": "cloud/sub_rivalsisters_rebecca/sub_vivibasrival02_t03/sub_vivibasrival02_t03.model3.json"
+      "cloudPath": "cloud/sub_rivalsisters_rebecca/sub_vivibasrival02_t03/sub_vivibasrival02_t03.model3.json",
+      "aliases": [
+        "丽贝卡",
+        "rebecca"
+      ]
     },
     "sub_rivaltwins_cedric": {
       "id": "sub_rivaltwins_cedric",
       "characterId": null,
       "kind": "sub",
-      "name": "sub_rivaltwins_cedric",
-      "shortName": "sub_rivaltwins_cedric",
-      "unit": "联动/特别",
+      "name": "塞德里克",
+      "shortName": "塞德里克",
+      "unit": "Vivid BAD SQUAD",
       "outfitCategory": "活动",
-      "outfitLabel": "特别服装(sub_rivaltwins_cedric)",
+      "outfitLabel": "双子对手塞德里克",
       "isDefault": false,
       "isSubCharacter": true,
-      "model3Path": "sub_rivaltwins_cedric_t09.model3.json",
-      "cloudPath": "cloud/sub_rivaltwins_cedric/sub_rivaltwins_cedric_t09/sub_rivaltwins_cedric_t09.model3.json"
+      "model3Path": "sub_rivaltwins_cedric_t10.model3.json",
+      "cloudPath": "cloud/sub_rivaltwins_cedric/sub_rivaltwins_cedric_t10/sub_rivaltwins_cedric_t10.model3.json",
+      "aliases": [
+        "塞德里克",
+        "cedric"
+      ]
     },
     "sub_rivaltwins_slade": {
       "id": "sub_rivaltwins_slade",
       "characterId": null,
       "kind": "sub",
-      "name": "sub_rivaltwins_slade",
-      "shortName": "sub_rivaltwins_slade",
-      "unit": "联动/特别",
+      "name": "斯莱德",
+      "shortName": "斯莱德",
+      "unit": "Vivid BAD SQUAD",
       "outfitCategory": "活动",
-      "outfitLabel": "特别服装(sub_rivaltwins_slade)",
+      "outfitLabel": "双子对手斯莱德",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_rivaltwins_slade_t06.model3.json",
-      "cloudPath": "cloud/sub_rivaltwins_slade/sub_rivaltwins_slade_t06/sub_rivaltwins_slade_t06.model3.json"
+      "cloudPath": "cloud/sub_rivaltwins_slade/sub_rivaltwins_slade_t06/sub_rivaltwins_slade_t06.model3.json",
+      "aliases": [
+        "斯莱德",
+        "slade"
+      ]
     },
     "sub_ruichild": {
       "id": "sub_ruichild",
       "characterId": null,
       "kind": "sub",
-      "name": "sub_ruichild",
-      "shortName": "sub_ruichild",
-      "unit": "联动/特别",
-      "outfitCategory": "特殊",
+      "name": "幼年神代类",
+      "shortName": "幼年类",
+      "unit": "Wonderlands×Showtime",
+      "outfitCategory": "童年",
       "outfitLabel": "幼年时期",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_ruichild_t06.model3.json",
-      "cloudPath": "cloud/sub_ruichild/sub_ruichild_t06/sub_ruichild_t06.model3.json"
+      "cloudPath": "cloud/sub_ruichild/sub_ruichild_t06/sub_ruichild_t06.model3.json",
+      "aliases": [
+        "幼年神代类",
+        "幼年类",
+        "童年神代类",
+        "童年类",
+        "小时候的神代类",
+        "小时候的类",
+        "小类"
+      ]
     },
     "sub_saito": {
       "id": "sub_saito",
@@ -4074,21 +4425,30 @@
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_saito_t07.model3.json",
-      "cloudPath": "cloud/sub_saito/sub_saito_t07/sub_saito_t07.model3.json"
+      "cloudPath": "cloud/sub_saito/sub_saito_t07/sub_saito_t07.model3.json",
+      "aliases": [
+        "齐藤",
+        "齐藤先生",
+        "经纪人齐藤"
+      ]
     },
     "sub_saito02": {
       "id": "sub_saito02",
       "characterId": null,
       "kind": "sub",
-      "name": "sub_saito02",
-      "shortName": "sub_saito02",
-      "unit": "联动/特别",
+      "name": "齐藤",
+      "shortName": "齐藤",
+      "unit": "MORE MORE JUMP!",
       "outfitCategory": "活动",
-      "outfitLabel": "特别服装(sub_saito02)",
+      "outfitLabel": "偶像事务所经纪人（新造型）",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_fanmmj02_t07.model3.json",
-      "cloudPath": "cloud/sub_saito02/sub_fanmmj02_t07/sub_fanmmj02_t07.model3.json"
+      "cloudPath": "cloud/sub_saito02/sub_fanmmj02_t07/sub_fanmmj02_t07.model3.json",
+      "aliases": [
+        "齐藤",
+        "齐藤先生"
+      ]
     },
     "sub_sakaki": {
       "id": "sub_sakaki",
@@ -4102,21 +4462,33 @@
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_sakaki_t03.model3.json",
-      "cloudPath": "cloud/sub_sakaki/sub_sakaki_t03/sub_sakaki_t03.model3.json"
+      "cloudPath": "cloud/sub_sakaki/sub_sakaki_t03/sub_sakaki_t03.model3.json",
+      "aliases": [
+        "榊"
+      ]
     },
     "sub_sakichild": {
       "id": "sub_sakichild",
       "characterId": null,
       "kind": "sub",
-      "name": "sub_sakichild",
-      "shortName": "sub_sakichild",
-      "unit": "联动/特别",
-      "outfitCategory": "特殊",
+      "name": "幼年天马咲希",
+      "shortName": "幼年咲希",
+      "unit": "Leo/need",
+      "outfitCategory": "童年",
       "outfitLabel": "幼年时期",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_sakichild_t02.model3.json",
-      "cloudPath": "cloud/sub_sakichild/sub_sakichild_t02/sub_sakichild_t02.model3.json"
+      "cloudPath": "cloud/sub_sakichild/sub_sakichild_t02/sub_sakichild_t02.model3.json",
+      "aliases": [
+        "幼年天马咲希",
+        "幼年咲希",
+        "童年天马咲希",
+        "童年咲希",
+        "小时候的天马咲希",
+        "小时候的咲希",
+        "小咲希"
+      ]
     },
     "sub_saku": {
       "id": "sub_saku",
@@ -4130,91 +4502,141 @@
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_saku_t02.model3.json",
-      "cloudPath": "cloud/sub_saku/sub_saku_t02/sub_saku_t02.model3.json"
+      "cloudPath": "cloud/sub_saku/sub_saku_t02/sub_saku_t02.model3.json",
+      "aliases": [
+        "三田佐久",
+        "佐久",
+        "saku"
+      ]
     },
     "sub_shihochild": {
       "id": "sub_shihochild",
       "characterId": null,
       "kind": "sub",
-      "name": "sub_shihochild",
-      "shortName": "sub_shihochild",
-      "unit": "联动/特别",
-      "outfitCategory": "特殊",
+      "name": "幼年日野森志步",
+      "shortName": "幼年志步",
+      "unit": "Leo/need",
+      "outfitCategory": "童年",
       "outfitLabel": "幼年时期",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_shihochild_t02.model3.json",
-      "cloudPath": "cloud/sub_shihochild/sub_shihochild_t02/sub_shihochild_t02.model3.json"
+      "cloudPath": "cloud/sub_shihochild/sub_shihochild_t02/sub_shihochild_t02.model3.json",
+      "aliases": [
+        "幼年日野森志步",
+        "幼年志步",
+        "童年日野森志步",
+        "童年志步",
+        "小时候的日野森志步",
+        "小时候的志步",
+        "小志步"
+      ]
     },
     "sub_shihochild_js": {
       "id": "sub_shihochild_js",
       "characterId": null,
       "kind": "sub",
-      "name": "sub_shihochild_js",
-      "shortName": "sub_shihochild_js",
-      "unit": "联动/特别",
-      "outfitCategory": "特殊",
-      "outfitLabel": "幼年时期",
+      "name": "幼年日野森志步",
+      "shortName": "幼年志步",
+      "unit": "Leo/need",
+      "outfitCategory": "童年",
+      "outfitLabel": "小学时期",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_shihochild02_t05.model3.json",
-      "cloudPath": "cloud/sub_shihochild_js/sub_shihochild02_t05/sub_shihochild02_t05.model3.json"
+      "cloudPath": "cloud/sub_shihochild_js/sub_shihochild02_t05/sub_shihochild02_t05.model3.json",
+      "aliases": [
+        "幼年日野森志步",
+        "幼年志步",
+        "童年日野森志步",
+        "童年志步",
+        "小时候的日野森志步",
+        "小时候的志步",
+        "小学的志步"
+      ]
     },
     "sub_shinonomefather": {
       "id": "sub_shinonomefather",
       "characterId": null,
       "kind": "sub",
-      "name": "东云父",
-      "shortName": "东云父",
+      "name": "东云慎英",
+      "shortName": "东云慎英",
       "unit": "25时，Nightcord de.",
       "outfitCategory": "活动",
-      "outfitLabel": "彰人与绘名的父亲",
+      "outfitLabel": "东云彰人与东云绘名的父亲",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_enafather_t03.model3.json",
-      "cloudPath": "cloud/sub_shinonomefather/sub_enafather_t03/sub_enafather_t03.model3.json"
+      "cloudPath": "cloud/sub_shinonomefather/sub_enafather_t03/sub_enafather_t03.model3.json",
+      "aliases": [
+        "东云慎英",
+        "慎英",
+        "东云父",
+        "彰人的爸爸",
+        "绘名的爸爸",
+        "彰人爸爸",
+        "绘名爸爸",
+        "shinei"
+      ]
     },
     "sub_shizukuchild": {
       "id": "sub_shizukuchild",
       "characterId": null,
       "kind": "sub",
-      "name": "sub_shizukuchild",
-      "shortName": "sub_shizukuchild",
-      "unit": "联动/特别",
-      "outfitCategory": "特殊",
+      "name": "幼年日野森雫",
+      "shortName": "幼年雫",
+      "unit": "MORE MORE JUMP!",
+      "outfitCategory": "童年",
       "outfitLabel": "幼年时期",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_shizukuchild_t01.model3.json",
-      "cloudPath": "cloud/sub_shizukuchild/sub_shizukuchild_t01/sub_shizukuchild_t01.model3.json"
+      "cloudPath": "cloud/sub_shizukuchild/sub_shizukuchild_t01/sub_shizukuchild_t01.model3.json",
+      "aliases": [
+        "幼年日野森雫",
+        "幼年雫",
+        "童年日野森雫",
+        "童年雫",
+        "小时候的日野森雫",
+        "小时候的雫",
+        "小雫"
+      ]
     },
     "sub_souma": {
       "id": "sub_souma",
       "characterId": null,
       "kind": "sub",
-      "name": "sub_souma",
-      "shortName": "sub_souma",
-      "unit": "联动/特别",
+      "name": "苍真",
+      "shortName": "苍真",
+      "unit": "Vivid BAD SQUAD",
       "outfitCategory": "活动",
-      "outfitLabel": "特别服装(sub_souma)",
+      "outfitLabel": "VBS 剧情配角（苍真）",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_souma_t06.model3.json",
-      "cloudPath": "cloud/sub_souma/sub_souma_t06/sub_souma_t06.model3.json"
+      "cloudPath": "cloud/sub_souma/sub_souma_t06/sub_souma_t06.model3.json",
+      "aliases": [
+        "苍真",
+        "souma"
+      ]
     },
     "sub_tatsuya": {
       "id": "sub_tatsuya",
       "characterId": null,
       "kind": "sub",
-      "name": "sub_tatsuya",
-      "shortName": "sub_tatsuya",
-      "unit": "联动/特别",
+      "name": "达也",
+      "shortName": "达也",
+      "unit": "Leo/need",
       "outfitCategory": "活动",
-      "outfitLabel": "特别服装(sub_tatsuya)",
+      "outfitLabel": "Leo/need 剧情配角（达也）",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_tatsuya_t06.model3.json",
-      "cloudPath": "cloud/sub_tatsuya/sub_tatsuya_t06/sub_tatsuya_t06.model3.json"
+      "cloudPath": "cloud/sub_tatsuya/sub_tatsuya_t06/sub_tatsuya_t06.model3.json",
+      "aliases": [
+        "达也",
+        "tatsuya"
+      ]
     },
     "sub_touyafather": {
       "id": "sub_touyafather",
@@ -4228,21 +4650,38 @@
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_touyafather_t05.model3.json",
-      "cloudPath": "cloud/sub_touyafather/sub_touyafather_t05/sub_touyafather_t05.model3.json"
+      "cloudPath": "cloud/sub_touyafather/sub_touyafather_t05/sub_touyafather_t05.model3.json",
+      "aliases": [
+        "青柳春道",
+        "春道",
+        "冬弥父亲",
+        "冬弥的父亲",
+        "冬弥爸爸",
+        "冬弥的爸爸"
+      ]
     },
     "sub_tsukasachild": {
       "id": "sub_tsukasachild",
       "characterId": null,
       "kind": "sub",
-      "name": "sub_tsukasachild",
-      "shortName": "sub_tsukasachild",
-      "unit": "联动/特别",
-      "outfitCategory": "特殊",
+      "name": "幼年天马司",
+      "shortName": "幼年司",
+      "unit": "Wonderlands×Showtime",
+      "outfitCategory": "童年",
       "outfitLabel": "幼年时期",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "13sub_tsukasa_child_t04.model3.json",
-      "cloudPath": "cloud/sub_tsukasachild/13sub_tsukasa_child_t04/13sub_tsukasa_child_t04.model3.json"
+      "cloudPath": "cloud/sub_tsukasachild/13sub_tsukasa_child_t04/13sub_tsukasa_child_t04.model3.json",
+      "aliases": [
+        "幼年天马司",
+        "幼年司",
+        "童年天马司",
+        "童年司",
+        "小时候的天马司",
+        "小时候的司",
+        "小司"
+      ]
     },
     "sub_tsukasadoll": {
       "id": "sub_tsukasadoll",
@@ -4256,119 +4695,163 @@
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "extra32_01_t01.model3.json",
-      "cloudPath": "cloud/sub_tsukasadoll/extra32_01_t01/extra32_01_t01.model3.json"
+      "cloudPath": "cloud/sub_tsukasadoll/extra32_01_t01/extra32_01_t01.model3.json",
+      "aliases": [
+        "司人偶",
+        "天马司人偶"
+      ]
     },
     "sub_wl3_extra01": {
       "id": "sub_wl3_extra01",
       "characterId": null,
       "kind": "sub",
-      "name": "sub_wl3_extra01",
-      "shortName": "sub_wl3_extra01",
-      "unit": "联动/特别",
+      "name": "世界连接路人01",
+      "shortName": "路人01",
+      "unit": "通用配角",
       "outfitCategory": "活动",
-      "outfitLabel": "特别服装(sub_wl3_extra01)",
+      "outfitLabel": "WL3 群演路人 01",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_wl3_extra01_t03.model3.json",
-      "cloudPath": "cloud/sub_wl3_extra01/sub_wl3_extra01_t03/sub_wl3_extra01_t03.model3.json"
+      "cloudPath": "cloud/sub_wl3_extra01/sub_wl3_extra01_t03/sub_wl3_extra01_t03.model3.json",
+      "aliases": [
+        "路人01",
+        "路人",
+        "同学01"
+      ]
     },
     "sub_wl3_extra02": {
       "id": "sub_wl3_extra02",
       "characterId": null,
       "kind": "sub",
-      "name": "sub_wl3_extra02",
-      "shortName": "sub_wl3_extra02",
-      "unit": "联动/特别",
+      "name": "世界连接路人02",
+      "shortName": "路人02",
+      "unit": "通用配角",
       "outfitCategory": "活动",
-      "outfitLabel": "特别服装(sub_wl3_extra02)",
+      "outfitLabel": "WL3 群演路人 02",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_wl3_extra02_t01.model3.json",
-      "cloudPath": "cloud/sub_wl3_extra02/sub_wl3_extra02_t01/sub_wl3_extra02_t01.model3.json"
+      "cloudPath": "cloud/sub_wl3_extra02/sub_wl3_extra02_t01/sub_wl3_extra02_t01.model3.json",
+      "aliases": [
+        "路人02",
+        "路人",
+        "同学02"
+      ]
     },
     "sub_wl3_extra03": {
       "id": "sub_wl3_extra03",
       "characterId": null,
       "kind": "sub",
-      "name": "sub_wl3_extra03",
-      "shortName": "sub_wl3_extra03",
-      "unit": "联动/特别",
+      "name": "世界连接路人03",
+      "shortName": "路人03",
+      "unit": "通用配角",
       "outfitCategory": "活动",
-      "outfitLabel": "特别服装(sub_wl3_extra03)",
+      "outfitLabel": "WL3 群演路人 03",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_wl2_extra03_t01.model3.json",
-      "cloudPath": "cloud/sub_wl3_extra03/sub_wl2_extra03_t01/sub_wl2_extra03_t01.model3.json"
+      "cloudPath": "cloud/sub_wl3_extra03/sub_wl2_extra03_t01/sub_wl2_extra03_t01.model3.json",
+      "aliases": [
+        "路人03",
+        "路人",
+        "同学03"
+      ]
     },
     "sub_wl3_extra04": {
       "id": "sub_wl3_extra04",
       "characterId": null,
       "kind": "sub",
-      "name": "sub_wl3_extra04",
-      "shortName": "sub_wl3_extra04",
-      "unit": "联动/特别",
+      "name": "世界连接路人04",
+      "shortName": "路人04",
+      "unit": "通用配角",
       "outfitCategory": "活动",
-      "outfitLabel": "特别服装(sub_wl3_extra04)",
+      "outfitLabel": "WL3 群演路人 04",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_wl3_extra04_t02.model3.json",
-      "cloudPath": "cloud/sub_wl3_extra04/sub_wl3_extra04_t02/sub_wl3_extra04_t02.model3.json"
+      "cloudPath": "cloud/sub_wl3_extra04/sub_wl3_extra04_t02/sub_wl3_extra04_t02.model3.json",
+      "aliases": [
+        "路人04",
+        "路人",
+        "同学04"
+      ]
     },
     "sub_wl3_extra05": {
       "id": "sub_wl3_extra05",
       "characterId": null,
       "kind": "sub",
-      "name": "sub_wl3_extra05",
-      "shortName": "sub_wl3_extra05",
-      "unit": "联动/特别",
+      "name": "世界连接路人05",
+      "shortName": "路人05",
+      "unit": "通用配角",
       "outfitCategory": "活动",
-      "outfitLabel": "特别服装(sub_wl3_extra05)",
+      "outfitLabel": "WL3 群演路人 05",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_wl3_extra05_t04.model3.json",
-      "cloudPath": "cloud/sub_wl3_extra05/sub_wl3_extra05_t04/sub_wl3_extra05_t04.model3.json"
+      "cloudPath": "cloud/sub_wl3_extra05/sub_wl3_extra05_t04/sub_wl3_extra05_t04.model3.json",
+      "aliases": [
+        "路人05",
+        "路人",
+        "同学05"
+      ]
     },
     "sub_wl3_extra06": {
       "id": "sub_wl3_extra06",
       "characterId": null,
       "kind": "sub",
-      "name": "sub_wl3_extra06",
-      "shortName": "sub_wl3_extra06",
-      "unit": "联动/特别",
+      "name": "世界连接路人06",
+      "shortName": "路人06",
+      "unit": "通用配角",
       "outfitCategory": "活动",
-      "outfitLabel": "特别服装(sub_wl3_extra06)",
+      "outfitLabel": "WL3 群演路人 06",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_wl3_extra06_t01.model3.json",
-      "cloudPath": "cloud/sub_wl3_extra06/sub_wl3_extra06_t01/sub_wl3_extra06_t01.model3.json"
+      "cloudPath": "cloud/sub_wl3_extra06/sub_wl3_extra06_t01/sub_wl3_extra06_t01.model3.json",
+      "aliases": [
+        "路人06",
+        "路人",
+        "同学06"
+      ]
     },
     "sub_wl3_extra07": {
       "id": "sub_wl3_extra07",
       "characterId": null,
       "kind": "sub",
-      "name": "sub_wl3_extra07",
-      "shortName": "sub_wl3_extra07",
-      "unit": "联动/特别",
+      "name": "世界连接路人07",
+      "shortName": "路人07",
+      "unit": "通用配角",
       "outfitCategory": "活动",
-      "outfitLabel": "特别服装(sub_wl3_extra07)",
+      "outfitLabel": "WL3 群演路人 07",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_wl3_extra07_t07.model3.json",
-      "cloudPath": "cloud/sub_wl3_extra07/sub_wl3_extra07_t07/sub_wl3_extra07_t07.model3.json"
+      "cloudPath": "cloud/sub_wl3_extra07/sub_wl3_extra07_t07/sub_wl3_extra07_t07.model3.json",
+      "aliases": [
+        "路人07",
+        "路人",
+        "同学07"
+      ]
     },
     "sub_wl3_extra08": {
       "id": "sub_wl3_extra08",
       "characterId": null,
       "kind": "sub",
-      "name": "sub_wl3_extra08",
-      "shortName": "sub_wl3_extra08",
-      "unit": "联动/特别",
+      "name": "世界连接路人08",
+      "shortName": "路人08",
+      "unit": "通用配角",
       "outfitCategory": "活动",
-      "outfitLabel": "特别服装(sub_wl3_extra08)",
+      "outfitLabel": "WL3 群演路人 08",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_wl3_extra08_t03.model3.json",
-      "cloudPath": "cloud/sub_wl3_extra08/sub_wl3_extra08_t03/sub_wl3_extra08_t03.model3.json"
+      "cloudPath": "cloud/sub_wl3_extra08/sub_wl3_extra08_t03/sub_wl3_extra08_t03.model3.json",
+      "aliases": [
+        "路人08",
+        "路人",
+        "同学08"
+      ]
     },
     "sub_wondermascot": {
       "id": "sub_wondermascot",
@@ -4382,35 +4865,47 @@
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "extra33_01_t02.model3.json",
-      "cloudPath": "cloud/sub_wondermascot/extra33_01_t02/extra33_01_t02.model3.json"
+      "cloudPath": "cloud/sub_wondermascot/extra33_01_t02/extra33_01_t02.model3.json",
+      "aliases": [
+        "乐园吉祥物",
+        "フェニくん"
+      ]
     },
     "sub_yoshiki": {
       "id": "sub_yoshiki",
       "characterId": null,
       "kind": "sub",
-      "name": "sub_yoshiki",
-      "shortName": "sub_yoshiki",
-      "unit": "联动/特别",
+      "name": "义树",
+      "shortName": "义树",
+      "unit": "Leo/need",
       "outfitCategory": "活动",
-      "outfitLabel": "特别服装(sub_yoshiki)",
+      "outfitLabel": "剧情配角（义树）",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_yoshiki_t02.model3.json",
-      "cloudPath": "cloud/sub_yoshiki/sub_yoshiki_t02/sub_yoshiki_t02.model3.json"
+      "cloudPath": "cloud/sub_yoshiki/sub_yoshiki_t02/sub_yoshiki_t02.model3.json",
+      "aliases": [
+        "义树",
+        "yoshiki"
+      ]
     },
     "sub_youta": {
       "id": "sub_youta",
       "characterId": null,
       "kind": "sub",
-      "name": "sub_youta",
-      "shortName": "sub_youta",
-      "unit": "联动/特别",
+      "name": "阳太",
+      "shortName": "阳太",
+      "unit": "Vivid BAD SQUAD",
       "outfitCategory": "活动",
-      "outfitLabel": "特别服装(sub_youta)",
+      "outfitLabel": "剧情配角（阳太）",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_youta_t02.model3.json",
-      "cloudPath": "cloud/sub_youta/sub_youta_t02/sub_youta_t02.model3.json"
+      "cloudPath": "cloud/sub_youta/sub_youta_t02/sub_youta_t02.model3.json",
+      "aliases": [
+        "阳太",
+        "youta"
+      ]
     },
     "sub_yuina": {
       "id": "sub_yuina",
@@ -4420,39 +4915,50 @@
       "shortName": "唯奈",
       "unit": "Vivid BAD SQUAD",
       "outfitCategory": "活动",
-      "outfitLabel": "剧情配角",
+      "outfitLabel": "剧情配角（歌手）",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_fanminori_t01.model3.json",
-      "cloudPath": "cloud/sub_yuina/sub_fanminori_t01/sub_fanminori_t01.model3.json"
+      "cloudPath": "cloud/sub_yuina/sub_fanminori_t01/sub_fanminori_t01.model3.json",
+      "aliases": [
+        "唯奈"
+      ]
     },
     "sub_yukihira": {
       "id": "sub_yukihira",
       "characterId": null,
       "kind": "sub",
-      "name": "sub_yukihira",
-      "shortName": "sub_yukihira",
-      "unit": "联动/特别",
+      "name": "雪平",
+      "shortName": "雪平",
+      "unit": "25时，Nightcord de.",
       "outfitCategory": "活动",
-      "outfitLabel": "特别服装(sub_yukihira)",
+      "outfitLabel": "剧情配角（雪平）",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_yukihira_t03.model3.json",
-      "cloudPath": "cloud/sub_yukihira/sub_yukihira_t03/sub_yukihira_t03.model3.json"
+      "cloudPath": "cloud/sub_yukihira/sub_yukihira_t03/sub_yukihira_t03.model3.json",
+      "aliases": [
+        "雪平",
+        "yukihira"
+      ]
     },
     "sub_yuuka": {
       "id": "sub_yuuka",
       "characterId": null,
       "kind": "sub",
-      "name": "sub_yuuka",
-      "shortName": "sub_yuuka",
-      "unit": "联动/特别",
+      "name": "优香",
+      "shortName": "优香",
+      "unit": "MORE MORE JUMP!",
       "outfitCategory": "活动",
-      "outfitLabel": "特别服装(sub_yuuka)",
+      "outfitLabel": "MMJ 剧情配角（优香）",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_longingactor_t03.model3.json",
-      "cloudPath": "cloud/sub_yuuka/sub_longingactor_t03/sub_longingactor_t03.model3.json"
+      "cloudPath": "cloud/sub_yuuka/sub_longingactor_t03/sub_longingactor_t03.model3.json",
+      "aliases": [
+        "优香",
+        "yuuka"
+      ]
     },
     "v2_01ichika_april2025": {
       "id": "v2_01ichika_april2025",
@@ -5784,6 +6290,20 @@
       "model3Path": "v2_12_touya_clothes_t06.model3.json",
       "cloudPath": "cloud/v2_12touya_casual/v2_12_touya_clothes_t06/v2_12_touya_clothes_t06.model3.json"
     },
+    "v2_12touya_casual_night": {
+      "id": "v2_12touya_casual_night",
+      "characterId": 12,
+      "kind": "character",
+      "name": "青柳冬弥",
+      "shortName": "冬弥",
+      "unit": "Vivid BAD SQUAD",
+      "outfitCategory": "私服",
+      "outfitLabel": "私服(新立绘)",
+      "isDefault": false,
+      "isSubCharacter": false,
+      "model3Path": "v2_12_touya_clothes_t08_night.model3.json",
+      "cloudPath": "cloud/v2_12touya_casual_night/v2_12_touya_clothes_t08_night/v2_12_touya_clothes_t08_night.model3.json"
+    },
     "v2_12touya_casual_zoom": {
       "id": "v2_12touya_casual_zoom",
       "characterId": 12,
@@ -6033,8 +6553,8 @@
       "outfitLabel": "私服(新立绘)",
       "isDefault": false,
       "isSubCharacter": false,
-      "model3Path": "v2_14_emu_casual_t10.model3.json",
-      "cloudPath": "cloud/v2_14emu_casual/v2_14_emu_casual_t10/v2_14_emu_casual_t10.model3.json"
+      "model3Path": "v2_14_emu_casual_t11.model3.json",
+      "cloudPath": "cloud/v2_14emu_casual/v2_14_emu_casual_t11/v2_14_emu_casual_t11.model3.json"
     },
     "v2_14emu_igs_princess": {
       "id": "v2_14emu_igs_princess",
@@ -6061,8 +6581,8 @@
       "outfitLabel": "校服(新立绘)",
       "isDefault": false,
       "isSubCharacter": false,
-      "model3Path": "v2_14emu_school_t03.model3.json",
-      "cloudPath": "cloud/v2_14emu_school01/v2_14emu_school_t03/v2_14emu_school_t03.model3.json"
+      "model3Path": "v2_14emu_school_t04.model3.json",
+      "cloudPath": "cloud/v2_14emu_school01/v2_14emu_school_t04/v2_14emu_school_t04.model3.json"
     },
     "v2_14emu_unit": {
       "id": "v2_14emu_unit",
@@ -6075,8 +6595,8 @@
       "outfitLabel": "团体队服(新立绘)",
       "isDefault": false,
       "isSubCharacter": false,
-      "model3Path": "v2_14emu_unit2_t08.model3.json",
-      "cloudPath": "cloud/v2_14emu_unit/v2_14emu_unit2_t08/v2_14emu_unit2_t08.model3.json"
+      "model3Path": "v2_14emu_unit2_t09.model3.json",
+      "cloudPath": "cloud/v2_14emu_unit/v2_14emu_unit2_t09/v2_14emu_unit2_t09.model3.json"
     },
     "v2_14emu_unit_black_zoom": {
       "id": "v2_14emu_unit_black_zoom",
@@ -6145,8 +6665,8 @@
       "outfitLabel": "私服(新立绘)",
       "isDefault": false,
       "isSubCharacter": false,
-      "model3Path": "v2_15_nene_clothes_t08.model3.json",
-      "cloudPath": "cloud/v2_15nene_casual/v2_15_nene_clothes_t08/v2_15_nene_clothes_t08.model3.json"
+      "model3Path": "v2_15_nene_clothes_t09.model3.json",
+      "cloudPath": "cloud/v2_15nene_casual/v2_15_nene_clothes_t09/v2_15_nene_clothes_t09.model3.json"
     },
     "v2_15nene_culture": {
       "id": "v2_15nene_culture",
@@ -6187,8 +6707,8 @@
       "outfitLabel": "团体队服(新立绘)",
       "isDefault": false,
       "isSubCharacter": false,
-      "model3Path": "v2_15nene_unit2_t07.model3.json",
-      "cloudPath": "cloud/v2_15nene_unit/v2_15nene_unit2_t07/v2_15nene_unit2_t07.model3.json"
+      "model3Path": "v2_15nene_unit2_t08.model3.json",
+      "cloudPath": "cloud/v2_15nene_unit/v2_15nene_unit2_t08/v2_15nene_unit2_t08.model3.json"
     },
     "v2_15nene_unit_nls": {
       "id": "v2_15nene_unit_nls",
@@ -6257,8 +6777,8 @@
       "outfitLabel": "私服(新立绘)",
       "isDefault": false,
       "isSubCharacter": false,
-      "model3Path": "v2_16rui_casual_t04.model3.json",
-      "cloudPath": "cloud/v2_16rui_casual/v2_16rui_casual_t04/v2_16rui_casual_t04.model3.json"
+      "model3Path": "v2_16rui_casual_t06.model3.json",
+      "cloudPath": "cloud/v2_16rui_casual/v2_16rui_casual_t06/v2_16rui_casual_t06.model3.json"
     },
     "v2_16rui_culture": {
       "id": "v2_16rui_culture",
@@ -6299,8 +6819,8 @@
       "outfitLabel": "校服(新立绘)",
       "isDefault": false,
       "isSubCharacter": false,
-      "model3Path": "v2_16rui_school_t04.model3.json",
-      "cloudPath": "cloud/v2_16rui_school01/v2_16rui_school_t04/v2_16rui_school_t04.model3.json"
+      "model3Path": "v2_16rui_school_t05.model3.json",
+      "cloudPath": "cloud/v2_16rui_school01/v2_16rui_school_t05/v2_16rui_school_t05.model3.json"
     },
     "v2_16rui_sports": {
       "id": "v2_16rui_sports",
@@ -6327,8 +6847,8 @@
       "outfitLabel": "团体队服(新立绘)",
       "isDefault": false,
       "isSubCharacter": false,
-      "model3Path": "16rui_unit2.model3.json",
-      "cloudPath": "cloud/v2_16rui_unit/16rui_unit2/16rui_unit2.model3.json"
+      "model3Path": "16rui_unit2_t03.model3.json",
+      "cloudPath": "cloud/v2_16rui_unit/16rui_unit2_t03/16rui_unit2_t03.model3.json"
     },
     "v2_17kanade_april2025": {
       "id": "v2_17kanade_april2025",
@@ -7580,225 +8100,369 @@
       "id": "v2_sub_child10_haruka",
       "characterId": null,
       "kind": "sub",
-      "name": "v2_sub_child10_haruka",
-      "shortName": "v2_sub_child10_haruka",
-      "unit": "联动/特别",
-      "outfitCategory": "特殊",
-      "outfitLabel": "幼年时期",
+      "name": "幼年桐谷遥",
+      "shortName": "幼年遥",
+      "unit": "MORE MORE JUMP!",
+      "outfitCategory": "童年",
+      "outfitLabel": "小学时期(新版)",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "v2_sub_child10_haruka_t03.model3.json",
-      "cloudPath": "cloud/v2_sub_child10_haruka/v2_sub_child10_haruka_t03/v2_sub_child10_haruka_t03.model3.json"
+      "cloudPath": "cloud/v2_sub_child10_haruka/v2_sub_child10_haruka_t03/v2_sub_child10_haruka_t03.model3.json",
+      "aliases": [
+        "幼年桐谷遥",
+        "幼年遥",
+        "童年桐谷遥",
+        "童年遥",
+        "小时候的桐谷遥",
+        "小时候的遥",
+        "小学的遥"
+      ]
     },
     "v2_sub_child10_honami": {
       "id": "v2_sub_child10_honami",
       "characterId": null,
       "kind": "sub",
-      "name": "v2_sub_child10_honami",
-      "shortName": "v2_sub_child10_honami",
-      "unit": "联动/特别",
-      "outfitCategory": "特殊",
-      "outfitLabel": "幼年时期",
+      "name": "幼年望月穗波",
+      "shortName": "幼年穗波",
+      "unit": "Leo/need",
+      "outfitCategory": "童年",
+      "outfitLabel": "小学时期(新版)",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "v2_sub_child10_honami_t03.model3.json",
-      "cloudPath": "cloud/v2_sub_child10_honami/v2_sub_child10_honami_t03/v2_sub_child10_honami_t03.model3.json"
+      "cloudPath": "cloud/v2_sub_child10_honami/v2_sub_child10_honami_t03/v2_sub_child10_honami_t03.model3.json",
+      "aliases": [
+        "幼年望月穗波",
+        "幼年穗波",
+        "童年望月穗波",
+        "童年穗波",
+        "小时候的望月穗波",
+        "小时候的穗波",
+        "小学的穗波"
+      ]
     },
     "v2_sub_child10_ichika": {
       "id": "v2_sub_child10_ichika",
       "characterId": null,
       "kind": "sub",
-      "name": "v2_sub_child10_ichika",
-      "shortName": "v2_sub_child10_ichika",
-      "unit": "联动/特别",
-      "outfitCategory": "特殊",
-      "outfitLabel": "幼年时期",
+      "name": "幼年星乃一歌",
+      "shortName": "幼年一歌",
+      "unit": "Leo/need",
+      "outfitCategory": "童年",
+      "outfitLabel": "小学时期(新版)",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_ichikachild10_t05.model3.json",
-      "cloudPath": "cloud/v2_sub_child10_ichika/sub_ichikachild10_t05/sub_ichikachild10_t05.model3.json"
+      "cloudPath": "cloud/v2_sub_child10_ichika/sub_ichikachild10_t05/sub_ichikachild10_t05.model3.json",
+      "aliases": [
+        "幼年星乃一歌",
+        "幼年一歌",
+        "童年星乃一歌",
+        "童年一歌",
+        "小时候的星乃一歌",
+        "小时候的一歌",
+        "小学的一歌"
+      ]
     },
     "v2_sub_child10_saki": {
       "id": "v2_sub_child10_saki",
       "characterId": null,
       "kind": "sub",
-      "name": "v2_sub_child10_saki",
-      "shortName": "v2_sub_child10_saki",
-      "unit": "联动/特别",
-      "outfitCategory": "特殊",
-      "outfitLabel": "幼年时期",
+      "name": "幼年天马咲希",
+      "shortName": "幼年咲希",
+      "unit": "Leo/need",
+      "outfitCategory": "童年",
+      "outfitLabel": "小学时期(新版)",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "v2_sub_child10_saki_t04.model3.json",
-      "cloudPath": "cloud/v2_sub_child10_saki/v2_sub_child10_saki_t04/v2_sub_child10_saki_t04.model3.json"
+      "cloudPath": "cloud/v2_sub_child10_saki/v2_sub_child10_saki_t04/v2_sub_child10_saki_t04.model3.json",
+      "aliases": [
+        "幼年天马咲希",
+        "幼年咲希",
+        "童年天马咲希",
+        "童年咲希",
+        "小时候的天马咲希",
+        "小时候的咲希",
+        "小学的咲希"
+      ]
     },
     "v2_sub_child10_shiho": {
       "id": "v2_sub_child10_shiho",
       "characterId": null,
       "kind": "sub",
-      "name": "v2_sub_child10_shiho",
-      "shortName": "v2_sub_child10_shiho",
-      "unit": "联动/特别",
-      "outfitCategory": "特殊",
-      "outfitLabel": "幼年时期",
+      "name": "幼年日野森志步",
+      "shortName": "幼年志步",
+      "unit": "Leo/need",
+      "outfitCategory": "童年",
+      "outfitLabel": "小学时期(新版)",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "v2_sub_child10_shiho_t05.model3.json",
-      "cloudPath": "cloud/v2_sub_child10_shiho/v2_sub_child10_shiho_t05/v2_sub_child10_shiho_t05.model3.json"
+      "cloudPath": "cloud/v2_sub_child10_shiho/v2_sub_child10_shiho_t05/v2_sub_child10_shiho_t05.model3.json",
+      "aliases": [
+        "幼年日野森志步",
+        "幼年志步",
+        "童年日野森志步",
+        "童年志步",
+        "小时候的日野森志步",
+        "小时候的志步",
+        "小学的志步"
+      ]
     },
     "v2_sub_child_airi": {
       "id": "v2_sub_child_airi",
       "characterId": null,
       "kind": "sub",
-      "name": "v2_sub_child_airi",
-      "shortName": "v2_sub_child_airi",
-      "unit": "联动/特别",
-      "outfitCategory": "特殊",
-      "outfitLabel": "幼年时期",
+      "name": "幼年桃井爱莉",
+      "shortName": "幼年爱莉",
+      "unit": "MORE MORE JUMP!",
+      "outfitCategory": "童年",
+      "outfitLabel": "幼年时期(新版)",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "v2_sub_airichild02_t03.model3.json",
-      "cloudPath": "cloud/v2_sub_child_airi/v2_sub_airichild02_t03/v2_sub_airichild02_t03.model3.json"
+      "cloudPath": "cloud/v2_sub_child_airi/v2_sub_airichild02_t03/v2_sub_airichild02_t03.model3.json",
+      "aliases": [
+        "幼年桃井爱莉",
+        "幼年爱莉",
+        "童年桃井爱莉",
+        "童年爱莉",
+        "小时候的桃井爱莉",
+        "小时候的爱莉",
+        "小爱莉"
+      ]
     },
     "v2_sub_child_akito": {
       "id": "v2_sub_child_akito",
       "characterId": null,
       "kind": "sub",
-      "name": "v2_sub_child_akito",
-      "shortName": "v2_sub_child_akito",
-      "unit": "联动/特别",
-      "outfitCategory": "特殊",
-      "outfitLabel": "幼年时期",
+      "name": "幼年东云彰人",
+      "shortName": "幼年彰人",
+      "unit": "Vivid BAD SQUAD",
+      "outfitCategory": "童年",
+      "outfitLabel": "幼年时期(新版)",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_akitochild03_t02.model3.json",
-      "cloudPath": "cloud/v2_sub_child_akito/sub_akitochild03_t02/sub_akitochild03_t02.model3.json"
+      "cloudPath": "cloud/v2_sub_child_akito/sub_akitochild03_t02/sub_akitochild03_t02.model3.json",
+      "aliases": [
+        "幼年东云彰人",
+        "幼年彰人",
+        "童年东云彰人",
+        "童年彰人",
+        "小时候的东云彰人",
+        "小时候的彰人",
+        "小彰人"
+      ]
     },
     "v2_sub_child_emu": {
       "id": "v2_sub_child_emu",
       "characterId": null,
       "kind": "sub",
-      "name": "v2_sub_child_emu",
-      "shortName": "v2_sub_child_emu",
-      "unit": "联动/特别",
-      "outfitCategory": "特殊",
-      "outfitLabel": "幼年时期",
+      "name": "幼年凤笑梦",
+      "shortName": "幼年笑梦",
+      "unit": "Wonderlands×Showtime",
+      "outfitCategory": "童年",
+      "outfitLabel": "幼年时期(新版)",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_emuchild02_t07.model3.json",
-      "cloudPath": "cloud/v2_sub_child_emu/sub_emuchild02_t07/sub_emuchild02_t07.model3.json"
+      "cloudPath": "cloud/v2_sub_child_emu/sub_emuchild02_t07/sub_emuchild02_t07.model3.json",
+      "aliases": [
+        "幼年凤笑梦",
+        "幼年笑梦",
+        "童年凤笑梦",
+        "童年笑梦",
+        "小时候的凤笑梦",
+        "小时候的笑梦",
+        "小笑梦"
+      ]
     },
     "v2_sub_child_ena": {
       "id": "v2_sub_child_ena",
       "characterId": null,
       "kind": "sub",
-      "name": "v2_sub_child_ena",
-      "shortName": "v2_sub_child_ena",
-      "unit": "联动/特别",
-      "outfitCategory": "特殊",
-      "outfitLabel": "幼年时期",
+      "name": "幼年东云绘名",
+      "shortName": "幼年绘名",
+      "unit": "25时，Nightcord de.",
+      "outfitCategory": "童年",
+      "outfitLabel": "幼年时期(新版)",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_enachild_t03.model3.json",
-      "cloudPath": "cloud/v2_sub_child_ena/sub_enachild_t03/sub_enachild_t03.model3.json"
+      "cloudPath": "cloud/v2_sub_child_ena/sub_enachild_t03/sub_enachild_t03.model3.json",
+      "aliases": [
+        "幼年东云绘名",
+        "幼年绘名",
+        "童年东云绘名",
+        "童年绘名",
+        "小时候的东云绘名",
+        "小时候的绘名",
+        "小绘名"
+      ]
     },
     "v2_sub_child_honami": {
       "id": "v2_sub_child_honami",
       "characterId": null,
       "kind": "sub",
-      "name": "v2_sub_child_honami",
-      "shortName": "v2_sub_child_honami",
-      "unit": "联动/特别",
-      "outfitCategory": "特殊",
-      "outfitLabel": "幼年时期",
+      "name": "幼年望月穗波",
+      "shortName": "幼年穗波",
+      "unit": "Leo/need",
+      "outfitCategory": "童年",
+      "outfitLabel": "幼年时期(新版)",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_honamichild02_t09.model3.json",
-      "cloudPath": "cloud/v2_sub_child_honami/sub_honamichild02_t09/sub_honamichild02_t09.model3.json"
+      "cloudPath": "cloud/v2_sub_child_honami/sub_honamichild02_t09/sub_honamichild02_t09.model3.json",
+      "aliases": [
+        "幼年望月穗波",
+        "幼年穗波",
+        "童年望月穗波",
+        "童年穗波",
+        "小时候的望月穗波",
+        "小时候的穗波",
+        "小穗波"
+      ]
     },
     "v2_sub_child_ichika": {
       "id": "v2_sub_child_ichika",
       "characterId": null,
       "kind": "sub",
-      "name": "v2_sub_child_ichika",
-      "shortName": "v2_sub_child_ichika",
-      "unit": "联动/特别",
-      "outfitCategory": "特殊",
-      "outfitLabel": "幼年时期",
+      "name": "幼年星乃一歌",
+      "shortName": "幼年一歌",
+      "unit": "Leo/need",
+      "outfitCategory": "童年",
+      "outfitLabel": "幼年时期(新版)",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_ichikachild02_t02.model3.json",
-      "cloudPath": "cloud/v2_sub_child_ichika/sub_ichikachild02_t02/sub_ichikachild02_t02.model3.json"
+      "cloudPath": "cloud/v2_sub_child_ichika/sub_ichikachild02_t02/sub_ichikachild02_t02.model3.json",
+      "aliases": [
+        "幼年星乃一歌",
+        "幼年一歌",
+        "童年星乃一歌",
+        "童年一歌",
+        "小时候的星乃一歌",
+        "小时候的一歌",
+        "小一歌"
+      ]
     },
     "v2_sub_child_mafuyu": {
       "id": "v2_sub_child_mafuyu",
       "characterId": null,
       "kind": "sub",
-      "name": "v2_sub_child_mafuyu",
-      "shortName": "v2_sub_child_mafuyu",
-      "unit": "联动/特别",
-      "outfitCategory": "特殊",
-      "outfitLabel": "幼年时期",
+      "name": "幼年朝比奈真冬",
+      "shortName": "幼年真冬",
+      "unit": "25时，Nightcord de.",
+      "outfitCategory": "童年",
+      "outfitLabel": "幼年时期(新版)",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_mafuyuchild02_t06.model3.json",
-      "cloudPath": "cloud/v2_sub_child_mafuyu/sub_mafuyuchild02_t06/sub_mafuyuchild02_t06.model3.json"
+      "cloudPath": "cloud/v2_sub_child_mafuyu/sub_mafuyuchild02_t06/sub_mafuyuchild02_t06.model3.json",
+      "aliases": [
+        "幼年朝比奈真冬",
+        "幼年真冬",
+        "童年朝比奈真冬",
+        "童年真冬",
+        "小时候的朝比奈真冬",
+        "小时候的真冬",
+        "小真冬"
+      ]
     },
     "v2_sub_child_minori": {
       "id": "v2_sub_child_minori",
       "characterId": null,
       "kind": "sub",
-      "name": "v2_sub_child_minori",
-      "shortName": "v2_sub_child_minori",
-      "unit": "联动/特别",
-      "outfitCategory": "特殊",
-      "outfitLabel": "幼年时期",
+      "name": "幼年花里实乃理",
+      "shortName": "幼年实乃理",
+      "unit": "MORE MORE JUMP!",
+      "outfitCategory": "童年",
+      "outfitLabel": "幼年时期(新版)",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_minorichild_t04.model3.json",
-      "cloudPath": "cloud/v2_sub_child_minori/sub_minorichild_t04/sub_minorichild_t04.model3.json"
+      "cloudPath": "cloud/v2_sub_child_minori/sub_minorichild_t04/sub_minorichild_t04.model3.json",
+      "aliases": [
+        "幼年花里实乃理",
+        "幼年实乃理",
+        "童年花里实乃理",
+        "童年实乃理",
+        "小时候的花里实乃理",
+        "小时候的实乃理",
+        "小实乃理"
+      ]
     },
     "v2_sub_child_saki": {
       "id": "v2_sub_child_saki",
       "characterId": null,
       "kind": "sub",
-      "name": "v2_sub_child_saki",
-      "shortName": "v2_sub_child_saki",
-      "unit": "联动/特别",
-      "outfitCategory": "特殊",
-      "outfitLabel": "幼年时期",
+      "name": "幼年天马咲希",
+      "shortName": "幼年咲希",
+      "unit": "Leo/need",
+      "outfitCategory": "童年",
+      "outfitLabel": "幼年时期(新版)",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_sakichild02_t09.model3.json",
-      "cloudPath": "cloud/v2_sub_child_saki/sub_sakichild02_t09/sub_sakichild02_t09.model3.json"
+      "cloudPath": "cloud/v2_sub_child_saki/sub_sakichild02_t09/sub_sakichild02_t09.model3.json",
+      "aliases": [
+        "幼年天马咲希",
+        "幼年咲希",
+        "童年天马咲希",
+        "童年咲希",
+        "小时候的天马咲希",
+        "小时候的咲希",
+        "小咲希"
+      ]
     },
     "v2_sub_child_shizuku": {
       "id": "v2_sub_child_shizuku",
       "characterId": null,
       "kind": "sub",
-      "name": "v2_sub_child_shizuku",
-      "shortName": "v2_sub_child_shizuku",
-      "unit": "联动/特别",
-      "outfitCategory": "特殊",
-      "outfitLabel": "幼年时期",
+      "name": "幼年日野森雫",
+      "shortName": "幼年雫",
+      "unit": "MORE MORE JUMP!",
+      "outfitCategory": "童年",
+      "outfitLabel": "幼年时期(新版)",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "v2_sub_child10_shizuku_t04.model3.json",
-      "cloudPath": "cloud/v2_sub_child_shizuku/v2_sub_child10_shizuku_t04/v2_sub_child10_shizuku_t04.model3.json"
+      "cloudPath": "cloud/v2_sub_child_shizuku/v2_sub_child10_shizuku_t04/v2_sub_child10_shizuku_t04.model3.json",
+      "aliases": [
+        "幼年日野森雫",
+        "幼年雫",
+        "童年日野森雫",
+        "童年雫",
+        "小时候的日野森雫",
+        "小时候的雫",
+        "小雫"
+      ]
     },
     "v2_sub_child_touya": {
       "id": "v2_sub_child_touya",
       "characterId": null,
       "kind": "sub",
-      "name": "v2_sub_child_touya",
-      "shortName": "v2_sub_child_touya",
-      "unit": "联动/特别",
-      "outfitCategory": "特殊",
-      "outfitLabel": "幼年时期",
+      "name": "幼年青柳冬弥",
+      "shortName": "幼年冬弥",
+      "unit": "Vivid BAD SQUAD",
+      "outfitCategory": "童年",
+      "outfitLabel": "幼年时期(新版)",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_touyachild_t05.model3.json",
-      "cloudPath": "cloud/v2_sub_child_touya/sub_touyachild_t05/sub_touyachild_t05.model3.json"
+      "cloudPath": "cloud/v2_sub_child_touya/sub_touyachild_t05/sub_touyachild_t05.model3.json",
+      "aliases": [
+        "幼年青柳冬弥",
+        "幼年冬弥",
+        "童年青柳冬弥",
+        "童年冬弥",
+        "小时候的青柳冬弥",
+        "小时候的冬弥",
+        "小冬弥"
+      ]
     },
     "v2_sub_egg_01_mametchi": {
       "id": "v2_sub_egg_01_mametchi",
@@ -7874,85 +8538,115 @@
       "id": "v2_sub_kanadechild02",
       "characterId": null,
       "kind": "sub",
-      "name": "v2_sub_kanadechild02",
-      "shortName": "v2_sub_kanadechild02",
-      "unit": "联动/特别",
-      "outfitCategory": "特殊",
-      "outfitLabel": "幼年时期",
+      "name": "幼年宵崎奏",
+      "shortName": "幼年奏",
+      "unit": "25时，Nightcord de.",
+      "outfitCategory": "童年",
+      "outfitLabel": "幼年时期(新版)",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "v2_sub_kanadechild02_t04.model3.json",
-      "cloudPath": "cloud/v2_sub_kanadechild02/v2_sub_kanadechild02_t04/v2_sub_kanadechild02_t04.model3.json"
+      "cloudPath": "cloud/v2_sub_kanadechild02/v2_sub_kanadechild02_t04/v2_sub_kanadechild02_t04.model3.json",
+      "aliases": [
+        "幼年宵崎奏",
+        "幼年奏",
+        "童年宵崎奏",
+        "童年奏",
+        "小时候的宵崎奏",
+        "小时候的奏",
+        "小奏"
+      ]
     },
     "v2_sub_mikurobo": {
       "id": "v2_sub_mikurobo",
       "characterId": null,
       "kind": "sub",
-      "name": "v2_sub_mikurobo",
-      "shortName": "v2_sub_mikurobo",
-      "unit": "联动/特别",
+      "name": "初音机器人",
+      "shortName": "初音机器人",
+      "unit": "虚拟歌手",
       "outfitCategory": "活动",
-      "outfitLabel": "特别服装(sub_mikurobo)",
+      "outfitLabel": "机械造型初音(新版)",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_mikudayo_robot_t01.model3.json",
-      "cloudPath": "cloud/v2_sub_mikurobo/sub_mikudayo_robot_t01/sub_mikudayo_robot_t01.model3.json"
+      "cloudPath": "cloud/v2_sub_mikurobo/sub_mikudayo_robot_t01/sub_mikudayo_robot_t01.model3.json",
+      "aliases": [
+        "初音机器人",
+        "ミクロボ"
+      ]
     },
     "v2_sub_nenedayo": {
       "id": "v2_sub_nenedayo",
       "characterId": null,
       "kind": "sub",
-      "name": "v2_sub_nenedayo",
-      "shortName": "v2_sub_nenedayo",
-      "unit": "联动/特别",
+      "name": "宁宁号",
+      "shortName": "宁宁号",
+      "unit": "Wonderlands×Showtime",
       "outfitCategory": "活动",
-      "outfitLabel": "特别服装(sub_nenedayo)",
+      "outfitLabel": "草薙宁宁的演出机器人(新版)",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "sub_nenedayo_unit2_t03.model3.json",
-      "cloudPath": "cloud/v2_sub_nenedayo/sub_nenedayo_unit2_t03/sub_nenedayo_unit2_t03.model3.json"
+      "cloudPath": "cloud/v2_sub_nenedayo/sub_nenedayo_unit2_t03/sub_nenedayo_unit2_t03.model3.json",
+      "aliases": [
+        "宁宁号",
+        "NeneRobo",
+        "ネネロボ"
+      ]
     },
     "v2_sub_rivalidol_akari": {
       "id": "v2_sub_rivalidol_akari",
       "characterId": null,
       "kind": "sub",
-      "name": "v2_sub_rivalidol_akari",
-      "shortName": "v2_sub_rivalidol_akari",
-      "unit": "联动/特别",
+      "name": "明里",
+      "shortName": "明里",
+      "unit": "MORE MORE JUMP!",
       "outfitCategory": "活动",
-      "outfitLabel": "特别服装(sub_rivalidol_akari)",
+      "outfitLabel": "对手偶像明里",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "v2_sub_rivalidol_akari_t07.model3.json",
-      "cloudPath": "cloud/v2_sub_rivalidol_akari/v2_sub_rivalidol_akari_t07/v2_sub_rivalidol_akari_t07.model3.json"
+      "cloudPath": "cloud/v2_sub_rivalidol_akari/v2_sub_rivalidol_akari_t07/v2_sub_rivalidol_akari_t07.model3.json",
+      "aliases": [
+        "明里",
+        "akari"
+      ]
     },
     "v2_sub_rivalidol_chiharu": {
       "id": "v2_sub_rivalidol_chiharu",
       "characterId": null,
       "kind": "sub",
-      "name": "v2_sub_rivalidol_chiharu",
-      "shortName": "v2_sub_rivalidol_chiharu",
-      "unit": "联动/特别",
+      "name": "千春",
+      "shortName": "千春",
+      "unit": "MORE MORE JUMP!",
       "outfitCategory": "活动",
-      "outfitLabel": "特别服装(sub_rivalidol_chiharu)",
+      "outfitLabel": "对手偶像千春",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "v2_sub_rivalidol_chiharu_t08.model3.json",
-      "cloudPath": "cloud/v2_sub_rivalidol_chiharu/v2_sub_rivalidol_chiharu_t08/v2_sub_rivalidol_chiharu_t08.model3.json"
+      "cloudPath": "cloud/v2_sub_rivalidol_chiharu/v2_sub_rivalidol_chiharu_t08/v2_sub_rivalidol_chiharu_t08.model3.json",
+      "aliases": [
+        "千春",
+        "chiharu"
+      ]
     },
     "v2_sub_rivalidol_yu": {
       "id": "v2_sub_rivalidol_yu",
       "characterId": null,
       "kind": "sub",
-      "name": "v2_sub_rivalidol_yu",
-      "shortName": "v2_sub_rivalidol_yu",
-      "unit": "联动/特别",
+      "name": "悠",
+      "shortName": "悠",
+      "unit": "MORE MORE JUMP!",
       "outfitCategory": "活动",
-      "outfitLabel": "特别服装(sub_rivalidol_yu)",
+      "outfitLabel": "对手偶像悠",
       "isDefault": false,
       "isSubCharacter": true,
       "model3Path": "v2_sub_rivalidol_yu_t07.model3.json",
-      "cloudPath": "cloud/v2_sub_rivalidol_yu/v2_sub_rivalidol_yu_t07/v2_sub_rivalidol_yu_t07.model3.json"
+      "cloudPath": "cloud/v2_sub_rivalidol_yu/v2_sub_rivalidol_yu_t07/v2_sub_rivalidol_yu_t07.model3.json",
+      "aliases": [
+        "悠",
+        "yu"
+      ]
     },
     "v2_sub_sanrio_cinnamoroll": {
       "id": "v2_sub_sanrio_cinnamoroll",

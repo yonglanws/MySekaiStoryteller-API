@@ -541,10 +541,48 @@ export async function executeResearchTool(
         : 12
     const result: Record<string, unknown> = {}
 
+    if (wantsAll || kindSet.has('model')) {
+      const modelMap = new Map<number, Record<string, unknown>>()
+      const perQueryLimit = Math.max(4, Math.ceil(limit / Math.max(1, queryList.length)))
+      for (const qRaw of queryList) {
+        const q = qRaw.toLowerCase()
+        const qNoDe = q.replace(/的/g, '')
+        const hits = view.models.filter((m) => {
+          if (!q) return Boolean(m.isDefault !== false)
+          const hay =
+            `${m.cloudId ?? ''} ${m.name} ${m.shortName ?? ''} ${(m.aliases ?? []).join(' ')} ${m.unit ?? ''} ${m.outfitCategory ?? ''} ${m.outfitLabel ?? ''}`.toLowerCase()
+          const hayNoDe = hay.replace(/的/g, '')
+          return hay.includes(q) || (qNoDe.length >= 2 && hayNoDe.includes(qNoDe))
+        })
+        for (const m of hits.slice(0, perQueryLimit)) {
+          if (!modelMap.has(m.id)) {
+            modelMap.set(m.id, {
+              modelId: m.id,
+              cloudId: m.cloudId,
+              name: m.name,
+              shortName: m.shortName,
+              unit: m.unit,
+              outfitCategory: m.outfitCategory,
+              outfitLabel: m.outfitLabel,
+              isSubCharacter: Boolean(m.isSubCharacter),
+              ...(m.aliases?.length ? { aliases: m.aliases } : {})
+            })
+          }
+        }
+      }
+      result.models = [...modelMap.values()].slice(0, limit)
+    }
     if (wantsAll || kindSet.has('background')) {
       const bgMap = new Map<string, Record<string, unknown>>()
-      for (const q of queryList) {
-        for (const b of view.imagePromptChoices(limit, q)) {
+      const perQueryLists = queryList.map((q) => view.imagePromptChoices(Math.max(4, Math.ceil(limit / Math.max(1, queryList.length)) + 2), q))
+      // 轮转合并多组关键词结果，防止首个 query 填满 limit 饿死后续 query
+      let idx = 0
+      while (bgMap.size < limit) {
+        let progressed = false
+        for (const list of perQueryLists) {
+          const b = list[idx]
+          if (!b) continue
+          progressed = true
           if (!bgMap.has(b.file)) {
             bgMap.set(b.file, {
               file: b.file,
@@ -554,7 +592,10 @@ export async function executeResearchTool(
               description: b.description
             })
           }
+          if (bgMap.size >= limit) break
         }
+        if (!progressed) break
+        idx += 1
       }
       result.backgrounds = [...bgMap.values()].slice(0, limit)
     }

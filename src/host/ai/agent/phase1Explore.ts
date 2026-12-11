@@ -131,19 +131,38 @@ export async function runPhase1Exploration(
     throw signal.reason instanceof Error ? signal.reason : new Error('Aborted')
   }
 
-  const castSummary = view
-    .primaryModels()
-    .slice(0, 28)
+  const allPrimary = view.primaryModels()
+  const mainSummary = allPrimary
+    .filter((m) => !m.isSubCharacter)
     .map((m) => `${view.shortName(m)}(modelId=${m.id}${m.unit ? `,${m.unit}` : ''})`)
     .join('、')
+  const sceneNoDe = scene.replace(/的/g, '').toLowerCase()
+  const subCandidates = allPrimary.filter((m) => m.isSubCharacter)
+  const matchedSubs = subCandidates.filter((m) =>
+    [m.name, m.shortName ?? '', ...(m.aliases ?? [])].some((token) => {
+      const clean = token.trim().toLowerCase()
+      const cleanNoDe = clean.replace(/的/g, '')
+      return (clean.length >= 2 && scene.toLowerCase().includes(clean)) || (cleanNoDe.length >= 2 && sceneNoDe.includes(cleanNoDe))
+    })
+  )
+  const notableNamedSubs = subCandidates.filter(
+    (m) => !matchedSubs.includes(m) && m.name !== m.cloudId && !/child|联动|egg|sanrio/i.test(m.cloudId ?? '')
+  )
+  const subShown = [...matchedSubs, ...notableNamedSubs.slice(0, 14)]
+  const subSummary =
+    subShown.length > 0
+      ? `\n可选已知配角/NPC（完整配角/童年/联动模型可用 search_assets kind="model" 检索）：${subShown
+          .map((m) => `${m.name}(modelId=${m.id}${m.aliases?.length ? `,别名:${m.aliases.slice(0, 2).join('/')}` : ''})`)
+          .join('、')}`
+      : ''
   const maxTurns = Math.min(4, Math.max(2, options.maxToolTurns ?? 4))
 
   const baseSystemPrompt = [
     '你是 Project SEKAI 剧情前期调研 Agent（hybrid 探索阶段 / 统一只读资料核实，不写台词正文，不写 Live2D 片段）。',
-    '请在 1~3 轮内调用 lookup_character、search_official_corpus（含 mode:"search"、"expand" 与 "list_stories"）和 search_assets（核实云端服装/背景/BGM/SE），最后用简洁 JSON 总结研究简报：',
+    '请在 1~3 轮内调用 lookup_character、search_official_corpus（含 mode:"search"、"expand" 与 "list_stories"）和 search_assets（核实云端模型/服装/背景/BGM/SE），最后用简洁 JSON 总结研究简报：',
     '{"researchBrief":"角色记忆、关系边界、官方事件与云端素材核实结论","recommendedAssets":{"background":"...","bgm":"...","outfits":{...}},"optionalPlan":{可选 cast/scenes/understanding}}'
   ].join('\n')
-  const userContent = `场景要求：${scene}\n可选角色摘要：${castSummary}\n请核实出场角色记忆与人设边界、近期官方事件与精确云端素材 ID，输出研究简报 JSON。`
+  const userContent = `场景要求：${scene}\n可选主角摘要：${mainSummary}${subSummary}\n请核实出场角色记忆与人设边界、近期官方事件与精确云端素材 ID（含背景 file 与时段），输出研究简报 JSON。`
 
   const tryParseExploreBrief = (rawContent: string): void => {
     try {
@@ -154,6 +173,27 @@ export async function runPhase1Exploration(
         synthesizedBrief = rec.researchBrief.trim()
       } else if (typeof rec.summary === 'string' && rec.summary.trim()) {
         synthesizedBrief = rec.summary.trim()
+      }
+      if (rec.recommendedAssets && typeof rec.recommendedAssets === 'object' && !Array.isArray(rec.recommendedAssets)) {
+        const ra = rec.recommendedAssets as Record<string, unknown>
+        const assetBits: string[] = []
+        if (typeof ra.background === 'string' && ra.background.trim()) {
+          assetBits.push(`推荐背景=${ra.background.trim()}`)
+        }
+        if (typeof ra.bgm === 'string' && ra.bgm.trim()) {
+          assetBits.push(`推荐BGM=${ra.bgm.trim()}`)
+        }
+        if (ra.outfits && typeof ra.outfits === 'object' && !Array.isArray(ra.outfits)) {
+          const outfitPairs = Object.entries(ra.outfits as Record<string, unknown>)
+            .map(([k, v]) => `${k}:${String(v ?? '')}`)
+            .filter(Boolean)
+          if (outfitPairs.length > 0) assetBits.push(`推荐服装=${outfitPairs.join('、')}`)
+        }
+        if (assetBits.length > 0) {
+          synthesizedBrief = [synthesizedBrief, `【调研核实素材】${assetBits.join(' | ')}`]
+            .filter(Boolean)
+            .join('\n')
+        }
       }
       const planCandidate = rec.optionalPlan ?? rec.plan ?? (Array.isArray(rec.cast) ? rec : null)
       if (planCandidate && typeof planCandidate === 'object') {
@@ -190,15 +230,31 @@ export async function runPhase1Exploration(
         if (names.length > 0) findings.push(`核实角色：${names.join('、')}`)
       } else if (toolName === 'search_assets') {
         const bgs = Array.isArray(parsed.backgrounds)
-          ? parsed.backgrounds
-              .slice(0, 3)
-              .map((b) => String((b as Record<string, unknown>).name ?? ''))
+          ? parsed.backgrounds.slice(0, 4).map((b) => {
+              const r = b as Record<string, unknown>
+              const meta = [r.file, r.timeOfDay, r.indoor].filter(Boolean).join(',')
+              return `${String(r.name ?? '')}(${meta})`
+            })
           : []
         const bgms = Array.isArray(parsed.bgm)
-          ? parsed.bgm.slice(0, 3).map((b) => String((b as Record<string, unknown>).name ?? ''))
+          ? parsed.bgm.slice(0, 3).map((b) => {
+              const r = b as Record<string, unknown>
+              return `${String(r.name ?? '')}(${String(r.file ?? '')})`
+            })
           : []
-        if (bgs.length > 0 || bgms.length > 0) {
-          findings.push(`核实云端素材：背景[${bgs.join('/')}] BGM[${bgms.join('/')}]`)
+        const modelsFound = Array.isArray(parsed.models)
+          ? parsed.models.slice(0, 4).map((m) => {
+              const r = m as Record<string, unknown>
+              return `${String(r.name ?? '')}(modelId=${String(r.modelId ?? '')})`
+            })
+          : []
+        if (bgs.length > 0 || bgms.length > 0 || modelsFound.length > 0) {
+          const parts = [
+            modelsFound.length > 0 ? `模型[${modelsFound.join('/')}]` : '',
+            bgs.length > 0 ? `背景[${bgs.join('；')}]` : '',
+            bgms.length > 0 ? `BGM[${bgms.join('/')}]` : ''
+          ].filter(Boolean)
+          findings.push(`核实云端素材：${parts.join(' ')}`)
         }
       } else if (toolName === 'search_official_corpus') {
         const stories = Array.isArray(parsed.availableStories)

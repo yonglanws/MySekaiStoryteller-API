@@ -546,24 +546,44 @@ export function findModel(
   if (!q) return null
   const primary = view.primaryModels()
   const searchPool = [...primary, ...view.models.filter((m) => !primary.includes(m))]
-  const matched =
-    searchPool.find(
-      (m) =>
-        m.name.toLowerCase() === q ||
-        (m.shortName ?? '').toLowerCase() === q ||
-        (m.cloudId ?? '').toLowerCase() === q
-    ) ??
-    searchPool.find(
-      (m) =>
-        m.name.toLowerCase().includes(q) || (m.shortName && q.includes(m.shortName.toLowerCase()))
-    ) ??
-    null
+  const namesOf = (m: CatalogModel): string[] =>
+    [m.name, m.shortName ?? '', m.cloudId ?? '', ...(m.aliases ?? [])]
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean)
+
+  // 1. 精确匹配（含 aliases，如「真冬的母亲」「瑞希姐姐」「东云慎英」）
+  let matched = searchPool.find((m) => namesOf(m).some((n) => n === q)) ?? null
+
+  // 2. 模糊匹配：按命中词长度降序 + sub/亲属词优先，禁止「真冬的母亲」被「真冬」劫持
+  if (!matched) {
+    const qNoDe = q.replace(/的/g, '')
+    const kinshipQuery = /(?:母|妈|父|爸|姐|妹|兄|弟|哥|老师|老板|店长|幼年|童年|小时候|爷爷|祖父|奶奶|奶奶)/.test(q)
+    let bestScore = -1
+    for (const m of searchPool) {
+      for (const n of namesOf(m)) {
+        const nNoDe = n.replace(/的/g, '')
+        if (!(n.includes(q) || q.includes(n) || (nNoDe.length >= 2 && (nNoDe.includes(qNoDe) || qNoDe.includes(nNoDe))))) {
+          continue
+        }
+        // 查询含亲属/老师/童年词但当前候选是主角色（!isSubCharacter），大幅降权以免劫持
+        if (kinshipQuery && !m.isSubCharacter && q.length > n.length) {
+          continue
+        }
+        const exactBonus = nNoDe === qNoDe ? 100 : 0
+        const subBonus = m.isSubCharacter && kinshipQuery ? 20 : 0
+        const lenScore = Math.min(n.length, q.length) * 4 + (n.includes(q) ? 5 : 0)
+        const score = exactBonus + subBonus + lenScore
+        if (score > bestScore) {
+          bestScore = score
+          matched = m
+        }
+      }
+    }
+  }
   if (!matched) return null
+  const matchedNames = new Set(namesOf(matched))
   const charOutfitSignal =
-    typeof character === 'string' &&
-    character.trim() &&
-    character.trim().toLowerCase() !== matched.name.toLowerCase() &&
-    character.trim().toLowerCase() !== (matched.shortName ?? '').toLowerCase()
+    typeof character === 'string' && character.trim() && !matchedNames.has(q)
       ? character.trim()
       : ''
   const outfitHint = [options.unitHint, charOutfitSignal, options.contextText]

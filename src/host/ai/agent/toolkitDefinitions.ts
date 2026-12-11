@@ -166,14 +166,14 @@ export const STORY_AGENT_TOOL_DEFINITIONS: LlmToolDefinition[] = [
         properties: {
           kind: {
             type: 'string',
-            enum: ['background', 'bgm', 'se', 'effect', 'outfit', 'all'],
+            enum: ['model', 'background', 'bgm', 'se', 'effect', 'outfit', 'all'],
             description: '单个资源类别（批量查询时优先用 kinds）'
           },
           kinds: {
             type: 'array',
             items: {
               type: 'string',
-              enum: ['background', 'bgm', 'se', 'effect', 'outfit', 'all']
+              enum: ['model', 'background', 'bgm', 'se', 'effect', 'outfit', 'all']
             },
             description: '推荐：一次批量查询多个类别，如 ["background","bgm","se"]'
           },

@@ -60,126 +60,585 @@ const NOTABLE_SUB_MAP = {
     name: '宁宁号',
     shortName: '宁宁号',
     unit: 'Wonderlands×Showtime',
-    role: '草薙宁宁的演出机器人'
+    role: '草薙宁宁的演出机器人',
+    aliases: ['宁宁号', 'NeneRobo', 'ネネロボ']
+  },
+  v2_sub_nenedayo: {
+    name: '宁宁号',
+    shortName: '宁宁号',
+    unit: 'Wonderlands×Showtime',
+    role: '草薙宁宁的演出机器人(新版)',
+    aliases: ['宁宁号', 'NeneRobo', 'ネネロボ']
   },
   sub_mikudayo: {
     name: '初音打油',
     shortName: '初音打油',
     unit: '虚拟歌手',
-    role: '吉祥物造型初音'
+    role: '吉祥物造型初音',
+    aliases: ['初音打油', 'ミクダヨー']
   },
   sub_mikudayoteacher: {
     name: '初音打油老师',
     shortName: '打油老师',
     unit: '虚拟歌手',
-    role: '愚人节老师造型'
+    role: '愚人节老师造型',
+    aliases: ['打油老师', '初音打油老师', '初音老师']
   },
   sub_mikurobo: {
     name: '初音机器人',
     shortName: '初音机器人',
     unit: '虚拟歌手',
-    role: '机械造型初音'
+    role: '机械造型初音',
+    aliases: ['初音机器人', 'ミクロボ']
+  },
+  v2_sub_mikurobo: {
+    name: '初音机器人',
+    shortName: '初音机器人',
+    unit: '虚拟歌手',
+    role: '机械造型初音(新版)',
+    aliases: ['初音机器人', 'ミクロボ']
   },
   sub_tsukasadoll: {
     name: '司人偶',
     shortName: '司人偶',
     unit: 'Wonderlands×Showtime',
-    role: '天马司人偶'
+    role: '天马司人偶',
+    aliases: ['司人偶', '天马司人偶']
   },
   sub_wondermascot: {
     name: '奇幻乐园吉祥物',
     shortName: '乐园吉祥物',
     unit: 'Wonderlands×Showtime',
-    role: '奇幻乐园吉祥物'
+    role: '奇幻乐园吉祥物',
+    aliases: ['乐园吉祥物', 'フェニくん']
   },
   sub_anfather: {
     name: '白石谦',
     shortName: '谦',
     unit: 'Vivid BAD SQUAD',
-    role: '白石杏的父亲 / WEEKEND GARAGE 店长'
+    role: '白石杏的父亲 / WEEKEND GARAGE 店长',
+    aliases: ['白石谦', '谦', '杏的爸爸', '杏爸爸', '店长']
+  },
+  sub_anfatheryoung: {
+    name: '白石谦',
+    shortName: '谦',
+    unit: 'Vivid BAD SQUAD',
+    role: '年轻时期的白石谦',
+    aliases: ['年轻白石谦', '年轻的谦', '白石谦']
   },
   sub_arata: {
     name: '远野新',
     shortName: '新',
     unit: 'Vivid BAD SQUAD',
-    role: 'VBS 街头实力派歌者'
+    role: 'VBS 街头实力派歌者',
+    aliases: ['远野新', '新', 'arata']
+  },
+  sub_arata02: {
+    name: '远野新',
+    shortName: '新',
+    unit: 'Vivid BAD SQUAD',
+    role: '远野新（常服/新造型）',
+    aliases: ['远野新', '新', 'arata']
   },
   sub_nagi: {
-    name: '小豆泽/白石前辈 凪',
+    name: '古泷凪',
     shortName: '凪',
     unit: 'Vivid BAD SQUAD',
-    role: '白石谦昔日搭档'
+    role: '白石谦昔日搭档',
+    aliases: ['古泷凪', '凪', '凪姐', 'nagi']
+  },
+  sub_nagiyoung: {
+    name: '古泷凪',
+    shortName: '凪',
+    unit: 'Vivid BAD SQUAD',
+    role: '年轻时期的古泷凪',
+    aliases: ['年轻古泷凪', '年轻的凪', '古泷凪', '凪']
+  },
+  sub_nagi_patient: {
+    name: '古泷凪',
+    shortName: '凪',
+    unit: 'Vivid BAD SQUAD',
+    role: '病服时期的古泷凪',
+    aliases: ['病服古泷凪', '住院的凪', '古泷凪', '凪']
   },
   sub_partner: {
-    name: '大河（相棒）',
+    name: '大河',
     shortName: '大河',
     unit: 'Vivid BAD SQUAD',
-    role: '传说活动搭档'
+    role: '传说活动搭档（RAD WEEKEND）',
+    aliases: ['大河', '大河（相棒）', '相棒', 'taiga']
+  },
+  sub_partneryoung: {
+    name: '大河',
+    shortName: '大河',
+    unit: 'Vivid BAD SQUAD',
+    role: '年轻时期的大河',
+    aliases: ['年轻大河', '大河']
   },
   sub_mizukisister: {
-    name: '晓山由衣（瑞希姐姐）',
-    shortName: '瑞希姐姐',
+    name: '晓山优希',
+    shortName: '优希',
     unit: '25时，Nightcord de.',
-    role: '晓山瑞希的姐姐'
+    role: '晓山瑞希的姐姐',
+    aliases: ['晓山优希', '优希', '瑞希姐姐', '瑞希的姐姐', '晓山由衣', 'yuuki']
+  },
+  sub_mizukisister_jc: {
+    name: '晓山优希',
+    shortName: '优希',
+    unit: '25时，Nightcord de.',
+    role: '初中时期的晓山优希（瑞希姐姐）',
+    aliases: ['晓山优希', '优希', '瑞希姐姐', '国中优希', '初中优希']
   },
   sub_kanadefather: {
     name: '宵崎父',
     shortName: '奏的父亲',
     unit: '25时，Nightcord de.',
-    role: '宵崎奏的父亲'
+    role: '宵崎奏的父亲',
+    aliases: ['奏的父亲', '奏的爸爸', '奏爸爸', '宵崎父', '宵崎先生']
   },
   sub_kanademother: {
     name: '宵崎母',
     shortName: '奏的母亲',
     unit: '25时，Nightcord de.',
-    role: '宵崎奏的母亲'
+    role: '宵崎奏的母亲',
+    aliases: ['奏的母亲', '奏的妈妈', '奏妈妈', '宵崎母', '宵崎太太', '小奏的妈妈']
   },
   sub_mafuyufather: {
     name: '朝比奈父',
     shortName: '真冬父亲',
     unit: '25时，Nightcord de.',
-    role: '朝比奈真冬的父亲'
+    role: '朝比奈真冬的父亲',
+    aliases: ['真冬的父亲', '真冬的爸爸', '真冬爸爸', '真冬父亲', '朝比奈父']
   },
   sub_mafuyumother: {
     name: '朝比奈母',
     shortName: '真冬母亲',
     unit: '25时，Nightcord de.',
-    role: '朝比奈真冬的母亲'
+    role: '朝比奈真冬的母亲',
+    aliases: ['真冬的母亲', '真冬妈妈', '真冬的妈妈', '真冬母亲', '真冬妈', '朝比奈母', '朝比奈太太']
   },
   sub_shinonomefather: {
-    name: '东云父',
-    shortName: '东云父',
+    name: '东云慎英',
+    shortName: '东云慎英',
     unit: '25时，Nightcord de.',
-    role: '彰人与绘名的父亲'
+    role: '东云彰人与东云绘名的父亲',
+    aliases: ['东云慎英', '慎英', '东云父', '彰人的爸爸', '绘名的爸爸', '彰人爸爸', '绘名爸爸', 'shinei']
   },
   sub_touyafather: {
     name: '青柳春道',
     shortName: '冬弥父亲',
     unit: 'Vivid BAD SQUAD',
-    role: '青柳冬弥的父亲'
+    role: '青柳冬弥的父亲',
+    aliases: ['青柳春道', '春道', '冬弥父亲', '冬弥的父亲', '冬弥爸爸', '冬弥的爸爸']
   },
   sub_otorifather: {
     name: '凤父',
     shortName: '凤父',
     unit: 'Wonderlands×Showtime',
-    role: '凤笑梦的父亲'
+    role: '凤笑梦的父亲',
+    aliases: ['凤父', '笑梦的爸爸', '笑梦爸爸', '笑梦父亲']
   },
   sub_otorisister: {
     name: '凤日向',
     shortName: '笑梦姐姐',
     unit: 'Wonderlands×Showtime',
-    role: '凤笑梦的姐姐'
+    role: '凤笑梦的姐姐',
+    aliases: ['凤日向', '笑梦姐姐', '笑梦的姐姐']
   },
-  sub_iori: { name: '伊织', shortName: '伊织', unit: 'Leo/need', role: '独立乐队主唱' },
-  sub_saku: { name: '三田佐久', shortName: '佐久', unit: 'Leo/need', role: '音乐人前辈' },
-  sub_futaba: { name: '双叶', shortName: '双叶', unit: 'Leo/need', role: '乐队同伴' },
-  sub_arisa: { name: '爱里沙', shortName: '爱里沙', unit: 'MORE MORE JUMP!', role: 'QT 偶像成员' },
+  sub_otoribrother1: {
+    name: '凤晶介',
+    shortName: '晶介',
+    unit: 'Wonderlands×Showtime',
+    role: '凤笑梦的大哥',
+    aliases: ['凤晶介', '晶介', '笑梦大哥', '笑梦的大哥']
+  },
+  sub_otoribrother2: {
+    name: '凤庆介',
+    shortName: '庆介',
+    unit: 'Wonderlands×Showtime',
+    role: '凤笑梦的二哥',
+    aliases: ['凤庆介', '庆介', '笑梦二哥', '笑梦的二哥']
+  },
+  sub_otorirakunosuke: {
+    name: '凤乐之助',
+    shortName: '乐之助',
+    unit: 'Wonderlands×Showtime',
+    role: '凤笑梦的祖父',
+    aliases: ['凤乐之助', '乐之助', '笑梦爷爷', '笑梦祖父', '笑梦的爷爷']
+  },
+  sub_iori: {
+    name: '伊织',
+    shortName: '伊织',
+    unit: 'Leo/need',
+    role: '独立乐队主唱',
+    aliases: ['伊织', 'iori']
+  },
+  sub_saku: {
+    name: '三田佐久',
+    shortName: '佐久',
+    unit: 'Leo/need',
+    role: '音乐人前辈',
+    aliases: ['三田佐久', '佐久', 'saku']
+  },
+  sub_futaba: {
+    name: '双叶',
+    shortName: '双叶',
+    unit: 'Leo/need',
+    role: '乐队同伴',
+    aliases: ['双叶', 'futaba']
+  },
+  sub_arisa: {
+    name: '爱里沙',
+    shortName: '爱里沙',
+    unit: 'MORE MORE JUMP!',
+    role: 'QT 偶像成员',
+    aliases: ['爱里沙', 'arisa']
+  },
+  sub_arisa02: {
+    name: '爱里沙',
+    shortName: '爱里沙',
+    unit: 'MORE MORE JUMP!',
+    role: 'QT 偶像成员（新造型）',
+    aliases: ['爱里沙', 'arisa']
+  },
   sub_mai: { name: '舞', shortName: '舞', unit: 'MORE MORE JUMP!', role: 'ASRUN 时期前辈' },
-  sub_asahi: { name: '朝日', shortName: '朝日', unit: 'Wonderlands×Showtime', role: '剧团演员' },
-  sub_saito: { name: '齐藤', shortName: '齐藤', unit: 'MORE MORE JUMP!', role: '偶像事务所经纪人' },
-  sub_sakaki: { name: '榊', shortName: '榊', unit: 'Wonderlands×Showtime', role: '剧团相关人物' },
-  sub_yuina: { name: '唯奈', shortName: '唯奈', unit: 'Vivid BAD SQUAD', role: '剧情配角' },
-  sub_riho: { name: '里穗', shortName: '里穗', unit: 'MORE MORE JUMP!', role: '剧情配角' }
+  sub_asahi: {
+    name: '朝日',
+    shortName: '朝日',
+    unit: 'Wonderlands×Showtime',
+    role: '剧团演员',
+    aliases: ['朝日', 'asahi']
+  },
+  sub_saito: {
+    name: '齐藤',
+    shortName: '齐藤',
+    unit: 'MORE MORE JUMP!',
+    role: '偶像事务所经纪人',
+    aliases: ['齐藤', '齐藤先生', '经纪人齐藤']
+  },
+  sub_saito02: {
+    name: '齐藤',
+    shortName: '齐藤',
+    unit: 'MORE MORE JUMP!',
+    role: '偶像事务所经纪人（新造型）',
+    aliases: ['齐藤', '齐藤先生']
+  },
+  sub_sakaki: {
+    name: '榊',
+    shortName: '榊',
+    unit: 'Wonderlands×Showtime',
+    role: '剧团相关人物',
+    aliases: ['榊']
+  },
+  sub_yuina: {
+    name: '唯奈',
+    shortName: '唯奈',
+    unit: 'Vivid BAD SQUAD',
+    role: '剧情配角（歌手）',
+    aliases: ['唯奈']
+  },
+  sub_riho: {
+    name: '里穗',
+    shortName: '里穗',
+    unit: 'MORE MORE JUMP!',
+    role: '剧情配角（偶像）',
+    aliases: ['里穗']
+  },
+  sub_rilley: {
+    name: '莱利',
+    shortName: '莱利',
+    unit: 'Wonderlands×Showtime',
+    role: '海外剧团演出家 / 莱利',
+    aliases: ['莱利', 'rilley', 'Riley']
+  },
+  sub_rilleyyoung: {
+    name: '莱利',
+    shortName: '莱利',
+    unit: 'Wonderlands×Showtime',
+    role: '年轻时期的莱利',
+    aliases: ['年轻莱利', '莱利', 'rilley']
+  },
+  sub_chairman: {
+    name: '理事长',
+    shortName: '理事长',
+    unit: 'Wonderlands×Showtime',
+    role: '理事长 / 剧场负责人',
+    aliases: ['理事长', '会长']
+  },
+  sub_mrmrhouse_landlord: {
+    name: '合租屋房东',
+    shortName: '房东',
+    unit: 'MORE MORE JUMP!',
+    role: 'MMJ 合租屋房东',
+    aliases: ['房东', '房东太太', '合租屋房东']
+  },
+  sub_asrunp: {
+    name: 'ASRUN制作人',
+    shortName: 'ASRUN制作人',
+    unit: 'MORE MORE JUMP!',
+    role: 'ASRUN 制作人',
+    aliases: ['ASRUN制作人', '制作人']
+  },
+  sub_souma: {
+    name: '苍真',
+    shortName: '苍真',
+    unit: 'Vivid BAD SQUAD',
+    role: 'VBS 剧情配角（苍真）',
+    aliases: ['苍真', 'souma']
+  },
+  sub_tatsuya: {
+    name: '达也',
+    shortName: '达也',
+    unit: 'Leo/need',
+    role: 'Leo/need 剧情配角（达也）',
+    aliases: ['达也', 'tatsuya']
+  },
+  sub_yuuka: {
+    name: '优香',
+    shortName: '优香',
+    unit: 'MORE MORE JUMP!',
+    role: 'MMJ 剧情配角（优香）',
+    aliases: ['优香', 'yuuka']
+  },
+  sub_yoshiki: {
+    name: '义树',
+    shortName: '义树',
+    unit: 'Leo/need',
+    role: '剧情配角（义树）',
+    aliases: ['义树', 'yoshiki']
+  },
+  sub_youta: {
+    name: '阳太',
+    shortName: '阳太',
+    unit: 'Vivid BAD SQUAD',
+    role: '剧情配角（阳太）',
+    aliases: ['阳太', 'youta']
+  },
+  sub_yukihira: {
+    name: '雪平',
+    shortName: '雪平',
+    unit: '25时，Nightcord de.',
+    role: '剧情配角（雪平）',
+    aliases: ['雪平', 'yukihira']
+  },
+  sub_hanano: {
+    name: '花乃',
+    shortName: '花乃',
+    unit: 'MORE MORE JUMP!',
+    role: 'MMJ 剧情配角（花乃）',
+    aliases: ['花乃', 'hanano']
+  },
+  sub_harukafan: {
+    name: '桐谷遥粉丝',
+    shortName: '遥的粉丝',
+    unit: 'MORE MORE JUMP!',
+    role: '桐谷遥粉丝',
+    aliases: ['遥粉丝', '粉丝']
+  },
+  sub_hikarin: {
+    name: '光凛',
+    shortName: '光凛',
+    unit: 'MORE MORE JUMP!',
+    role: '偶像配角（光凛）',
+    aliases: ['光凛', 'hikarin']
+  },
+  sub_nanamin: {
+    name: '七海',
+    shortName: '七海',
+    unit: 'MORE MORE JUMP!',
+    role: '偶像配角（七海）',
+    aliases: ['七海', 'nanamin']
+  },
+  sub_mio: {
+    name: '澪',
+    shortName: '澪',
+    unit: 'Leo/need',
+    role: '剧情配角（澪）',
+    aliases: ['澪', 'mio']
+  },
+  sub_miu: {
+    name: '美羽',
+    shortName: '美羽',
+    unit: '25时，Nightcord de.',
+    role: '剧情配角（美羽）',
+    aliases: ['美羽', 'miu']
+  },
+  sub_diva: {
+    name: '歌姬',
+    shortName: '歌姬',
+    unit: 'Vivid BAD SQUAD',
+    role: '活动中登场的歌姬角色',
+    aliases: ['歌姬', 'diva']
+  },
+  sub_igs_princess: {
+    name: '公主',
+    shortName: '公主',
+    unit: 'Wonderlands×Showtime',
+    role: '剧中剧公主角色',
+    aliases: ['公主']
+  },
+  sub_bakunoreki: {
+    name: '爆之历',
+    shortName: '爆之历',
+    unit: 'Wonderlands×Showtime',
+    role: '剧情配角',
+    aliases: ['爆之历']
+  },
+  sub_byakkomachi: {
+    name: '白小町',
+    shortName: '白小町',
+    unit: 'Wonderlands×Showtime',
+    role: '剧中剧角色',
+    aliases: ['白小町']
+  },
+  sub_cordnukio: {
+    name: '玩偶师配角',
+    shortName: '玩偶师配角',
+    unit: 'Wonderlands×Showtime',
+    role: '剧情配角',
+    aliases: ['cordnukio']
+  },
+  sub_liondancerobot: {
+    name: '舞狮机器人',
+    shortName: '舞狮机器人',
+    unit: 'Wonderlands×Showtime',
+    role: '类制作的舞狮机器人',
+    aliases: ['舞狮机器人']
+  },
+  sub_liondancerobot02: {
+    name: '舞狮机器人',
+    shortName: '舞狮机器人',
+    unit: 'Wonderlands×Showtime',
+    role: '类制作的舞狮机器人（二号）',
+    aliases: ['舞狮机器人']
+  },
+  sub_rival_douglas: {
+    name: '道格拉斯',
+    shortName: '道格拉斯',
+    unit: 'Vivid BAD SQUAD',
+    role: '竞争对手/海外音乐人道格拉斯',
+    aliases: ['道格拉斯', 'douglas']
+  },
+  sub_rivalsisters_elena: {
+    name: '艾琳娜',
+    shortName: '艾琳娜',
+    unit: 'MORE MORE JUMP!',
+    role: '海外偶像组合艾琳娜',
+    aliases: ['艾琳娜', 'elena']
+  },
+  sub_rivalsisters_rebecca: {
+    name: '丽贝卡',
+    shortName: '丽贝卡',
+    unit: 'MORE MORE JUMP!',
+    role: '海外偶像组合丽贝卡',
+    aliases: ['丽贝卡', 'rebecca']
+  },
+  sub_rivaltwins_cedric: {
+    name: '塞德里克',
+    shortName: '塞德里克',
+    unit: 'Vivid BAD SQUAD',
+    role: '双子对手塞德里克',
+    aliases: ['塞德里克', 'cedric']
+  },
+  sub_rivaltwins_slade: {
+    name: '斯莱德',
+    shortName: '斯莱德',
+    unit: 'Vivid BAD SQUAD',
+    role: '双子对手斯莱德',
+    aliases: ['斯莱德', 'slade']
+  },
+  v2_sub_rivalidol_akari: {
+    name: '明里',
+    shortName: '明里',
+    unit: 'MORE MORE JUMP!',
+    role: '对手偶像明里',
+    aliases: ['明里', 'akari']
+  },
+  v2_sub_rivalidol_chiharu: {
+    name: '千春',
+    shortName: '千春',
+    unit: 'MORE MORE JUMP!',
+    role: '对手偶像千春',
+    aliases: ['千春', 'chiharu']
+  },
+  v2_sub_rivalidol_yu: {
+    name: '悠',
+    shortName: '悠',
+    unit: 'MORE MORE JUMP!',
+    role: '对手偶像悠',
+    aliases: ['悠', 'yu']
+  }
+}
+
+/** 主角 slug → 中文名（用于幼年/童年模型命名） */
+const CHAR_SLUGS = [
+  'ichika',
+  'saki',
+  'honami',
+  'shiho',
+  'minori',
+  'haruka',
+  'airi',
+  'shizuku',
+  'kohane',
+  'an',
+  'akito',
+  'touya',
+  'tsukasa',
+  'emu',
+  'nene',
+  'rui',
+  'kanade',
+  'mafuyu',
+  'ena',
+  'mizuki'
+]
+const CHAR_META_BY_SLUG = Object.fromEntries(
+  CHAR_SLUGS.map((slug, index) => [slug, CHAR_META[index + 1]])
+)
+
+const CHILD_MODEL_RE = /^(?:v2_)?sub_(?:child(?:10)?_)?([a-z]+?)(?:child\d*(?:_js)?)?$/
+
+/** 幼年/小学时期模型：sub_*child* / v2_sub_child* / v2_sub_child10_* */
+function childModelMeta(id) {
+  if (!id.includes('child')) return null
+  const match = CHILD_MODEL_RE.exec(id)
+  const char = match ? CHAR_META_BY_SLUG[match[1]] : null
+  if (!char) return null
+  const elementary = id.includes('child10') || id.includes('_js')
+  const ageLabel = elementary ? '小学时期' : '幼年时期'
+  const verTag = id.startsWith('v2_') ? '(新版)' : ''
+  return {
+    name: `幼年${char.name}`,
+    shortName: `幼年${char.shortName}`,
+    unit: char.unit,
+    outfitCategory: '童年',
+    outfitLabel: `${ageLabel}${verTag}`,
+    aliases: [
+      `幼年${char.name}`,
+      `幼年${char.shortName}`,
+      `童年${char.name}`,
+      `童年${char.shortName}`,
+      `小时候的${char.name}`,
+      `小时候的${char.shortName}`,
+      elementary ? `小学的${char.shortName}` : `小${char.shortName}`
+    ]
+  }
+}
+
+/** WL3 群演路人剪影：sub_wl3_extraNN */
+function wl3ExtraMeta(id) {
+  const match = /^sub_wl3_extra(\d+)$/.exec(id)
+  if (!match) return null
+  const num = match[1]
+  return {
+    name: `世界连接路人${num}`,
+    shortName: `路人${num}`,
+    unit: '通用配角',
+    outfitCategory: '活动',
+    outfitLabel: `WL3 群演路人 ${num}`,
+    aliases: [`路人${num}`, '路人', `同学${num}`]
+  }
 }
 
 function classifyOutfit(modelId, characterId) {
@@ -350,27 +809,35 @@ async function buildModelsMetadata(existingFile) {
 
   console.log(`Resolving model3 paths for ${candidates.length} cloud models...`)
   const resolved = await mapPool(candidates, 24, async (entry) => {
-    let model3Path = existingModels[entry.id]?.model3Path || ''
-    if (!model3Path) {
-      try {
-        const dirListing = await fetchJsonWithBackup(`/sekai-jp-assets/${entry.bundle}/`)
-        const m3 = (dirListing.files || []).find(
-          (f) => typeof f.name === 'string' && f.name.endsWith('.model3.json')
-        )
-        if (m3) model3Path = m3.name
-      } catch {
-        // fallback to deterministic id.model3.json if storage view lacks explicit model3
-      }
+    // 始终回查当前包目录：云端更新 model3.json 后旧路径会失效，继续沿用会导致反复重下
+    let model3Path = ''
+    const previousPath = existingModels[entry.id]?.model3Path || ''
+    try {
+      const dirListing = await fetchJsonWithBackup(`/sekai-jp-assets/${entry.bundle}/`)
+      const model3Files = (dirListing.files || []).filter(
+        (f) => typeof f.name === 'string' && f.name.endsWith('.model3.json')
+      )
+      const kept = model3Files.find((f) => f.name === previousPath)
+      const chosen = kept || model3Files[0]
+      if (chosen) model3Path = chosen.name
+    } catch {
+      // 网络失败时沿用旧路径
     }
+    if (!model3Path) model3Path = previousPath
     if (!model3Path) model3Path = `${entry.id}.model3.json`
 
     const charMeta = typeof entry.characterId === 'number' ? CHAR_META[entry.characterId] : null
+    const childMeta = childModelMeta(entry.id)
+    const wl3Meta = wl3ExtraMeta(entry.id)
     const subMeta = NOTABLE_SUB_MAP[entry.id]
     const outfit = classifyOutfit(entry.id, entry.characterId)
 
     let name = charMeta?.name || subMeta?.name || entry.id
     let shortName = charMeta?.shortName || subMeta?.shortName || entry.id
     let unit = charMeta?.unit || subMeta?.unit || '联动/特别'
+    let outfitCategory = outfit.category
+    let outfitLabel = subMeta ? subMeta.role : outfit.label
+    let aliases = subMeta?.aliases || []
 
     if (entry.id.startsWith('v2_sub_sanrio_')) {
       const slug = entry.id.replace('v2_sub_sanrio_', '')
@@ -389,26 +856,41 @@ async function buildModelsMetadata(existingFile) {
       unit = '联动'
     }
 
+    if (childMeta) {
+      name = childMeta.name
+      shortName = childMeta.shortName
+      unit = childMeta.unit
+      outfitCategory = childMeta.outfitCategory
+      outfitLabel = childMeta.outfitLabel
+      aliases = childMeta.aliases
+    } else if (wl3Meta) {
+      name = wl3Meta.name
+      shortName = wl3Meta.shortName
+      unit = wl3Meta.unit
+      outfitCategory = wl3Meta.outfitCategory
+      outfitLabel = wl3Meta.outfitLabel
+      aliases = wl3Meta.aliases
+    }
+
     const variant = path.posix.basename(model3Path, '.model3.json')
     const model3Name = path.posix.basename(model3Path)
 
-    return [
-      entry.id,
-      {
-        id: entry.id,
-        characterId: entry.characterId ?? null,
-        kind: entry.kind || (entry.characterId ? 'character' : 'sub'),
-        name,
-        shortName,
-        unit,
-        outfitCategory: outfit.category,
-        outfitLabel: subMeta ? subMeta.role : outfit.label,
-        isDefault: Boolean(outfit.isDefault && !subMeta),
-        isSubCharacter: !charMeta,
-        model3Path,
-        cloudPath: `cloud/${entry.id}/${variant}/${model3Name}`
-      }
-    ]
+    const record = {
+      id: entry.id,
+      characterId: entry.characterId ?? null,
+      kind: entry.kind || (entry.characterId ? 'character' : 'sub'),
+      name,
+      shortName,
+      unit,
+      outfitCategory,
+      outfitLabel,
+      isDefault: Boolean(outfit.isDefault && !subMeta && !childMeta && !wl3Meta),
+      isSubCharacter: !charMeta,
+      model3Path,
+      cloudPath: `cloud/${entry.id}/${variant}/${model3Name}`
+    }
+    if (aliases.length > 0) record.aliases = aliases
+    return [entry.id, record]
   })
 
   const models = {}
