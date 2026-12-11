@@ -7,7 +7,12 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { collectNames, locationsOfScenario } from '../../scripts/assets/build-background-names.mjs'
+import {
+  classifyCategory,
+  collectNames,
+  inferTimeOfDay,
+  locationsOfScenario
+} from '../../scripts/assets/build-background-names.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 
@@ -78,4 +83,29 @@ test('checked-in background name index is populated with rich Simplified Chinese
       assert.equal(entry.timeOfDay, '通用', `${id} online voice UI must not be tinted day/evening`)
     }
   }
+})
+
+test('family restaurants are commercial, while homes and living rooms stay residential', () => {
+  assert.equal(classifyCategory('bg_a001101', '家庭餐厅', []), '商业与餐饮')
+  assert.equal(classifyCategory('bg_a001102', '天马家 客厅', []), '住宅与房间')
+  assert.equal(classifyCategory('bg_d001201', '天马家 客厅', []), '住宅与房间')
+})
+
+test('room time variants beat noisy dialogue stats, but 25-ji rooms never use structural numbering', () => {
+  const siblings = ['bg_d000601', 'bg_d000603']
+  const noisyNight = { timeHits: { day: 1, evening: 0, night: 2, midnight: 0 } }
+  assert.equal(inferTimeOfDay('bg_d000601', '司的房间', noisyNight, siblings), '白天')
+  assert.equal(inferTimeOfDay('bg_d000603', '司的房间', noisyNight, siblings), '夜晚')
+
+  const midnight = { timeHits: { day: 0, evening: 0, night: 0, midnight: 1 } }
+  assert.equal(
+    inferTimeOfDay(
+      'bg_e000201',
+      '真冬的房间',
+      midnight,
+      ['bg_e000201', 'bg_e000202', 'bg_e000203']
+    ),
+    '夜晚',
+    '25时房间同基底变体是机位而非时段，01 不能标成白天'
+  )
 })

@@ -338,12 +338,92 @@ const UNIT_PREFIX_META = {
   bg_s: { unit: '剧情插画', defaultCat: '剧情插画', defaultPlace: '剧情特写插画' }
 }
 
+/**
+ * 人工校正：同基底变体（01/02/03）的命名与时段以官方场景语义为准，
+ * 优先于台词关键词统计，避免语料噪声把房间标成夜晚。
+ */
+const BG_OVERRIDES = {
+  bg_a000101: { aliases: ['中庭', '神山高校 中庭'] },
+  bg_a000102: {
+    name: '神山高校 校门',
+    aliases: ['校门', '神山高校 校门口', '学校门口', '日落校门'],
+    timeOfDay: '黄昏'
+  },
+  // 以下编号并非时段序列，按官方图核对后固定（文化祭走廊白天、黄昏天台/公园）
+  bg_a000603: { timeOfDay: '白天' },
+  bg_a000803: { timeOfDay: '黄昏' },
+  bg_a001502: { timeOfDay: '黄昏' },
+  bg_a002203: { timeOfDay: '白天' },
+  bg_a003403: { timeOfDay: '黄昏' },
+  bg_d000601: { name: '司的房间', aliases: ['天马司的房间', '司房间'], timeOfDay: '白天' },
+  bg_d000603: { name: '司的房间', aliases: ['天马司的房间', '夜间司的房间'], timeOfDay: '夜晚' },
+  bg_f000401: { name: '咲希的房间', aliases: ['天马咲希的房间'], timeOfDay: '白天' },
+  bg_f000402: { name: '咲希的房间', aliases: ['天马咲希的房间'], timeOfDay: '黄昏' },
+  bg_f000404: { name: '咲希的房间', aliases: ['天马咲希的房间'], timeOfDay: '夜晚' },
+  bg_d000801: {
+    name: '宁宁的房间',
+    aliases: ['草薙宁宁的房间', '宁宁的家'],
+    timeOfDay: '白天'
+  },
+  bg_d000802: {
+    name: '宁宁的房间',
+    aliases: ['草薙宁宁的房间', '黄昏宁宁的家', '宁宁的家'],
+    timeOfDay: '黄昏'
+  },
+  bg_d000803: {
+    name: '宁宁的房间',
+    aliases: ['草薙宁宁的房间', '宁宁的家'],
+    timeOfDay: '夜晚'
+  },
+  bg_d000904: { timeOfDay: '白天' },
+  bg_d001201: {
+    name: '天马家 客厅',
+    aliases: ['天马家', '天马家的客厅', '天马家 厨房'],
+    timeOfDay: '白天'
+  },
+  bg_d001502: { timeOfDay: '黄昏' },
+  bg_d001202: { name: '天马家 客厅', aliases: ['天马家', '天马家的客厅'], timeOfDay: '黄昏' },
+  bg_d001203: { name: '天马家 客厅', aliases: ['天马家', '天马家的客厅'], timeOfDay: '夜晚' },
+  bg_d001001: {
+    name: '菲尼克斯奇幻乐园 摩天轮',
+    aliases: ['摩天轮', '菲尼克斯奇幻乐园'],
+    timeOfDay: '白天'
+  },
+  bg_d001002: {
+    name: '菲尼克斯奇幻乐园 摩天轮',
+    aliases: ['摩天轮', '菲尼克斯奇幻乐园', '日落摩天轮'],
+    timeOfDay: '黄昏'
+  },
+  bg_d001003: {
+    name: '菲尼克斯奇幻乐园 摩天轮',
+    aliases: ['摩天轮', '菲尼克斯奇幻乐园'],
+    timeOfDay: '夜晚'
+  }
+}
+
+/** 繁体/日文异体字统一为简体（仅替换专有名词中的常见写法） */
+const TRADITIONAL_REPLACEMENTS = [
+  ['天馬', '天马'],
+  ['絵名', '绘名'],
+  ['渋谷', '涩谷'],
+  ['寧々', '宁宁'],
+  ['宮益坂', '宫益坂'],
+  ['学園', '学园']
+]
+
+function normalizeTraditional(text) {
+  let out = String(text || '')
+  for (const [from, to] of TRADITIONAL_REPLACEMENTS) out = out.split(from).join(to)
+  return out
+}
+
 function parseArgs(argv) {
   const out = {
     corpora: [],
     episodes: 0,
     region: 'cn',
     out: DEFAULT_OUT,
+    base: '',
     cacheDir: DEFAULT_CACHE_DIR,
     catalogCache: DEFAULT_CATALOG_CACHE,
     concurrency: 12,
@@ -360,6 +440,7 @@ function parseArgs(argv) {
     else if (arg === '--episodes') out.episodes = Number(next())
     else if (arg === '--region') out.region = next()
     else if (arg === '--out') out.out = next()
+    else if (arg === '--base') out.base = next()
     else if (arg === '--cache-dir') out.cacheDir = next()
     else if (arg === '--catalog-cache') out.catalogCache = next()
     else if (arg === '--concurrency') out.concurrency = Number(next())
@@ -488,7 +569,7 @@ export function collectNames(scenarios) {
   return backgrounds
 }
 
-function classifyCategory(id, name, events) {
+export function classifyCategory(id, name, events) {
   const hay = `${id} ${name} ${events.join(' ')}`
   if (id === 'bg_a000000' || /^bg_a0000\d{2}$/.test(id)) return '特效与纯色'
   if (id.startsWith('bg_s')) return '剧情插画'
@@ -501,7 +582,14 @@ function classifyCategory(id, name, events) {
   ) {
     return '校园'
   }
-  if (/房间|的房间|客厅|厨房|卧室|玄关|家|阳台|走廊（家）|公寓|宿舍/.test(name)) return '住宅与房间'
+  if (
+    /餐厅|咖啡|商店|购物|百货|便利店|甜品|点心|面包|拉面|商场|快闪|服装|专柜|书店|花店/.test(name)
+  ) {
+    return '商业与餐饮'
+  }
+  if (/房间|的房间|客厅|厨房|卧室|玄关|阳台|走廊（家）|公寓|宿舍|(?<!大|国)家(?!庭餐厅|具)/.test(name)) {
+    return '住宅与房间'
+  }
   if (
     /奇幻乐园|游乐园|过山车|摩天轮|旋转木马|水族馆|动物园|海边|海滩|沙滩|公园|温泉|露营|山|神社|祭典|广场/.test(
       name
@@ -518,11 +606,6 @@ function classifyCategory(id, name, events) {
   }
   if (/医院|病房|诊所|车站|机场|电车|巴士|船|飞机|文化馆|市民馆|福利|教堂|墓地/.test(name)) {
     return '医院与公共'
-  }
-  if (
-    /餐厅|咖啡|商店|购物|百货|便利店|甜品|点心|面包|拉面|商场|快闪|服装|专柜|书店|花店/.test(name)
-  ) {
-    return '商业与餐饮'
   }
   if (/交叉口|十字路口|宫益坂|涩谷|街道|住宅区|商店街|天桥|巷|大桥|河边|海岸|森林|湖/.test(hay)) {
     return /湖|海|森|山|雪|星/.test(name) ? '自然与旅行' : '涩谷街景'
@@ -551,12 +634,22 @@ function classifyIndoor(id, name, category) {
   return category === '校园' ? '室内' : '室外'
 }
 
-function inferTimeOfDay(id, name, stat, siblingVariants) {
+export function inferTimeOfDay(id, name, stat, siblingVariants) {
   if (/深夜|25点|凌晨/.test(name)) return '深夜'
   if (/黄昏|傍晚|夕阳/.test(name)) return '黄昏'
   if (/夜晚|夜空|晚上|夜景|暗灯/.test(name)) return '夜晚'
   if (/白天|清晨|上午|中午|午休/.test(name)) return '白天'
   if (id.startsWith('bg_h') || id.startsWith('bg_s')) return '通用'
+
+  // 同基底 01/02/03 通常为时段序列（01 白天、02 黄昏、03 夜晚）；
+  // 25 时房间的同基底变体多为机位/角度而非时段，编号不可靠，交给台词统计与夜晚默认。
+  const isRoomName = /房间|客厅|厨房|卧室|玄关|的家/.test(name)
+  if (siblingVariants.length >= 2 && !(id.startsWith('bg_e') && isRoomName)) {
+    const idx = siblingVariants.indexOf(id)
+    if (idx === 0) return '白天'
+    if (idx === 1) return siblingVariants.length === 2 ? '夜晚' : '黄昏'
+    if (idx === 2) return '夜晚'
+  }
 
   if (stat) {
     const { day, evening, night, midnight } = stat.timeHits
@@ -566,23 +659,9 @@ function inferTimeOfDay(id, name, stat, siblingVariants) {
       ['黄昏', evening],
       ['白天', day]
     ].sort((a, b) => b[1] - a[1])
-    if (entries[0][1] >= 2 && entries[0][1] > entries[1][1]) {
+    if (entries[0][1] >= 4 && entries[0][1] >= entries[1][1] * 2) {
       return entries[0][0]
     }
-  }
-
-  // 若同一基底地点有多个时段/光照变体（01/02/03），依据常见顺序推断
-  if (siblingVariants.length >= 2) {
-    const idx = siblingVariants.indexOf(id)
-    const suffix = Number(id.slice(-2))
-    if (id.startsWith('bg_e0001') || id.startsWith('bg_e0002')) {
-      if (suffix === 1) return '白天'
-      if (suffix === 2 || suffix === 3) return '深夜'
-      if (suffix >= 8) return '夜晚'
-    }
-    if (idx === 0) return '白天'
-    if (idx === 1) return siblingVariants.length === 2 ? '夜晚' : '黄昏'
-    if (idx === 2) return '夜晚'
   }
 
   if (id.startsWith('bg_e') || id.startsWith('bg_h')) return '夜晚'
@@ -694,21 +773,33 @@ export async function buildRichBackgroundIndex(options = {}) {
   const cacheDir = options.cacheDir || DEFAULT_CACHE_DIR
   const catalogCache = options.catalogCache || DEFAULT_CATALOG_CACHE
 
-  // 1. 全量云端背景 ID（优先读本地 catalog.json，缺失则联网拉 bundles）
-  let allBgIds = []
+  // 1. 全量云端背景 ID：本地 catalog 可能滞后，始终并上远端目录
+  const catalogBgIds = []
   if (fs.existsSync(catalogCache)) {
     try {
       const cat = JSON.parse(fs.readFileSync(catalogCache, 'utf-8'))
-      if (Array.isArray(cat.backgrounds) && cat.backgrounds.length > 0) {
-        allBgIds = cat.backgrounds.map((b) => b.id).filter(Boolean)
+      if (Array.isArray(cat.backgrounds)) {
+        catalogBgIds.push(...cat.backgrounds.map((b) => b.id).filter(Boolean))
       }
     } catch {
       // fallback to remote
     }
   }
-  if (allBgIds.length === 0) {
-    allBgIds = await listRemoteBackgroundIds().catch(() => [])
+  const remoteBgIds = await listRemoteBackgroundIds().catch(() => [])
+  const allBgIds = [...new Set([...catalogBgIds, ...remoteBgIds])]
+
+  // 已有索引：语料被裁剪或缺失时，保留已有条目而不是退化成占位名
+  const baseFile =
+    options.base || (options.out && fs.existsSync(options.out) ? options.out : '')
+  let existingBackgrounds = {}
+  if (baseFile && fs.existsSync(baseFile)) {
+    try {
+      existingBackgrounds = JSON.parse(fs.readFileSync(baseFile, 'utf-8')).backgrounds || {}
+    } catch {
+      existingBackgrounds = {}
+    }
   }
+  let preservedCount = 0
 
   // 2. CN master DB（活动名、区域名）
   let eventsCn = []
@@ -879,14 +970,26 @@ export async function buildRichBackgroundIndex(options = {}) {
       : []
 
     const curated = CURATED_BG_NAMES[id]
+    const override = BG_OVERRIDES[id]
+    const existing = existingBackgrounds[id]
+    const directRanked = rankPlaceMap(st)
+    const baseRanked = baseRankedNames.get(base) || []
+    const hasNameEvidence = directRanked.length > 0 || baseRanked.length > 0
+
+    // 语料缺失或被裁剪时保留已有条目，避免重跑把已发布的背景名退化成占位名
+    if (existing && !curated && !override && !hasNameEvidence) {
+      backgrounds[id] = { ...existing }
+      preservedCount += 1
+      continue
+    }
+
     let name = ''
     let aliases = []
 
     if (curated) {
       name = curated.name
+      aliases = curated.aliases || []
     } else {
-      const directRanked = rankPlaceMap(st)
-      const baseRanked = baseRankedNames.get(base) || []
       const chosen = directRanked.length > 0 ? directRanked : baseRanked
       if (chosen.length > 0) {
         name = chosen[0][0]
@@ -944,11 +1047,28 @@ export async function buildRichBackgroundIndex(options = {}) {
       }
     }
 
-    const category = curated?.category || classifyCategory(id, name, events)
-    const indoor = curated?.indoor || classifyIndoor(id, name, category)
-    const timeOfDay = curated?.timeOfDay || inferTimeOfDay(id, name, st, siblings)
+    if (override?.name) name = override.name
+    if (override?.aliases) aliases = override.aliases
+    name = normalizeTraditional(name)
+    aliases = [...new Set(aliases.map(normalizeTraditional).filter(Boolean))]
+
+    const category =
+      override?.category || curated?.category || classifyCategory(id, name, events)
+    const indoor = override?.indoor || curated?.indoor || classifyIndoor(id, name, category)
+    let timeOfDay =
+      override?.timeOfDay || curated?.timeOfDay || inferTimeOfDay(id, name, st, siblings)
+    // 新规则没有明确结论时沿用已发布时段，避免重跑把白天场景退化成通用
+    if (
+      timeOfDay === '通用' &&
+      !override?.timeOfDay &&
+      !curated?.timeOfDay &&
+      existing?.timeOfDay &&
+      existing.timeOfDay !== '通用'
+    ) {
+      timeOfDay = existing.timeOfDay
+    }
     const tags =
-      curated?.tags ||
+      (override?.name ? undefined : curated?.tags) ||
       makeTags({
         id,
         name,
@@ -973,7 +1093,8 @@ export async function buildRichBackgroundIndex(options = {}) {
   return {
     backgrounds,
     episodeCount: scenarios.length,
-    directNamed: allIds.filter((id) => rankPlaceMap(stats.get(id)).length > 0).length
+    directNamed: allIds.filter((id) => rankPlaceMap(stats.get(id)).length > 0).length,
+    preservedCount
   }
 }
 
@@ -981,11 +1102,12 @@ async function main() {
   const args = parseArgs(process.argv.slice(2))
   if (args.help) {
     console.log(
-      'usage: node scripts/assets/build-background-names.mjs [--corpus <dir>] [--cache-dir <dir>] [--out <file>]'
+      'usage: node scripts/assets/build-background-names.mjs [--corpus <dir>] [--cache-dir <dir>] [--out <file>] [--base <existing-file>]'
     )
     return
   }
-  const { backgrounds, episodeCount, directNamed } = await buildRichBackgroundIndex(args)
+  const { backgrounds, episodeCount, directNamed, preservedCount } =
+    await buildRichBackgroundIndex(args)
   const payload = {
     format: 'msst.background-names/1',
     generatedAt: new Date().toISOString(),
@@ -996,7 +1118,7 @@ async function main() {
   fs.writeFileSync(args.out, `${JSON.stringify(payload, null, 2)}\n`, 'utf-8')
   const total = Object.keys(backgrounds).length
   console.log(
-    `wrote ${total} backgrounds (${directNamed} directly named from PlaceInfo/Telop, ${episodeCount} scenarios) to ${args.out}`
+    `wrote ${total} backgrounds (${directNamed} directly named from PlaceInfo/Telop, ${preservedCount} preserved from existing index, ${episodeCount} scenarios) to ${args.out}`
   )
 }
 
