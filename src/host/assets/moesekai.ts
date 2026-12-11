@@ -1265,6 +1265,7 @@ export async function downloadModel(
     await fs.promises.readdir(motionsOutDir).catch(() => [])
   )
   const claimedClipNames = new Set<string>()
+  const skippedEmptyMotions = new Set<string>()
   const MOTION_CONVERT_CONCURRENCY = 16
 
   for (const motionDir of motionDirs) {
@@ -1286,7 +1287,10 @@ export async function downloadModel(
         progress(`跳过无法转换的动作 ${path.relative(motionDir, file)}: ${String(error)}`)
         return null
       }
-      if (converted.motion3.Curves.length === 0) return null
+      if (converted.motion3.Curves.length === 0) {
+        skippedEmptyMotions.add(converted.name)
+        return null
+      }
       if (claimedClipNames.has(converted.name)) return null
       claimedClipNames.add(converted.name)
 
@@ -1358,7 +1362,17 @@ export async function downloadModel(
   atomicWrite(modelJsonPath, JSON.stringify(model3, null, 2))
   atomicWrite(
     path.join(destDir, MOTION_BUNDLES_SIDECAR),
-    JSON.stringify({ version: 1, bundles: mergedBundles }, null, 2)
+    JSON.stringify(
+      {
+        version: 1,
+        bundles: mergedBundles,
+        ...(skippedEmptyMotions.size > 0
+          ? { skippedEmptyMotions: [...skippedEmptyMotions].sort() }
+          : {})
+      },
+      null,
+      2
+    )
   )
 
   const names = [...clips.keys()]

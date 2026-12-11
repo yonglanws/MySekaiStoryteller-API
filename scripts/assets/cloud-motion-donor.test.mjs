@@ -82,6 +82,7 @@ const TARGET_JSON = '12touya_unit_3.0_f_t05.model3.json'
 
 test('pickMotionDonor prefers the same generation, then the default outfit, and never picks an empty pack', () => {
   const src = (id, motions, extra = {}) => ({ id, characterId: 12, motions, ...extra })
+  const sub = (id, motions, extra = {}) => ({ id, characterId: null, motions, ...extra })
 
   assert.equal(
     pickMotionDonor(src('12touya_unit', []), [
@@ -107,9 +108,24 @@ test('pickMotionDonor prefers the same generation, then the default outfit, and 
   assert.equal(pickMotionDonor(src('12touya_unit', []), [src('12touya_normal', [])]), null)
   assert.equal(pickMotionDonor(src('12touya_unit', []), []), null)
   assert.equal(
-    pickMotionDonor({ id: 'sub_akitochild', characterId: null, motions: [] }, [src('12touya_normal', ['m-a'])]),
+    pickMotionDonor(sub('sub_akitochild', []), [src('12touya_normal', ['m-a'])]),
     null,
-    '没有角色编号的配角不参与借用'
+    '配角不能借主角色的动作（骨架参数不同）'
+  )
+  assert.equal(
+    pickMotionDonor(sub('sub_rilley', []), [sub('sub_rilleyyoung', ['m-a'])]).id,
+    'sub_rilleyyoung',
+    '同系配角变体可以互借动作'
+  )
+  assert.equal(
+    pickMotionDonor(sub('sub_arata02', []), [sub('sub_arata', ['m-a']), sub('sub_emu', ['m-b'])]).id,
+    'sub_arata',
+    '同词干优先，不跨人物借用'
+  )
+  assert.equal(
+    pickMotionDonor(sub('sub_emu', []), [sub('sub_dayo', ['m-a'])]),
+    null,
+    '非人骨架不能当供体'
   )
   assert.equal(
     pickMotionDonor(src('12touya_unit', []), [

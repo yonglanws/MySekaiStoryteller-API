@@ -55,23 +55,67 @@ export function pickMotionDonor<T extends MotionDonorSource>(
   target: Pick<MotionDonorSource, 'id' | 'characterId'>,
   candidates: readonly T[]
 ): T | null {
-  if (typeof target.characterId !== 'number') return null
   const unusable = (id: string): boolean => /(?:^|[_-])back(?:\d*)$/i.test(id) || /black\d*$/i.test(id)
   const isV2 = (id: string): boolean => id.startsWith('v2_')
+
+  if (typeof target.characterId === 'number') {
+    const pool = candidates.filter(
+      (candidate) =>
+        candidate.characterId === target.characterId &&
+        candidate.id !== target.id &&
+        candidate.motions.length > 0 &&
+        !unusable(candidate.id)
+    )
+    if (pool.length === 0) return null
+    return [...pool].sort(
+      (a, b) =>
+        Number(isV2(b.id) === isV2(target.id)) - Number(isV2(a.id) === isV2(target.id)) ||
+        Number(Boolean(b.isDefault)) - Number(Boolean(a.isDefault)) ||
+        a.id.localeCompare(b.id)
+    )[0]
+  }
+
+  // 配角/NPC（characterId=null）只能从同系人物变体借用（如 sub_rilley ← sub_rilleyyoung、
+  // sub_arata ↔ sub_arata02），并排除吉祥物/机器人/联动等非人骨架。
+  const cleanTarget = target.id.toLowerCase().replace(/^v2_/, '')
+  if (!cleanTarget.startsWith('sub_')) return null
+  const nonHumanRe = /(?:dayo|robo|mascot|liondance|_sanrio_|_egg_|princess_doll)/i
+  if (nonHumanRe.test(cleanTarget)) return null
+
+  const subStem = (id: string): string =>
+    id
+      .toLowerCase()
+      .replace(/^v2_/, '')
+      .replace(/^sub_/, '')
+      .replace(/(?:_live|_rw|_sunset|_lesson|_cloth|_jc|_js|_patient|_zoom|young|\d+)$/gi, '')
+  const targetStem = subStem(target.id)
+  const targetIsChild = /child/i.test(cleanTarget)
+
   const pool = candidates.filter(
     (candidate) =>
-      candidate.characterId === target.characterId &&
       candidate.id !== target.id &&
       candidate.motions.length > 0 &&
-      !unusable(candidate.id)
+      !unusable(candidate.id) &&
+      !nonHumanRe.test(candidate.id) &&
+      candidate.id.toLowerCase().replace(/^v2_/, '').startsWith('sub_')
   )
   if (pool.length === 0) return null
-  return [...pool].sort(
-    (a, b) =>
+
+  // 只允许同词干的配角变体互相借用（sub_rilley ← sub_rilleyyoung、sub_arata ↔ sub_arata02）。
+  // 不同人物的骨架参数不一致，借来的曲线要么全是未解析绑定、要么把表情参数写坏，因此不跨人物借用。
+  const related = pool.filter((candidate) => subStem(candidate.id) === targetStem)
+  if (related.length === 0) return null
+
+  return [...related].sort((a, b) => {
+    const aChildMatch = Number(/child/i.test(a.id) === targetIsChild)
+    const bChildMatch = Number(/child/i.test(b.id) === targetIsChild)
+    if (aChildMatch !== bChildMatch) return bChildMatch - aChildMatch
+
+    return (
       Number(isV2(b.id) === isV2(target.id)) - Number(isV2(a.id) === isV2(target.id)) ||
-      Number(Boolean(b.isDefault)) - Number(Boolean(a.isDefault)) ||
       a.id.localeCompare(b.id)
-  )[0]
+    )
+  })[0]
 }
 
 export async function mapPool<T, R>(
