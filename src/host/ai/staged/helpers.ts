@@ -407,12 +407,12 @@ export function splitPromptBeats(text: string): string[] {
 /** 提示词里用引号写出的台词（「」『』“”与半角双引号），需要原样出现在台词稿里。 */
 export function extractQuotedLines(text: string): string[] {
   const out: string[] = []
-  const re = /[「『“]([^「」『』“”\n]{4,60})[」』”]|"([^"\n]{4,60})"/g
+  const re = /[「『“]([^「」『』“”\n]{4,})[」』”]|"([^"\n]{4,})"/g
   for (const match of String(text ?? '').matchAll(re)) {
     const quote = (match[1] ?? match[2] ?? '').trim()
     if (quote && !out.includes(quote)) out.push(quote)
   }
-  return out.slice(0, 6)
+  return out
 }
 
 /**

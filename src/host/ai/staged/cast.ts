@@ -657,6 +657,13 @@ export function normalizeCastPlan(
           .filter(Boolean)
           .slice(0, limit)
       : []
+  // 必引台词逐字保留原文，不能截断或改写术语，否则会和用户提示词对不上。
+  const parseQuotedLines = (val: unknown): string[] =>
+    Array.isArray(val)
+      ? val
+          .map((item) => str(item).trim())
+          .filter(Boolean)
+      : []
 
   let understanding: StagedPromptUnderstanding | undefined
   if (isRecord(doc.understanding)) {
@@ -679,7 +686,7 @@ export function normalizeCastPlan(
       characterHabits: normalizeCharacterHabits(u.characterHabits ?? u.habits),
       emotionalTell: oneLine(u.emotionalTell ?? u.physicalTell ?? u.emotionalBeat, 180),
       plotBeats: parseStringList(u.plotBeats ?? u.beats, 16),
-      quotedLines: parseStringList(u.quotedLines ?? u.quotes, 6),
+      quotedLines: parseQuotedLines(u.quotedLines ?? u.quotes),
       roleAssignments: parseStringList(
         u.roleAssignments ?? u.roleAssignment ?? u.playRoles ?? u.roles,
         8
@@ -688,10 +695,13 @@ export function normalizeCastPlan(
       canonHooks: parseStringList(u.canonHooks),
       avoidList: parseStringList(u.avoidList)
     }
-    // 模型漏抄时用原文兜底：引号里的台词与提示词的情节点不能因为规划阶段偷懒而丢掉。
-    if (parsed.quotedLines.length === 0) {
-      parsed.quotedLines = extractQuotedLines(options.scene)
+    // 模型漏抄或只抄回一部分时用原文补齐：提示词里所有引号台词都必须进入 quotedLines，
+    // 不能因为规划阶段偷懒而丢掉必引台词。
+    const mergedQuotes = [...parsed.quotedLines]
+    for (const quote of extractQuotedLines(options.scene)) {
+      if (!mergedQuotes.includes(quote)) mergedQuotes.push(quote)
     }
+    parsed.quotedLines = mergedQuotes
     if (parsed.roleAssignments.length === 0) {
       parsed.roleAssignments = extractRoleAssignments(
         options.scene,
@@ -725,19 +735,21 @@ export function normalizeCastPlan(
       understanding = parsed
     }
   }
-  // 规划阶段完全没给 understanding 时，扮演分配仍不能丢：直接从原文兜底成最小理解块。
+  // 规划阶段完全没给 understanding 时，扮演分配与必引台词仍不能丢：直接从原文兜底成最小理解块。
   if (!understanding) {
     const roles = extractRoleAssignments(
       options.scene,
       cast.map((member) => member.name)
     )
-    if (roles.length > 0) {
+    const quotedLines = extractQuotedLines(options.scene)
+    if (roles.length > 0 || quotedLines.length > 0) {
       understanding = {
         explicitRequests: [],
         implicitSubtext: '',
         relationshipDynamic: '',
         emotionalArc: '',
-        roleAssignments: roles,
+        ...(quotedLines.length > 0 ? { quotedLines } : {}),
+        ...(roles.length > 0 ? { roleAssignments: roles } : {}),
         canonHooks: [],
         avoidList: []
       }
@@ -840,6 +852,7 @@ export function fallbackCastPlan(view: CatalogView, options: StagedPromptOptions
       ...(options.scene ? { contextText: options.scene } : {})
     }
   )
+  const quotedLines = extractQuotedLines(options.scene)
   return {
     title: options.title ?? '',
     event: oneLine(options.scene, 300),
@@ -848,6 +861,19 @@ export function fallbackCastPlan(view: CatalogView, options: StagedPromptOptions
     cast,
     background: bg,
     ...(backgroundLock ? { backgroundLock } : {}),
+    ...(quotedLines.length > 0
+      ? {
+          understanding: {
+            explicitRequests: [],
+            implicitSubtext: '',
+            relationshipDynamic: '',
+            emotionalArc: '',
+            quotedLines,
+            canonHooks: [],
+            avoidList: []
+          }
+        }
+      : {}),
     ...(pairwiseAddress ? { pairwiseAddress } : {}),
     scenes: [
       {

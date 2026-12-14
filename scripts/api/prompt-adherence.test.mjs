@@ -26,6 +26,7 @@ import {
   buildStagingPrompt,
   extractQuotedLines,
   extractRoleAssignments,
+  fallbackCastPlan,
   formatPromptAdherenceBlock,
   normalizeCastPlan,
   normalizeDialogue,
@@ -402,11 +403,71 @@ test('linter flags spoken inner monologue, ellipsis monotone and a missing user-
   const present = lintDialogueFidelity(
     {
       title: 'x',
-      lines: [line('l1', '司', '我讨厌咲希……如果咲希消失就好了。'), line('l2', '咲希', '……')]
+      lines: [line('l1', '司', '我讨厌咲希，如果咲希消失就好了。'), line('l2', '咲希', '……')]
     },
     plan
   )
   assert.equal(present.issues.filter((issue) => issue.code === 'prompt_quote_missing').length, 0)
+})
+
+test('linter requires user-required quoted lines verbatim, including punctuation', () => {
+  const quote = '我讨厌咲希，如果咲希消失就好了'
+  const lintQuotes = (lines, quotedLines = [quote]) =>
+    lintDialogueFidelity(
+      { title: 'x', lines },
+      {
+        pairwiseAddress: undefined,
+        understanding: { quotedLines, explicitRequests: [], canonHooks: [] }
+      }
+    ).issues.filter((issue) => issue.code === 'prompt_quote_missing')
+
+  assert.equal(
+    lintQuotes([line('l1', '司', '我讨厌咲希，如果咲希消失就好了。'), line('l2', '咲希', '……')])
+      .length,
+    0,
+    '原句逐字逐标点连续出现时通过'
+  )
+  assert.equal(
+    lintQuotes([line('l1', '司', '我们重新排一遍吧。'), line('l2', '咲希', '好的。')]).length,
+    1,
+    '漏句要报告 prompt_quote_missing'
+  )
+  const partial = lintQuotes(
+    [line('l1', '司', '我讨厌咲希，如果咲希消失就好了。'), line('l2', '咲希', '……')],
+    [quote, '明天也一起加油吧']
+  )
+  assert.equal(partial.length, 1, '多条必引台词漏掉其中一条也要报告')
+  assert.ok(partial[0].message.includes('明天也一起加油吧'))
+  assert.equal(
+    lintQuotes([
+      line('l1', '司', '我讨厌咲希……如果咲希消失就好了。'),
+      line('l2', '咲希', '……')
+    ]).length,
+    1,
+    '标点被改写（全角逗号变省略号）必须报告'
+  )
+  assert.equal(
+    lintQuotes([
+      line('l1', '司', '我讨厌咲希,如果咲希消失就好了。'),
+      line('l2', '咲希', '……')
+    ]).length,
+    1,
+    '标点被改写（全角逗号变半角逗号）必须报告'
+  )
+  assert.equal(
+    lintQuotes([
+      line('l1', '司', '我讨厌咲希，如果咲希不见就好了。'),
+      line('l2', '咲希', '……')
+    ]).length,
+    1,
+    '非标点字符被改写必须报告'
+  )
+  assert.equal(
+    lintQuotes([line('l1', '司', '我讨厌咲希，'), line('l2', '司', '如果咲希消失就好了。')])
+      .length,
+    1,
+    '原句被拆到两句里、不再连续时必须报告'
+  )
 })
 
 test('complex prompts lift the runtime budget and carry their beats, quotes and tone into the plan', () => {
@@ -480,6 +541,66 @@ test('complex prompts lift the runtime budget and carry their beats, quotes and 
     { scene: '写个咲希和司的日常', personas: [], targetMinutes: 3 }
   )
   assert.equal((shortPlan.understanding.plotBeats ?? []).length, 0, '一句话愿望不硬切成情节点')
+})
+
+test('prompt quoted lines survive partial cast output, long quotes, missing understanding, and cast fallback', () => {
+  const view = makeView()
+  const required = '我讨厌咲希，如果咲希消失就好了'
+  const partial = normalizeCastPlan(
+    {
+      cast: [{ modelId: 1013, name: '司', role: '主演' }],
+      understanding: {
+        quotedLines: [required],
+        explicitRequests: [],
+        implicitSubtext: '',
+        relationshipDynamic: '',
+        emotionalArc: '',
+        canonHooks: [],
+        avoidList: []
+      }
+    },
+    view,
+    { scene: DETAILED_PROMPT, personas: [], targetMinutes: 3 }
+  )
+  assert.deepEqual(
+    partial.understanding.quotedLines,
+    [required, '讨厌妹妹，想让妹妹消失'],
+    '模型只抄回一部分时必须用提示词原文补齐漏掉的必引台词'
+  )
+
+  const longQuote =
+    '这一句台词故意写得远远超过六十个字符，用来确认较长的必引台词不会在提取阶段被静默截断，因为用户明确用引号给出的台词无论多长都必须在台词稿里逐字逐标点原样出现。'
+  assert.ok(Array.from(longQuote).length > 60)
+  assert.deepEqual(extractQuotedLines(`司说「${longQuote}」然后转身。`), [longQuote])
+
+  const manyQuotes = Array.from({ length: 8 }, (_, index) => `第${index + 1}句必引台词`)
+  assert.deepEqual(
+    extractQuotedLines(manyQuotes.map((quote) => `「${quote}」`).join('，')),
+    manyQuotes,
+    '超过六条必引台词也不能被截断'
+  )
+
+  const noUnderstanding = normalizeCastPlan(
+    { cast: [{ modelId: 1013, name: '司', role: '主演' }] },
+    view,
+    { scene: `司在舞台上说「${longQuote}」。`, personas: [], targetMinutes: 3 }
+  )
+  assert.deepEqual(noUnderstanding.understanding.quotedLines, [longQuote])
+
+  const fallback = fallbackCastPlan(view, {
+    scene: `司在舞台上说「${required}」，咲希听见了。`,
+    personas: [],
+    targetMinutes: 3
+  })
+  assert.deepEqual(fallback.understanding?.quotedLines, [required])
+  const missing = lintDialogueFidelity(
+    { title: 'x', lines: [line('l1', '司', '我们重新排一遍吧。'), line('l2', '咲希', '好的。')] },
+    fallback
+  )
+  assert.ok(
+    missing.issues.some((issue) => issue.code === 'prompt_quote_missing'),
+    '选角回退路径也必须校验必引台词'
+  )
 })
 
 test('role assignments survive planning and are checked in the dialogue', () => {

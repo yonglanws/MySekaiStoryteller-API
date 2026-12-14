@@ -348,17 +348,9 @@ function leadingOpener(content: string): string | null {
   return null
 }
 
-const QUOTE_IGNORED_RE = /[\s，。！？、…—～「」『』“”"'！!？?，,・]/g
-
-function bigrams(text: string): string[] {
-  const grams: string[] = []
-  for (let i = 0; i < text.length - 1; i++) grams.push(text.slice(i, i + 2))
-  return grams
-}
-
 /**
- * 用户在提示词里用引号给出的台词，在台词稿里几乎找不到踪影时点名。
- * 只做宽松的二元组重合判断（允许标点与个别字改动），交给 Critic 决定是否补回。
+ * 用户在提示词里用引号给出的台词，必须逐字逐标点连续出现在某一句台词里。
+ * 缺句、改标点、改非标点字符或拆到多句都不算原样出现，直接点名 prompt_quote_missing。
  */
 function promptQuoteIssues(
   dialogue: StagedDialogue,
@@ -368,23 +360,16 @@ function promptQuoteIssues(
     .map((quote) => quote.trim())
     .filter((quote) => quote.length >= 4)
   if (quotes.length === 0) return []
-  const spoken = dialogue.lines.map((line) => line.content.replace(QUOTE_IGNORED_RE, ''))
+  const spokenLines = dialogue.lines.map((line) => line.content)
   const issues: DialogueLintIssue[] = []
   for (const quote of quotes) {
-    const grams = bigrams(quote.replace(QUOTE_IGNORED_RE, ''))
-    if (grams.length === 0) continue
-    const best = Math.max(
-      0,
-      ...spoken.map((text) => grams.filter((gram) => text.includes(gram)).length / grams.length)
-    )
-    if (best < 0.35) {
-      issues.push({
-        lineId: dialogue.lines[0]?.id ?? 'l1',
-        code: 'prompt_quote_missing',
-        severity: 'medium',
-        message: `用户在提示词里给出的台词「${quote}」在台词稿里几乎找不到；如果它是角色要说的台词，请让它原样（或几乎原样）出现`
-      })
-    }
+    if (spokenLines.some((content) => content.includes(quote))) continue
+    issues.push({
+      lineId: dialogue.lines[0]?.id ?? 'l1',
+      code: 'prompt_quote_missing',
+      severity: 'medium',
+      message: `用户在提示词里给出的台词「${quote}」必须逐字逐标点原样出现在某一句台词里；当前台词稿里没有完全一致的连续文本，请原样补回`
+    })
   }
   return issues
 }
@@ -753,7 +738,7 @@ export function repairDialogueAddresses(
  * 5. 连续齐整句长或感叹号过载（uniform_cadence / exclamation_overload）
  * 6. 违背 Stage 1 / 人设称呼表的两两官方称呼（address_mismatch，含姓氏误称）
  * 7. 晓山瑞希性别认同留白红线（gender_label_violation）与确定性 OOC 红线（persona_ooc）
- * 8. 用户明示诉求/官方钩子没有落地（prompt_coverage_gap），引号里的指定台词几乎找不到（prompt_quote_missing）
+ * 8. 用户明示诉求/官方钩子没有落地（prompt_coverage_gap），引号里的指定台词没有逐字逐标点原样出现（prompt_quote_missing）
  * 9. 长句说教墙与双人戏份失衡（monologue_overload / speaker_imbalance）
  * 10. 句首填充词模板化重复（repetitive_opener）、零宽字符（zero_width_char）与省略号单调（ellipsis_overload）
  * 11. 内心独白留在说出口的话里（inner_monologue_spoken）：每句都会被语音念出来

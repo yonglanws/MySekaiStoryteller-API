@@ -1115,9 +1115,9 @@ export class StoryWriter {
           }
         : undefined
     const lintPersonas = resolvedCastPersonas.length > 0 ? resolvedCastPersonas : []
+    const lintContext = { ...plan, personas: lintPersonas }
 
     if (this.settings.polishDialogue === true || explore) {
-      const lintContext = { ...plan, personas: lintPersonas }
       let lintBefore = lintDialogueFidelity(dialogue, lintContext)
       // 两轮台词改写（反套路润色 + 人设 Critic）合并成一轮：
       // 人设 Critic 的提示词已经带上 lint 问题清单，先跑润色再跑 Critic 只是让同一批句子被改两遍，
@@ -1232,6 +1232,21 @@ export class StoryWriter {
     })
     if (addressRepaired > 0) {
       this.logger.info(`[AI] 称呼兜底修正了 ${addressRepaired} 句`)
+    }
+
+    // 硬约束：用户明确给出的必引台词必须逐字逐标点连续出现。
+    // 不受 polishDialogue / explore 开关影响，也不启用其它可选润色 lint。
+    const missingQuoteIssues = lintDialogueFidelity(dialogue, lintContext).issues.filter(
+      (issue) => issue.code === 'prompt_quote_missing'
+    )
+    if (missingQuoteIssues.length > 0) {
+      const quoteDetails = missingQuoteIssues.map((issue) => issue.message)
+      details.push(...quoteDetails.map((message) => `必引台词校验：${message}`))
+      throw new StoryGenerationError(
+        `AI 台词稿没有原样保留用户指定的台词：${quoteDetails.join('；')}`,
+        details,
+        dialogueRaw || null
+      )
     }
 
     // ---- 2.5 语音导演（Voice Direction）与舞台调度并行 -------------------------------------------------------

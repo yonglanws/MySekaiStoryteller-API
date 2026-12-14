@@ -1,6 +1,28 @@
 import type { ExportDiagnostics } from '../types/ExportDiagnostics'
 
-function toSerializable(value: unknown, seen: WeakSet<object> = new WeakSet(), depth = 0): unknown {
+function isExportDiagnostics(value: unknown): value is ExportDiagnostics {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
+  const record = value as Record<string, unknown>
+  return (
+    record.schemaVersion === 1 &&
+    typeof record.generatedAt === 'string' &&
+    Array.isArray(record.motions) &&
+    Array.isArray(record.snippets) &&
+    Array.isArray(record.tts) &&
+    Array.isArray(record.logs) &&
+    record.summary !== null &&
+    typeof record.summary === 'object' &&
+    record.export !== null &&
+    typeof record.export === 'object'
+  )
+}
+
+function toSerializable(
+  value: unknown,
+  seen: WeakSet<object> = new WeakSet(),
+  depth = 0,
+  preserveFullArray = false
+): unknown {
   if (value === null || typeof value !== 'object') {
     if (typeof value === 'string' && value.length > 4000) return `${value.slice(0, 4000)}…`
     if (typeof value === 'bigint') return value.toString()
@@ -15,7 +37,8 @@ function toSerializable(value: unknown, seen: WeakSet<object> = new WeakSet(), d
   if (value instanceof ArrayBuffer) return `[ArrayBuffer ${value.byteLength} bytes]`
   if (ArrayBuffer.isView(value)) return `[${value.constructor.name} ${value.byteLength} bytes]`
   if (Array.isArray(value)) {
-    return value.slice(0, 500).map((item) => toSerializable(item, seen, depth + 1))
+    const items = preserveFullArray ? value : value.slice(0, 500)
+    return items.map((item) => toSerializable(item, seen, depth + 1))
   }
   if (value instanceof Map) {
     return Array.from(value.entries())
@@ -31,9 +54,18 @@ function toSerializable(value: unknown, seen: WeakSet<object> = new WeakSet(), d
       .map((item) => toSerializable(item, seen, depth + 1))
   }
   const result: Record<string, unknown> = {}
+  // 只对真正的 ExportDiagnostics 根对象全量保留顶层 motions；普通日志对象即使带 motions 键也仍限 500 条。
+  const preserveTopLevelMotions = depth === 0 && isExportDiagnostics(value)
   for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
     if (typeof item === 'function') continue
-    result[key] = toSerializable(item, seen, depth + 1)
+    // ExportDiagnostics 顶层的 motions 是完整动作追踪日志（长导出可超过 500 条），全量保留；
+    // 其余数组 / Map / Set 继续限制 500 条，循环引用与深度保护不变。
+    result[key] = toSerializable(
+      item,
+      seen,
+      depth + 1,
+      preserveTopLevelMotions && key === 'motions' && Array.isArray(item)
+    )
   }
   return result
 }

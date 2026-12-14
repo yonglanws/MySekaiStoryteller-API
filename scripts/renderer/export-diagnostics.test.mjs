@@ -48,7 +48,7 @@ function loadDiagnostics() {
     compiled.get(filename).runInContext(context)(exports, require)
     return exports
   }
-  return load('managers/video-export/ExportDiagnostics.ts')
+  return { ...load('managers/video-export/ExportDiagnostics.ts'), __context: context }
 }
 
 function input() {
@@ -462,6 +462,57 @@ test('buildExportDiagnostics aligns real pre-fenced delays & Now durations witho
   assert.equal(Math.round(report.snippets[1].plannedDurationMs), 3267)
   assert.equal(report.snippets[1].driftMs, 0)
   assert.equal(report.anomalies.length, 0)
+})
+
+test('sanitizeDiagnostics preserves every motion event beyond the 500-item cap', () => {
+  const { buildExportDiagnostics, sanitizeDiagnostics, __context } = loadDiagnostics()
+  const motion = Array.from({ length: 640 }, (_, index) => ({
+    seq: index,
+    at: 1000 + index,
+    modelId: 1,
+    channel: index % 2,
+    name: 'w-normal-nod01',
+    event: 'started',
+    snippetIndex: 1
+  }))
+  const report = buildExportDiagnostics({ ...input(), motion })
+  assert.equal(report.motions.length, 640)
+  assert.equal(report.summary.motionEvents, report.motions.length)
+
+  const sanitized = sanitizeDiagnostics(report)
+  assert.equal(sanitized.motions.length, 640, 'motions must not be truncated to 500')
+  assert.equal(sanitized.summary.motionEvents, sanitized.motions.length)
+  assert.equal(sanitized.motions[0].seq, 0)
+  assert.equal(sanitized.motions[500].seq, 500)
+  assert.equal(sanitized.motions[639].seq, 639, 'tail motion event must survive sanitization')
+  assert.equal(sanitized.motions[639].at, 1000 + 639)
+
+  // Ordinary arrays / Map / Set keep the 500-item cap; cycle and depth guards stay intact.
+  // Build Map/Set in the transpiled module's realm so its instanceof checks apply.
+  const makeMap = vm.runInContext('(entries) => new Map(entries)', __context)
+  const makeSet = vm.runInContext('(values) => new Set(values)', __context)
+  const misc = {
+    items: Array.from({ length: 600 }, (_, index) => index),
+    map: makeMap(Array.from({ length: 600 }, (_, index) => [`k${index}`, index])),
+    set: makeSet(Array.from({ length: 600 }, (_, index) => index)),
+    nested: { a: { b: { c: { d: { e: { f: { g: 'too deep' } } } } } } }
+  }
+  misc.self = misc
+  const sanitizedMisc = sanitizeDiagnostics(misc)
+  assert.equal(sanitizedMisc.items.length, 500)
+  assert.equal(sanitizedMisc.map.length, 500)
+  assert.equal(sanitizedMisc.set.length, 500)
+  assert.equal(sanitizedMisc.self, '[circular]')
+  assert.equal(sanitizedMisc.nested.a.b.c.d.e.f, '[depth-limit]')
+
+  const plainMotions = sanitizeDiagnostics({
+    motions: Array.from({ length: 640 }, (_, index) => ({ seq: index }))
+  })
+  assert.equal(
+    plainMotions.motions.length,
+    500,
+    'plain objects with a motions key must not bypass the 500-item cap'
+  )
 })
 
 test('punctuation-only Talk does not trigger missing Irodori ttsText or duration anomalies', () => {

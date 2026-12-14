@@ -849,6 +849,11 @@ function sanitizeWonderhoyTics(story: StoryData | JsonRecord): number {
     if (id >= 0 && path) modelPathById.set(id, path)
   }
   const talks = snippets.filter((snippet) => snippet.type === 'Talk')
+  const talkProbeLines = collectTalkEmotionRecords(snippets, models).map((rec) => ({
+    content: rec.content,
+    emotion: rec.emotion,
+    sceneId: String(rec.sceneId)
+  }))
   const allowedSpeakers = new Set<number>()
   let fixed = 0
 
@@ -863,6 +868,7 @@ function sanitizeWonderhoyTics(story: StoryData | JsonRecord): number {
     const isEmu = /(?:14emu|emu)/i.test(path) || /笑梦|Emu/i.test(speaker)
     const emotion = str(data.emotion)
     const cheerful = emotion === '开心' || emotion === '惊讶'
+    const cheerfulScene = isCheerfulComedyContext(talkProbeLines, i)
     const tenseWindow = talks
       .slice(Math.max(0, i - 2), Math.min(talks.length, i + 3))
       .some((talk) => {
@@ -870,7 +876,7 @@ function sanitizeWonderhoyTics(story: StoryData | JsonRecord): number {
         const rowEmotion = str(row.emotion)
         return (
           rowEmotion === '伤心' ||
-          rowEmotion === '生气' ||
+          (rowEmotion === '生气' && !cheerfulScene) ||
           rowEmotion === '害怕' ||
           WONDERHOY_TENSE_RE.test(str(row.content))
         )
