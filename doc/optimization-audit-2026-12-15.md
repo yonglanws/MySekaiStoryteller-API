@@ -1,48 +1,66 @@
-# MSST 剧本生成、Live2D 演出与导出性能审查
+# MSST 剧本生成、Live2D 演出与导出性能检查报告
 
-日期：2026-12-14
+日期：2026-12-15
 
-范围：用户提示词约束（harness/提示词）、Live2D 动作调度与导出诊断、SekaiST 与 SekaiStoryExporter 源码对照、本机官方转换故事导出基线，以及修复后的同输入复测。
+范围：用户提示词约束（harness/提示词）、Live2D 动作调度与导出诊断、SekaiST 与 SekaiStoryExporter 源码对照、本机官方转换故事导出基线，以及两轮修复后的回归验证。
 
 ## 结论
 
-- 修复了三类确定性缺陷：必引台词被改写仍能通过、动作诊断 `motions` 超过 500 条被截断、喜剧斗嘴场景误杀凤笑梦 `Wonderhoy` 动作（仓库既有失败回归测试）。
+- 第一轮修复了三类确定性缺陷：必引台词被改写仍能通过、动作诊断 `motions` 超过 500 条被截断、喜剧斗嘴场景误杀凤笑梦 `Wonderhoy` 动作（仓库既有失败回归测试）。
+- 第二轮按独立审查意见加固了必引台词校验：模型返回的 `quotedLines` 不能再改写或凭空增加必引台词；术语归一化、内心独白剥离、称呼兜底不会改坏必引原句；润色/人设 Critic 若丢失必引台词不会被采纳。
 - 动作循环保护保持不变：`AdvancedModel` 仍强制单次播放并保持末帧，避免 motion3 资源自带 `Meta.Loop` 周期性重启造成姿态跳变。
-- 基线导出耗时主要落在帧泵与虚拟时钟推进（`pumpMs`、`tickMs`）、快照读回（`snapshotMs`）；编码 flush 仅数十毫秒。当前没有 GPU timer query 证据，因此本报告不声称 GPU 绘制耗时或 GPU 提速。修复后复测的墙钟差异来自运行间波动，不作为代码提速结论。
+- 基线导出耗时主要落在帧泵与虚拟时钟推进（`pumpMs`、`tickMs`）、快照读回（`snapshotMs`）；编码 flush 仅数十毫秒。当前没有 GPU timer query 证据，因此本报告不声称 GPU 绘制耗时或 GPU 提速。两轮修复均未改动渲染/编码热路径，修复后复测的墙钟差异不作为代码提速结论。
 
 ## 已落地修复与验证
 
 ### 1. 必引台词逐字逐标点校验
 
 - `src/host/ai/dialogueLinter.ts:355-375`：`promptQuoteIssues` 从“忽略标点后二元组相似度 ≥ 0.35”改为逐字逐标点连续 `includes` 匹配；缺句、改标点、改非标点字符或拆到多句都报 `prompt_quote_missing`。
-- `src/host/ai/storyWriter.ts:1237-1250`：在确定性清理（内心独白剥离、称呼修正）之后执行必引台词硬校验，不受 `polishDialogue` / `explore` 开关影响，也不启用其它可选润色 lint；失败时抛 `StoryGenerationError` 并在 `details` 中列出缺失台词。
+- `src/host/ai/storyWriter.ts:1244-1257`：在确定性清理之后执行必引台词硬校验，不受 `polishDialogue` / `explore` 开关影响，也不启用其它可选润色 lint；失败时抛 `StoryGenerationError` 并在 `details` 中列出缺失台词。
 - `src/host/ai/staged/helpers.ts:408-416`：`extractQuotedLines` 移除 60 字符与 6 条的上限，长引用与多条引用不再被静默丢弃。
-- `src/host/ai/staged/cast.ts:661-711`、`:738-758`、`:855-875`：`parseQuotedLines` 逐字保留模型返回的 `quotedLines`；`normalizeCastPlan` 始终把提示词原文提取的引号台词合并进 `quotedLines`；缺少 `understanding` 或走 `fallbackCastPlan` 时也补齐必引台词，避免硬校验静默失效。
-- 测试：`scripts/api/prompt-adherence.test.mjs` 新增原句通过、漏句、标点变化、非标点字符变化、拆句、长引用、超过 6 条、缺少 understanding、选角回退等用例；`scripts/api/story-writer.test.mjs` 新增 staged 流水线在 `polishDialogue=false` 且 `explore=false` 时拦截被改写必引台词、且不进入可选润色/审校阶段的用例。
+- `src/host/ai/staged/cast.ts`：`parseQuotedLines` 只接受在用户提示词原文中逐字出现的模型引用并去重；`normalizeCastPlan` 始终把提示词原文提取的引号台词合并进 `quotedLines`；缺少 `understanding` 或走 `fallbackCastPlan` 时也补齐必引台词。
 
-### 2. 导出诊断 `motions` 全量保留
+### 2. 审查轮加固（253730f）
+
+- **模型引用不再污染硬约束**：`src/host/ai/staged/cast.ts:663-675` 过滤掉模型改写、补写或重复的 `quotedLines`，只保留提示词原文中逐字出现的条目；`promptQuoteIssues` 只校验用户真正写出的引用。
+- **保护必引原句不被确定性清理改写**：
+  - `src/host/ai/staged/helpers.ts:67-78` 的 `cleanText` 增加 `preserveTerms`，`src/host/ai/staged/dialogue.ts:248-267` 在台词包含必引原句时跳过 `normalizePjskTerminology`（如 `宁宁机器人` → `宁宁号`、`Wonderhoi` → `Wonderhoy`）。
+  - `src/host/ai/staged/dialogue.ts:733-783` 的 `stripSpokenInnerMonologue` 接收必引原句列表：若常规剥离会删掉原句中的括号内容则保留原句；原句之外的括号内容仍照常清理。
+  - `src/host/ai/dialogueLinter.ts:693-710` 的 `repairDialogueAddresses` 跳过包含必引原句的台词行，避免称呼兜底改坏原句。
+- **润色/Critic 采纳条件**：`src/host/ai/storyWriter.ts:1119-1120` 新增 `countMissingQuotes`；polish 采纳（`:1151-1156`）与 critic 采纳（`:1202-1208`）均要求 `prompt_quote_missing` 数量不增加，丢失必引台词的改写不会被采纳，随后硬校验继续兜底。
+
+### 3. 导出诊断 `motions` 全量保留
 
 - `src/common/export/diagnosticsFormat.ts:3-72`：增加 `isExportDiagnostics` 形状守卫；只有真正的 `ExportDiagnostics` 根对象的顶层 `motions` 数组全量保留，普通日志对象即使带 `motions` 键也仍限制 500 条；普通数组、`Map`、`Set` 的 500 条上限与循环引用、深度保护不变。
 - 测试：`scripts/renderer/export-diagnostics.test.mjs` 覆盖 640 条动作事件全量保留、`summary.motionEvents` 与数组长度一致、末尾 `seq` 保留，以及普通对象 `motions` 仍限 500 条。
 
-### 3. 喜剧斗嘴误杀 Wonderhoy 回归修复
+### 4. 喜剧斗嘴误杀 Wonderhoy 回归修复
 
 - `src/host/ai/officialLinter.ts:849-880`：`sanitizeWonderhoyTics` 使用既有的 `isCheerfulComedyContext` 判定欢快喜剧主导段落，使“开心占多数的喜剧斗嘴里出现玩笑式生气”不再被当成紧张场景而替换掉 `w-happy-wandahoi01`。
 - 该用例 `scripts/stories/acting-fidelity.test.mjs:1859` 在改动前的干净 `HEAD` 上本来就失败；修复后故事测试套件通过。
 
-### 4. 保持不动的语义
+### 5. 保持不动的语义
 
 - `src/renderer/src/model/AdvancedModel.ts:828-846`：继续对所有加载的 motion 调用 `setIsLoop(false)`，非循环动作保持末帧；既有回归 `scripts/ai/motion-parity-wave4.test.mjs:592-610` 明确断言 `Meta.Loop=true` 的场景动作也单次播放。SekaiST `PlayableAnimator.cs:344` 与 SekaiStoryExporter `motion.rs:42-68` 会遵循循环标记，这是有意保留的差异；未来若需要循环，应增加显式 cue 级 opt-in 后再做逐帧对照。
 
+## 审查发现与处理结果
+
+| 级别 | 审查发现 | 处理 |
+| --- | --- | --- |
+| P2 | 模型返回的 `quotedLines` 被并入必引台词，改写/幻觉一条会导致生成必然失败 | 已修复：只接受提示词原文中逐字出现的模型引用；补测试 |
+| P2 | 确定性清理（术语归一化、内心独白剥离、称呼兜底）可能改坏必引原句 | 已修复：三处清理均保护必引原句，原句外内容仍照常清理；补测试 |
+| P2 | 润色/Critic 采纳条件可能采纳丢失必引台词的改写，随后被硬校验打回 | 已修复：采纳条件要求 `prompt_quote_missing` 数量不增加；补 staged 流水线测试 |
+| P3 | 模型返回的 `quotedLines` 未去重，导致重复提示与重复错误 | 已修复：`parseQuotedLines` trim 后去重；补测试 |
+
 ## 验证记录
 
-- 测试先行红灯：临时还原生产代码到 `HEAD` 并重建 host 后，4 个新增用例全部失败；恢复修复后定向测试 34/34 通过。
+- 测试先行红灯：第一轮临时还原生产代码到 `HEAD` 并重建 host 后，4 个新增用例全部失败；恢复修复后定向测试 34/34 通过。第二轮新增用例在修复前同样复现失败（模型改写引用被硬校验误报、术语归一化/括号剥离改坏原句），修复后定向测试 37/37 通过。
 - 类型检查与构建：host/web `tsc --noEmit` 通过；host `tsc` 构建通过；Vite web 构建通过。
-- 回归：完整单元测试 769 通过、0 失败；官方故事测试 32 通过、7 跳过、0 失败。
+- 回归：完整单元测试 772 通过、0 失败；官方故事测试 32 通过、7 跳过、0 失败。
 
 ## 官方样本基线与修复后复测
 
-样本：`resources/stories/event_145_08.sekai-story.json`（官方剧情转换后的故事，212 个片段、49 句 Talk）。
+样本：`resources/stories/event_145_08.sekai-story.json`（官方剧情转换后的故事，212 个片段、49 句 Talk）。第二轮审查修复仅涉及宿主 AI 文本处理，不触及渲染/编码路径，以下复测结果仍然有效。
 
 | 指标 | 基线 | 修复后 |
 | --- | --- | --- |
@@ -78,9 +96,11 @@
 
 ### 提示词遵循与 harness
 
-1. **把提示词贴合纳入终审触发条件**：`src/host/ai/storyWriter.ts:1562-1568` 的 `reviewNeeded` 目前只看校验告警、动作覆盖率 `<0.6` 与 Talk 数量；结构合法但漏角色分配、情节点顺序错误或含禁写项的剧本可能跳过 `director-review`。建议把必引台词之外的 `prompt_coverage_gap`、角色分配、情节点顺序与负面约束检查也纳入触发条件，并保留显式 `directorReview` 覆盖。
+1. **把提示词贴合纳入终审触发条件**：`src/host/ai/storyWriter.ts:1562-1568` 的 `reviewNeeded` 目前只看校验告警、动作覆盖率 `<0.6` 与 Talk 数量；结构合法但漏角色分配、情节点顺序错误或含禁写项的剧本可能跳过 `director-review`。建议把必引台词之外的角色分配、情节点顺序与负面约束检查也纳入触发条件，并保留显式 `directorReview` 覆盖。
 2. **建立逐约束的离线评测**：`scripts/stories/ai-eval.mjs` 当前场景偏通用，聚合摘要没有分项 adherence 分数。建议增加一组含六类明确约束（角色/关系/情节点顺序/引用台词/语气/负面约束）的固定场景，分别统计通过率，目标必选项 100%。
 3. **收窄“必引台词”的误报面**：当前任何 ≥4 字符的引号文本都会被当成必引台词并硬失败；如果用户用引号写标题、术语或曲名，可能误伤。建议在提示词解析层区分“台词引用”与普通引号短语，或允许调用方显式标记必引台词。
+4. **`single` / `chat` 流水线补齐校验**：目前 `generateSingle` 不调用 `lintDialogueFidelity`，必引台词硬校验只覆盖 `staged` / `hybrid` / `agent` 统一流水线；若默认路径外也要求贴合约束，应补齐。
+5. **引用缺失时利用 `dialogue-repair` 重试**：当前必引台词不匹配直接抛 `StoryGenerationError`，可考虑先携带缺失项走一次 `dialogue-repair`，仍不匹配再失败，减少 LLM 偶发漏写导致的整次生成失败。
 
 ### Live2D 演出还原
 
@@ -97,8 +117,8 @@
 
 ## 证据状态与未覆盖
 
-- 确定性验证：TDD 红灯/绿灯、host/web 类型检查、host/Vite 构建、单元测试 769 项、故事测试 32 项通过/7 项跳过、同输入渲染（212 片段、21,099 帧）、诊断动作事件 776/776、FFmpeg 流信息/黑场/响度、SSIM 0.9961。
-- 独立子代理复核：提示词约束缺口、Live2D loop/fade/队列差异、官方复现前置条件、GPU 测量缺口均由独立复核员从源码确认。
+- 确定性验证：TDD 红灯/绿灯、host/web 类型检查、host/Vite 构建、单元测试 772 项、故事测试 32 项通过/7 项跳过、同输入渲染（212 片段、21,099 帧）、诊断动作事件 776/776、FFmpeg 流信息/黑场/响度、SSIM 0.9961。
+- 独立子代理复核与代码审查：提示词约束缺口、Live2D loop/fade/队列差异、官方复现前置条件、GPU 测量缺口由独立复核员从源码确认；第二轮代码审查发现的 4 项问题均已修复并补测试。
 - 未覆盖：
   - 本机没有原始 PJSK scenario JSON 与语料索引，只重放了仓库已有的官方剧情转换故事，不能声称与游戏原始场景逐帧等价。
   - 没有 `MSS_LLM_API_KEY`，未执行真实在线模型的提示词遵循盲评与带 TTS 的完整导出基准。
