@@ -1205,7 +1205,6 @@ test('staged pipeline expands a too-short dialogue once', async (t) => {
   assert.ok(talks.length >= 30, `expected >=30 talks, got ${talks.length}`)
 })
 
-
 const understandingReply = {
   explicitRequests: ['瑞希把伞借给绘名'],
   implicitSubtext: '绘名不想欠人情，嘴上嫌弃',
@@ -1581,6 +1580,128 @@ test('staged pipeline directorReview stage patches PlaySe/Wait/acting while pres
   assert.ok(talks[0].data.ttsText.includes('😊'))
   assert.ok(talks[1].data.ttsText.includes('😮‍💨'), 'ZWJ emoji 😮‍💨 must remain intact')
   assert.ok(talks[2].data.ttsText.includes('🌬️'), 'VS16 emoji 🌬️ must remain intact')
+})
+
+test('director-review receives prompt adherence gaps from the dialogue lint', async (t) => {
+  const dialogueLines = [
+    '今天也一起练习吧。',
+    '嗯，先从哪首开始？',
+    '……都可以。',
+    '那就从副歌开始吧。',
+    '我把谱子放在桌上了。',
+    '我看看。',
+    '这里改成了新的和弦。',
+    '听起来不错。',
+    '那就再来一次。',
+    '好。',
+    '这次从第二段开始。',
+    '明白。'
+  ]
+  const reviewPrompts = []
+  const mock = await startMockLlm(({ system, user }) => {
+    if (system.includes('Director Review')) {
+      reviewPrompts.push(user)
+      return {
+        dramaticArc: '节奏自然。',
+        emotionalContinuityAndVoice: '口吻贴合。',
+        audioAndSeDesign: '无需改动。',
+        stageRhythm: '节奏合适。',
+        actingNaturalness: '动作自然。',
+        concreteFixes: [],
+        operations: []
+      }
+    }
+    switch (stageOf(system)) {
+      case 'cast':
+        return {
+          ...castReply,
+          cast: [
+            { modelId: 1, name: '瑞希', role: '发起' },
+            { modelId: 2, name: '绘名', role: '回应' }
+          ]
+        }
+      case 'dialogue':
+        return {
+          title: '放学后',
+          turns: dialogueLines.map((content, index) => ({
+            speaker: index % 2 === 0 ? '瑞希' : '绘名',
+            lines: [content]
+          }))
+        }
+      case 'staging':
+        return stagingReply
+      case 'direction':
+        return {
+          background: 'bg_room.jpg',
+          bgm: 'bgm00003.mp3',
+          bgmStop: true,
+          lines: dialogueLines.map((_, index) => {
+            const speakerIndex = Math.floor(index / 2)
+            const isRui = index % 2 === 0
+            const motions = isRui
+              ? ['w-normal-nod01', 'w-normal-tilthead01', 'w-normal-relief01']
+              : ['e-normal-nod01', 'e-normal-tilthead01', 'e-normal-relief01']
+            return {
+              id: `l${index + 1}`,
+              motion: motions[speakerIndex % motions.length],
+              facial: speakerIndex % 2 === 0 ? 'face_smile_01' : 'face_normal_01'
+            }
+          })
+        }
+      default:
+        throw new Error(`unexpected request: ${system.slice(0, 40)}`)
+    }
+  })
+  t.after(() => mock.close())
+  process.env.MSS_TEST_LLM_KEY = 'test-key'
+  const baseCatalog = catalog.get()
+  const reviewCatalog = {
+    get: () => ({
+      ...baseCatalog,
+      models: baseCatalog.models.map((model) =>
+        model.id === 1
+          ? {
+              ...model,
+              motions: [...model.motions, 'w-normal-tilthead01', 'w-normal-relief01']
+            }
+          : {
+              ...model,
+              motions: [
+                ...model.motions,
+                'e-normal-nod01',
+                'e-normal-tilthead01',
+                'e-normal-relief01'
+              ],
+              facials: [...model.facials, 'face_smile_01']
+            }
+      )
+    })
+  }
+  const settings = makeSettings(mock.baseUrl, {
+    polishDialogue: true,
+    targetMinutes: 0.2
+  })
+  const writer = new StoryWriter(
+    new LlmClient(settings, new Logger({ type: 'hidden' })),
+    settings,
+    reviewCatalog,
+    new Logger({ type: 'hidden' })
+  )
+
+  const gapResult = await writer.generate({
+    prompt: '瑞希演女仆玛利亚，放学后和绘名在房间里练习。',
+    translateForTts: false,
+    targetMinutes: 0.2
+  })
+  assert.ok(
+    gapResult.meta.stages.some((stage) => stage.stage === 'director-review' && stage.ok),
+    'missing role assignment should reach director-review'
+  )
+  assert.ok(gapResult.meta.directorReview)
+  assert.ok(
+    reviewPrompts[0]?.includes('女仆玛利亚'),
+    'director-review prompt should carry the prompt adherence gap'
+  )
 })
 
 test('buildCastPrompt locks cast to explicitly named duo even when prompt mentions 活动风格', () => {

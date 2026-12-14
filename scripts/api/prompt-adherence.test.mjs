@@ -93,10 +93,17 @@ test('splitSpokenContent keeps only the spoken words and collects inner monologu
   assert.deepEqual(splitSpokenContent('（微笑）早上好啊。'), { spoken: '早上好啊。', inner: [] })
   assert.deepEqual(splitSpokenContent('*叹气*算了吧。'), { spoken: '算了吧。', inner: [] })
   assert.deepEqual(splitSpokenContent('……我不回去。'), { spoken: '……我不回去。', inner: [] })
-  assert.deepEqual(splitSpokenContent('（……刚才那句……是在说我吗？）'), { spoken: '', inner: ['……刚才那句……是在说我吗？'] })
+  assert.deepEqual(splitSpokenContent('（……刚才那句……是在说我吗？）'), {
+    spoken: '',
+    inner: ['……刚才那句……是在说我吗？']
+  })
   assert.deepEqual(findSpokenInnerMonologue('（果然还是不行啊）怎么会。'), ['果然还是不行啊'])
   assert.deepEqual(findSpokenInnerMonologue('（小声）怎么会。'), [], '音量提示是舞台动作，不算独白')
-  assert.deepEqual(findSpokenInnerMonologue('（心里一紧）怎么会。'), [], '神态提示同样不算独白（照样会被剥离）')
+  assert.deepEqual(
+    findSpokenInnerMonologue('（心里一紧）怎么会。'),
+    [],
+    '神态提示同样不算独白（照样会被剥离）'
+  )
 })
 
 test('stripSpokenInnerMonologue moves inner thoughts out of spoken lines and silences whole-monologue lines', () => {
@@ -105,10 +112,15 @@ test('stripSpokenInnerMonologue moves inner thoughts out of spoken lines and sil
     title: '排演',
     lines: [
       line('l1', '司', '我只是抓到感觉了，接着来！（……那天也是这么安静。）'),
-      line('l2', '司', '（大家都带咲希去看病了，只剩我一个人。）（我弹着《小星星》，一直等到半夜。）', {
-        emotion: '伤心',
-        closeWindowAfter: true
-      }),
+      line(
+        'l2',
+        '司',
+        '（大家都带咲希去看病了，只剩我一个人。）（我弹着《小星星》，一直等到半夜。）',
+        {
+          emotion: '伤心',
+          closeWindowAfter: true
+        }
+      ),
       line('l3', '咲希', '（……刚才那句……是在说我吗？）'),
       line('l4', '咲希', '（……不能让哥哥再担心了。）', { inner: '强撑' }),
       line('l5', '司', '我讨厌咲希，如果咲希消失就好了。'),
@@ -148,7 +160,12 @@ test('stripSpokenInnerMonologue moves inner thoughts out of spoken lines and sil
 })
 
 test('single-shot stories get the same treatment at the story level', () => {
-  const talk = (content) => ({ type: 'Talk', wait: true, delay: 0, data: { speaker: '司', content, modelId: 1013 } })
+  const talk = (content) => ({
+    type: 'Talk',
+    wait: true,
+    delay: 0,
+    data: { speaker: '司', content, modelId: 1013 }
+  })
   const story = {
     models: [],
     images: [],
@@ -162,7 +179,9 @@ test('single-shot stories get the same treatment at the story level', () => {
   }
   assert.equal(stripStorySpokenParentheticals(story), 2)
   assert.deepEqual(
-    story.snippets.filter((snippet) => snippet.type === 'Talk').map((snippet) => snippet.data.content),
+    story.snippets
+      .filter((snippet) => snippet.type === 'Talk')
+      .map((snippet) => snippet.data.content),
     ['好！开始排练吧！', '……', '我讨厌咲希，如果咲希消失就好了。', '……']
   )
 })
@@ -322,7 +341,10 @@ test('repairDialogueAddresses fixes honorific variants without touching ordinary
 test('normalizeDialogue parses the inner subtext channel from object and string lines', () => {
   const plan = normalizeCastPlan(
     {
-      cast: [{ modelId: 1013, name: '司', role: '主演' }, { modelId: 1002, name: '咲希', role: '妹妹' }]
+      cast: [
+        { modelId: 1013, name: '司', role: '主演' },
+        { modelId: 1002, name: '咲希', role: '妹妹' }
+      ]
     },
     makeView(),
     { scene: '司和咲希排练', personas: [], targetMinutes: 3 }
@@ -333,7 +355,11 @@ test('normalizeDialogue parses the inner subtext channel from object and string 
         {
           speaker: '司',
           lines: [
-            { content: '咲希，今天也一起练吧！', inner: '其实昨晚没睡好，怕被听出来\n想掩饰', closeWindowAfter: true },
+            {
+              content: '咲希，今天也一起练吧！',
+              inner: '其实昨晚没睡好，怕被听出来\n想掩饰',
+              closeWindowAfter: true
+            },
             '……嗯。',
             { content: '（……好安静。）', inner: '心里发慌' }
           ]
@@ -369,7 +395,9 @@ test('linter flags spoken inner monologue, ellipsis monotone and a missing user-
       line(`l${index + 1}`, '司', index < 4 ? '……等一下。' : `第${index}句台词。`)
     )
   }
-  const ellipsis = lintDialogueFidelity(weary).issues.filter((issue) => issue.code === 'ellipsis_overload')
+  const ellipsis = lintDialogueFidelity(weary).issues.filter(
+    (issue) => issue.code === 'ellipsis_overload'
+  )
   assert.deepEqual(
     ellipsis.map((issue) => issue.lineId),
     ['l3', 'l4'],
@@ -387,13 +415,18 @@ test('linter flags spoken inner monologue, ellipsis monotone and a missing user-
     ]
   }
   assert.equal(
-    lintDialogueFidelity(balanced).issues.filter((issue) => issue.code === 'ellipsis_overload').length,
+    lintDialogueFidelity(balanced).issues.filter((issue) => issue.code === 'ellipsis_overload')
+      .length,
     0
   )
 
   const plan = {
     pairwiseAddress: undefined,
-    understanding: { quotedLines: ['我讨厌咲希，如果咲希消失就好了'], explicitRequests: [], canonHooks: [] }
+    understanding: {
+      quotedLines: ['我讨厌咲希，如果咲希消失就好了'],
+      explicitRequests: [],
+      canonHooks: []
+    }
   }
   const missing = lintDialogueFidelity(
     { title: 'x', lines: [line('l1', '司', '我们重新排一遍吧。'), line('l2', '咲希', '好的。')] },
@@ -439,32 +472,25 @@ test('linter requires user-required quoted lines verbatim, including punctuation
   assert.equal(partial.length, 1, '多条必引台词漏掉其中一条也要报告')
   assert.ok(partial[0].message.includes('明天也一起加油吧'))
   assert.equal(
-    lintQuotes([
-      line('l1', '司', '我讨厌咲希……如果咲希消失就好了。'),
-      line('l2', '咲希', '……')
-    ]).length,
+    lintQuotes([line('l1', '司', '我讨厌咲希……如果咲希消失就好了。'), line('l2', '咲希', '……')])
+      .length,
     1,
     '标点被改写（全角逗号变省略号）必须报告'
   )
   assert.equal(
-    lintQuotes([
-      line('l1', '司', '我讨厌咲希,如果咲希消失就好了。'),
-      line('l2', '咲希', '……')
-    ]).length,
+    lintQuotes([line('l1', '司', '我讨厌咲希,如果咲希消失就好了。'), line('l2', '咲希', '……')])
+      .length,
     1,
     '标点被改写（全角逗号变半角逗号）必须报告'
   )
   assert.equal(
-    lintQuotes([
-      line('l1', '司', '我讨厌咲希，如果咲希不见就好了。'),
-      line('l2', '咲希', '……')
-    ]).length,
+    lintQuotes([line('l1', '司', '我讨厌咲希，如果咲希不见就好了。'), line('l2', '咲希', '……')])
+      .length,
     1,
     '非标点字符被改写必须报告'
   )
   assert.equal(
-    lintQuotes([line('l1', '司', '我讨厌咲希，'), line('l2', '司', '如果咲希消失就好了。')])
-      .length,
+    lintQuotes([line('l1', '司', '我讨厌咲希，'), line('l2', '司', '如果咲希消失就好了。')]).length,
     1,
     '原句被拆到两句里、不再连续时必须报告'
   )
@@ -510,7 +536,10 @@ test('complex prompts lift the runtime budget and carry their beats, quotes and 
     {
       title: '排演',
       event: '司把哥哥代入了自己',
-      cast: [{ modelId: 1013, name: '司', role: '主演' }, { modelId: 1002, name: '咲希', role: '妹妹' }],
+      cast: [
+        { modelId: 1013, name: '司', role: '主演' },
+        { modelId: 1002, name: '咲希', role: '妹妹' }
+      ],
       understanding: {
         explicitRequests: ['咲希听到那句话'],
         styleAnchor: '亲情催泪，从日常急转直下',
@@ -535,7 +564,12 @@ test('complex prompts lift the runtime budget and carry their beats, quotes and 
   const shortPlan = normalizeCastPlan(
     {
       cast: [{ modelId: 1013, name: '司', role: '主演' }],
-      understanding: { explicitRequests: ['日常'], implicitSubtext: 'x', canonHooks: [], avoidList: [] }
+      understanding: {
+        explicitRequests: ['日常'],
+        implicitSubtext: 'x',
+        canonHooks: [],
+        avoidList: []
+      }
     },
     makeView(),
     { scene: '写个咲希和司的日常', personas: [], targetMinutes: 3 }
@@ -603,6 +637,47 @@ test('prompt quoted lines survive partial cast output, long quotes, missing unde
   )
 })
 
+test('quoted titles, terms and song names are not treated as required spoken lines', () => {
+  const view = makeView()
+  const required = '我讨厌咲希，如果咲希消失就好了'
+  const prompt =
+    '写一个标题为「雨夜天台」的短剧，主题是「不要放弃」，背景音乐用「夜に駆ける」，' +
+    `司说"${required}"，宁宁说「宁宁机器人来了」。`
+  assert.deepEqual(extractQuotedLines(prompt), [required, '宁宁机器人来了'])
+  assert.deepEqual(
+    extractQuotedLines('写一篇「夜に駆ける」风格的短剧，再写一个以「雨夜天台」为题的故事。'),
+    [],
+    '「…风格」「以…为题」等后置语境同样不是必引台词'
+  )
+  assert.deepEqual(
+    extractQuotedLines(`司唱完歌后说"${required}"。`),
+    [required],
+    '普通叙述里的「歌」字不能把后面的台词引用误排除'
+  )
+
+  const plan = normalizeCastPlan(
+    {
+      cast: [{ modelId: 1013, name: '司', role: '主演' }],
+      understanding: {
+        quotedLines: ['雨夜天台', '夜に駆ける', required, '宁宁机器人来了'],
+        explicitRequests: [],
+        implicitSubtext: '',
+        relationshipDynamic: '',
+        emotionalArc: '',
+        canonHooks: [],
+        avoidList: []
+      }
+    },
+    view,
+    { scene: prompt, personas: [], targetMinutes: 3 }
+  )
+  assert.deepEqual(
+    plan.understanding.quotedLines,
+    [required, '宁宁机器人来了'],
+    '模型把标题/曲名抄进 quotedLines 时也必须过滤，只保留真正的台词引用'
+  )
+})
+
 test('model-reported quotedLines cannot invent or rewrite required quotes, and duplicates are dropped', () => {
   const view = makeView()
   const required = '我讨厌咲希，如果咲希消失就好了'
@@ -610,12 +685,7 @@ test('model-reported quotedLines cannot invent or rewrite required quotes, and d
     {
       cast: [{ modelId: 1013, name: '司', role: '主演' }],
       understanding: {
-        quotedLines: [
-          required,
-          required,
-          '我讨厌咲希……如果咲希消失就好了',
-          '用户根本没写过的台词'
-        ],
+        quotedLines: [required, required, '我讨厌咲希……如果咲希消失就好了', '用户根本没写过的台词'],
         explicitRequests: [],
         implicitSubtext: '',
         relationshipDynamic: '',
@@ -682,11 +752,7 @@ test('required quotes survive terminology normalization, inner-monologue strippi
     },
     [termQuote]
   )
-  assert.equal(
-    mixed.lines[0].content,
-    `${termQuote}！`,
-    '必引原句之外的括号内容仍应被清理'
-  )
+  assert.equal(mixed.lines[0].content, `${termQuote}！`, '必引原句之外的括号内容仍应被清理')
 
   const addressPlan = {
     cast: [
@@ -700,8 +766,85 @@ test('required quotes survive terminology normalization, inner-monologue strippi
     title: 'x',
     lines: [line('l1', '司', '天马咲希酱，早上好！'), line('l2', '咲希', '哥哥早上好。')]
   }
-  assert.equal(repairDialogueAddresses(addressDialogue, addressPlan), 0, '必引原句所在行不做称呼兜底')
+  assert.equal(
+    repairDialogueAddresses(addressDialogue, addressPlan),
+    0,
+    '必引原句所在行不做称呼兜底'
+  )
   assert.equal(addressDialogue.lines[0].content, '天马咲希酱，早上好！')
+})
+
+test('linter flags missing or out-of-order plot beats and avoid-list violations', () => {
+  const cast = [
+    { modelId: 1013, name: '司', fullName: '天马司', path: '', role: '' },
+    { modelId: 1002, name: '咲希', fullName: '天马咲希', path: '', role: '' }
+  ]
+  const baseUnderstanding = {
+    explicitRequests: [],
+    implicitSubtext: '',
+    relationshipDynamic: '',
+    emotionalArc: '',
+    canonHooks: [],
+    avoidList: []
+  }
+  const beats = ['司邀请咲希去排练', '咲希拒绝邀请', '司独自失落']
+  const missing = lintDialogueFidelity(
+    { title: 'x', lines: [line('l1', '司', '今天天气真好。'), line('l2', '咲希', '是啊。')] },
+    { cast, understanding: { ...baseUnderstanding, plotBeats: beats } }
+  )
+  assert.equal(
+    missing.issues.filter((issue) => issue.code === 'prompt_plot_order').length,
+    3,
+    '三个情节点都没演到时逐个点名'
+  )
+
+  const outOfOrder = lintDialogueFidelity(
+    {
+      title: 'x',
+      lines: [
+        line('l1', '司', '我一个人留在这里，有点失落。'),
+        line('l2', '司', '咲希，一起去排练吧。'),
+        line('l3', '咲希', '不要，我拒绝邀请。')
+      ]
+    },
+    { cast, understanding: { ...baseUnderstanding, plotBeats: beats } }
+  )
+  const orderIssues = outOfOrder.issues.filter((issue) => issue.code === 'prompt_plot_order')
+  assert.equal(orderIssues.length, 1, '只有明显倒序的最后一个情节点被点名')
+  assert.ok(orderIssues[0].message.includes('司独自失落'))
+  assert.ok(orderIssues[0].message.includes('更早'))
+
+  const inOrder = lintDialogueFidelity(
+    {
+      title: 'x',
+      lines: [
+        line('l1', '司', '咲希，一起去排练吧。'),
+        line('l2', '咲希', '不要，我拒绝邀请。'),
+        line('l3', '司', '我一个人留在这里，有点失落。')
+      ]
+    },
+    { cast, understanding: { ...baseUnderstanding, plotBeats: beats } }
+  )
+  assert.equal(
+    inOrder.issues.filter((issue) => issue.code === 'prompt_plot_order').length,
+    0,
+    '按顺序演到情节点时不报错'
+  )
+
+  const avoid = lintDialogueFidelity(
+    {
+      title: 'x',
+      lines: [
+        line('l1', '司', '今天也一起练吧。'),
+        line('l2', '咲希', '今天真是难忘的一天，只要大家在一起一定会越来越好。')
+      ]
+    },
+    { understanding: { ...baseUnderstanding, avoidList: ['禁止说教总结'] } }
+  )
+  assert.ok(
+    avoid.issues.some((issue) => issue.code === 'prompt_avoid_violation'),
+    '用户避坑清单里的禁写项被台词命中时要单独点名'
+  )
 })
 
 test('role assignments survive planning and are checked in the dialogue', () => {
@@ -787,11 +930,18 @@ test('linter flags a repeated "不是A，是B" explanatory tick', () => {
     ]
   })
   const ticks = twice.issues.filter((issue) => issue.code === 'antithesis_tick')
-  assert.deepEqual(ticks.map((issue) => issue.lineId), ['l2'], '保留第一处，多出来的逐条点名')
+  assert.deepEqual(
+    ticks.map((issue) => issue.lineId),
+    ['l2'],
+    '保留第一处，多出来的逐条点名'
+  )
 })
 
 test('dialogue and critic prompts carry the adherence checklist and forbid spoken inner monologue', () => {
-  const personas = loadPersonas({ personaDirs: [path.join(REPO_ROOT, 'personas', 'pjsk')], personas: [] })
+  const personas = loadPersonas({
+    personaDirs: [path.join(REPO_ROOT, 'personas', 'pjsk')],
+    personas: []
+  })
   const view = makeView()
   const plan = normalizeCastPlan(
     {

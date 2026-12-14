@@ -11,7 +11,7 @@ import { Logger } from 'tslog'
 import { loadHostConfig } from '../../out-host/host/config.js'
 import { LlmClient } from '../../out-host/host/ai/llm.js'
 import { CatalogView } from '../../out-host/host/ai/prompt.js'
-import { StoryWriter } from '../../out-host/host/ai/storyWriter.js'
+import { StoryWriter, shouldTriggerDirectorReview } from '../../out-host/host/ai/storyWriter.js'
 
 const catalog = {
   get: () => ({
@@ -1232,6 +1232,15 @@ test('staged StoryWriter blocks rewritten required quotes when polishDialogue=fa
           avoidList: []
         }
       }
+    } else if (system.includes('dialogue-repair')) {
+      seenStages.push('dialogue-repair')
+      payload = {
+        title: '夜晚练习',
+        turns: [
+          { speaker: '瑞希', lines: ['晚上好……今天也一起练习吧。'] },
+          { speaker: '瑞希', lines: ['那就这么说定了。'] }
+        ]
+      }
     } else if (system.includes('第二轮')) {
       seenStages.push('dialogue')
       payload = {
@@ -1311,9 +1320,121 @@ test('staged StoryWriter blocks rewritten required quotes when polishDialogue=fa
   )
   assert.deepEqual(
     seenStages,
-    ['cast', 'dialogue'],
-    'hard quote check rejects right after dialogue without running optional polish/critic stages'
+    ['cast', 'dialogue', 'dialogue-repair'],
+    'hard quote check rejects after one repair attempt without running optional polish/critic stages'
   )
+})
+
+test('staged StoryWriter repairs a missing required quote through dialogue-repair', async (t) => {
+  const prompt = '瑞希在房间里说"晚上好，今天也一起练习吧"，然后笑了。'
+  const requiredQuote = '晚上好，今天也一起练习吧'
+  const seenStages = []
+  let repairPrompt = ''
+  const server = http.createServer(async (req, res) => {
+    let raw = ''
+    req.setEncoding('utf8')
+    for await (const chunk of req) raw += chunk
+    const body = JSON.parse(raw)
+    const messages = body.messages ?? []
+    const system = messages.find((m) => m.role === 'system')?.content ?? ''
+    let payload
+    if (system.includes('第一轮')) {
+      seenStages.push('cast')
+      payload = {
+        title: '夜晚练习',
+        event: '房间里约定练习',
+        logline: '瑞希提出一起练习',
+        background: 'bg_room.jpg',
+        cast: [{ modelId: 1, name: '瑞希', role: '发起' }],
+        outline: ['邀请', '回应'],
+        understanding: {
+          explicitRequests: [],
+          implicitSubtext: '',
+          relationshipDynamic: '',
+          emotionalArc: '',
+          canonHooks: [],
+          avoidList: []
+        }
+      }
+    } else if (system.includes('dialogue-repair')) {
+      seenStages.push('dialogue-repair')
+      repairPrompt = messages.find((m) => m.role === 'user')?.content ?? ''
+      payload = {
+        title: '夜晚练习',
+        turns: [
+          { speaker: '瑞希', lines: [`${requiredQuote}。`] },
+          { speaker: '瑞希', lines: ['那就这么说定了。'] }
+        ]
+      }
+    } else if (system.includes('第二轮')) {
+      seenStages.push('dialogue')
+      payload = {
+        title: '夜晚练习',
+        turns: [
+          { speaker: '瑞希', lines: ['晚上好……今天也一起练习吧。'] },
+          { speaker: '瑞希', lines: ['那就这么说定了。'] }
+        ]
+      }
+    } else if (system.includes('舞台监督')) {
+      seenStages.push('staging')
+      payload = {
+        scenes: [
+          {
+            id: 's1',
+            fromLineId: 'l1',
+            background: 'bg_room.jpg',
+            ambient: 'normal',
+            activeCast: ['瑞希'],
+            bgm: 'silence'
+          }
+        ],
+        events: []
+      }
+    } else if (system.includes('精细演技导演')) {
+      seenStages.push('direction')
+      payload = {
+        background: 'bg_room.jpg',
+        lines: [
+          { id: 'l1', motion: 'w-normal-nod01', facial: 'face_smile_01' },
+          { id: 'l2', motion: 'w-normal-nod01', facial: 'face_smile_01' }
+        ]
+      }
+    } else {
+      throw new Error(`unexpected stage: ${system.slice(0, 40)}`)
+    }
+    res.setHeader('content-type', 'application/json')
+    res.end(
+      JSON.stringify({
+        model: 'mock',
+        choices: [{ message: { content: JSON.stringify(payload) } }]
+      })
+    )
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => server.close())
+
+  process.env.MSS_TEST_LLM_KEY = 'test-key'
+  const settings = makeSettings(`http://127.0.0.1:${server.address().port}/v1`, {
+    pipeline: 'staged',
+    polishDialogue: false,
+    targetMinutes: 0.2,
+    translateForTts: false
+  })
+  const writer = new StoryWriter(
+    new LlmClient(settings, new Logger({ type: 'hidden' })),
+    settings,
+    catalog,
+    new Logger({ type: 'hidden' })
+  )
+  const result = await writer.generate({ prompt, targetMinutes: 0.2, translateForTts: false })
+  const talks = result.story.snippets.filter((snippet) => snippet.type === 'Talk')
+  assert.ok(
+    talks.some((talk) => talk.data.content.includes(requiredQuote)),
+    'repaired dialogue should keep the verbatim required quote'
+  )
+  assert.ok(repairPrompt.includes(requiredQuote), 'repair prompt should name the missing quote')
+  assert.deepEqual(seenStages, ['cast', 'dialogue', 'dialogue-repair', 'staging', 'direction'])
 })
 
 test('staged StoryWriter rejects a polish rewrite that drops a required quote', async (t) => {
@@ -1434,5 +1555,98 @@ test('staged StoryWriter rejects a polish rewrite that drops a required quote', 
     !talks[0].data.content.includes('其实我有点紧张'),
     'parenthetical inner monologue outside the required quote should still be stripped'
   )
-  assert.ok(seenStages.includes('dialogue-polish'), 'polish stage should have run and been rejected')
+  assert.ok(
+    seenStages.includes('dialogue-polish'),
+    'polish stage should have run and been rejected'
+  )
+})
+
+test('director-review gate includes prompt adherence gaps beyond validation warnings and motion coverage', () => {
+  const base = {
+    storyWarnings: [],
+    motionCoverage: 1,
+    talkCount: 12
+  }
+  assert.equal(
+    shouldTriggerDirectorReview({ ...base, promptAdherenceGaps: [] }),
+    false,
+    'clean story skips director-review'
+  )
+  for (const code of [
+    'prompt_coverage_gap',
+    'prompt_plot_order',
+    'prompt_avoid_violation',
+    'prompt_quote_missing'
+  ]) {
+    assert.equal(
+      shouldTriggerDirectorReview({ ...base, promptAdherenceGaps: [{ code }] }),
+      true,
+      `${code} should trigger director-review`
+    )
+  }
+})
+
+test('single and chat pipelines enforce required quotes at the story level and retry with the missing quote named', async (t) => {
+  const prompt = '瑞希在房间里说"晚上好，今天也一起练习吧"，然后笑了。'
+  const requiredQuote = '晚上好，今天也一起练习吧'
+  const requests = []
+  const server = http.createServer(async (req, res) => {
+    let raw = ''
+    req.setEncoding('utf8')
+    for await (const chunk of req) raw += chunk
+    const body = JSON.parse(raw)
+    requests.push(body)
+    const messages = body.messages ?? []
+    const lastUser =
+      [...messages].reverse().find((message) => message.role === 'user')?.content ?? ''
+    const isRepair = lastUser.includes('必引台词校验失败')
+    const content = JSON.stringify(validStory(isRepair ? `${requiredQuote}。` : '晚上好。'))
+    res.setHeader('content-type', 'application/json')
+    res.end(
+      JSON.stringify({
+        model: 'mock-model',
+        choices: [{ message: { content } }],
+        usage: { prompt_tokens: 10, completion_tokens: 20, total_tokens: 30 }
+      })
+    )
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => server.close())
+
+  process.env.MSS_TEST_LLM_KEY = 'test-key'
+  for (const mode of ['story', 'chat']) {
+    requests.length = 0
+    const settings = makeSettings(`http://127.0.0.1:${server.address().port}/v1`, {
+      pipeline: 'single',
+      repairRounds: 1,
+      translateForTts: false,
+      targetMinutes: 0.2
+    })
+    const writer = new StoryWriter(
+      new LlmClient(settings, new Logger({ type: 'hidden' })),
+      settings,
+      catalog,
+      new Logger({ type: 'hidden' })
+    )
+    const result = await writer.generate({
+      mode,
+      prompt,
+      targetMinutes: 0.2,
+      translateForTts: false
+    })
+    assert.equal(result.meta.rounds, 2, `${mode} should retry once after missing required quote`)
+    const talks = result.story.snippets.filter((snippet) => snippet.type === 'Talk')
+    assert.ok(
+      talks.some((talk) => talk.data.content.includes(requiredQuote)),
+      `${mode} should keep the verbatim required quote after repair`
+    )
+    assert.equal(requests.length, 2)
+    const repairUser =
+      [...requests[1].messages].reverse().find((message) => message.role === 'user')?.content ?? ''
+    assert.ok(
+      repairUser.includes(requiredQuote),
+      `${mode} repair hint should name the missing quote: ${repairUser}`
+    )
+  }
 })

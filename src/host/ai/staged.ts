@@ -64,6 +64,7 @@ export {
   buildDialoguePrompt,
   normalizeDialogue,
   buildDialogueRepairPrompt,
+  buildDialogueQuoteRepairPrompt,
   buildDialogueLengthPrompt,
   countDialogueChars,
   condenseDialogue,

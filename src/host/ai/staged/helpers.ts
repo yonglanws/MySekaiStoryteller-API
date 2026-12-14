@@ -404,13 +404,28 @@ export function splitPromptBeats(text: string): string[] {
   return out
 }
 
+/** 引号内容出现在标题/术语/曲名等非台词语境时，不应当成必须念出来的台词。 */
+const NON_DIALOGUE_QUOTE_BEFORE_RE =
+  /(?:标题|题目|主题|曲名|歌名|名字|名称|术语|活动名|章节|作品名?|书名|电影|画名|称呼|外号|口号|标语|店名|地名|技能名|角色名|故事名|篇名|剧名|歌曲|曲子|曲目|歌词|背景音乐|BGM|bgm|关于|围绕|题为|名叫|叫做|名为|(?:唱|写|作|听|选)(?:了)?一首)[^。！？\n]{0,10}$/
+const NON_DIALOGUE_QUOTE_AFTER_RE =
+  /^[^。！？\n]{0,8}(?:作为标题|做标题|为题|这个名字|这个术语|这个曲名|这首歌|这首曲子|的风格|这种风格|那种风格|风格)/
+
 /** 提示词里用引号写出的台词（「」『』“”与半角双引号），需要原样出现在台词稿里。 */
 export function extractQuotedLines(text: string): string[] {
   const out: string[] = []
+  const source = String(text ?? '')
   const re = /[「『“]([^「」『』“”\n]{4,})[」』”]|"([^"\n]{4,})"/g
-  for (const match of String(text ?? '').matchAll(re)) {
+  for (const match of source.matchAll(re)) {
     const quote = (match[1] ?? match[2] ?? '').trim()
-    if (quote && !out.includes(quote)) out.push(quote)
+    if (!quote || out.includes(quote)) continue
+    const start = match.index ?? 0
+    const end = start + match[0].length
+    const before = source.slice(Math.max(0, start - 24), start)
+    const after = source.slice(end, end + 16)
+    if (NON_DIALOGUE_QUOTE_BEFORE_RE.test(before) || NON_DIALOGUE_QUOTE_AFTER_RE.test(after)) {
+      continue
+    }
+    out.push(quote)
   }
   return out
 }

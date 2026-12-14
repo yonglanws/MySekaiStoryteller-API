@@ -16,6 +16,8 @@ export type DialogueLintCode =
   | 'persona_ooc'
   | 'prompt_coverage_gap'
   | 'prompt_quote_missing'
+  | 'prompt_plot_order'
+  | 'prompt_avoid_violation'
   | 'monologue_overload'
   | 'speaker_imbalance'
   | 'repetitive_opener'
@@ -460,6 +462,128 @@ function promptCoverageIssues(
   return issues
 }
 
+/**
+ * 情节点顺序检查：每个 plotBeat 的独有字词应按顺序在台词里出现。
+ * 只做近似覆盖判断（至少命中 2 个独有字，或全部命中），用于发现漏演/明显倒序，
+ * 不要求逐字复述，避免把自然改写的台词误判成走样。
+ */
+function promptPlotOrderIssues(
+  dialogue: StagedDialogue,
+  understanding: NonNullable<StagedCastPlan['understanding']>,
+  castNames: string[]
+): DialogueLintIssue[] {
+  const beats = (understanding.plotBeats ?? [])
+    .map((beat) => beat.trim())
+    .filter(Boolean)
+    .slice(0, 16)
+  if (beats.length < 2 || dialogue.lines.length === 0) return []
+  const lines = dialogue.lines
+  const entries = beats
+    .map((beat, index) => ({ beat, index, chars: distinctiveChars(beat, castNames) }))
+    .filter((entry) => entry.chars.length >= 2)
+  if (entries.length < 2) return []
+
+  const issues: DialogueLintIssue[] = []
+  let lastCompletion = -1
+  for (const entry of entries) {
+    let cumulative = ''
+    let completion = -1
+    for (let index = 0; index < lines.length; index++) {
+      cumulative += `\n${lines[index].content}`
+      if (isCovered(entry.chars, cumulative)) {
+        completion = index
+        break
+      }
+    }
+    const anchorIndex = Math.min(
+      lines.length - 1,
+      Math.floor((entry.index / Math.max(1, beats.length)) * lines.length)
+    )
+    if (completion < 0) {
+      issues.push({
+        lineId: lines[anchorIndex]?.id ?? lines[0].id,
+        code: 'prompt_plot_order',
+        severity: 'medium',
+        message: `第 ${entry.index + 1} 个情节点「${entry.beat}」在台词里没有演到，请按提示词情节点顺序补上`
+      })
+      continue
+    }
+    if (completion < lastCompletion) {
+      issues.push({
+        lineId: lines[completion]?.id ?? lines[0].id,
+        code: 'prompt_plot_order',
+        severity: 'medium',
+        message: `情节点顺序走样：第 ${entry.index + 1} 个情节点「${entry.beat}」在台词里出现得比前一个情节点更早，请按提示词顺序重排`
+      })
+    }
+    lastCompletion = Math.max(lastCompletion, completion)
+  }
+  return issues
+}
+
+/** 把用户避坑清单里的常见约束映射到确定性 Linter 问题码，避免只写在提示词里没人校验。 */
+const PROMPT_AVOID_RULES: Array<{
+  re: RegExp
+  codes: DialogueLintCode[]
+  label: string
+}> = [
+  {
+    re: /说教|总结|升华|鸡汤|大道理|主题|感悟/,
+    codes: ['moralizing_ending', 'therapy_cliche', 'ai_slop_phrasing'],
+    label: '说教总结/升华'
+  },
+  {
+    re: /OOC|崩人设|出戏|人设/i,
+    codes: ['persona_ooc'],
+    label: 'OOC 或人设红线'
+  },
+  {
+    re: /动作|旁白|括号|神态|舞台提示/,
+    codes: ['stage_direction_leak'],
+    label: '动作/旁白描写'
+  },
+  {
+    re: /内心独白|心理描写|心理活动|心声/,
+    codes: ['inner_monologue_spoken'],
+    label: '念出内心独白'
+  },
+  {
+    re: /套路|AI|客服|公众号|模板|排比|升华腔|不是A/i,
+    codes: ['therapy_cliche', 'ai_slop_phrasing', 'antithesis_tick', 'repetitive_opener'],
+    label: 'AI 套路腔'
+  },
+  {
+    re: /称呼|敬语|名字|性别/,
+    codes: ['address_mismatch', 'gender_label_violation'],
+    label: '称呼/性别标签'
+  }
+]
+
+function promptAvoidIssues(
+  understanding: NonNullable<StagedCastPlan['understanding']>,
+  existingIssues: DialogueLintIssue[]
+): DialogueLintIssue[] {
+  const avoidText = (understanding.avoidList ?? []).join('；').trim()
+  if (!avoidText) return []
+  const issues: DialogueLintIssue[] = []
+  const seen = new Set<string>()
+  for (const rule of PROMPT_AVOID_RULES) {
+    if (!rule.re.test(avoidText)) continue
+    const hit = existingIssues.find((issue) => rule.codes.includes(issue.code))
+    if (!hit) continue
+    const key = `${hit.lineId}:${hit.code}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    issues.push({
+      lineId: hit.lineId,
+      code: 'prompt_avoid_violation',
+      severity: hit.severity,
+      message: `用户明确要求避开「${avoidText.slice(0, 80)}」中的${rule.label}，但本句仍命中 ${hit.code}：${hit.message}`
+    })
+  }
+  return issues
+}
+
 function distributionIssues(dialogue: StagedDialogue): DialogueLintIssue[] {
   const issues: DialogueLintIssue[] = []
   const lines = dialogue.lines
@@ -743,7 +867,9 @@ export function repairDialogueAddresses(
  * 5. 连续齐整句长或感叹号过载（uniform_cadence / exclamation_overload）
  * 6. 违背 Stage 1 / 人设称呼表的两两官方称呼（address_mismatch，含姓氏误称）
  * 7. 晓山瑞希性别认同留白红线（gender_label_violation）与确定性 OOC 红线（persona_ooc）
- * 8. 用户明示诉求/官方钩子没有落地（prompt_coverage_gap），引号里的指定台词没有逐字逐标点原样出现（prompt_quote_missing）
+ * 8. 用户明示诉求/官方钩子没有落地（prompt_coverage_gap）、情节点缺失/倒序（prompt_plot_order）、
+ *    引号里的指定台词没有逐字逐标点原样出现（prompt_quote_missing）、
+ *    违反避坑清单（prompt_avoid_violation）
  * 9. 长句说教墙与双人戏份失衡（monologue_overload / speaker_imbalance）
  * 10. 句首填充词模板化重复（repetitive_opener）、零宽字符（zero_width_char）与省略号单调（ellipsis_overload）
  * 11. 内心独白留在说出口的话里（inner_monologue_spoken）：每句都会被语音念出来
@@ -938,12 +1064,16 @@ export function lintDialogueFidelity(
     )
     issues.push(...promptCoverageIssues(dialogue, understanding, castNames))
     issues.push(...promptQuoteIssues(dialogue, understanding))
+    issues.push(...promptPlotOrderIssues(dialogue, understanding, castNames))
   }
 
   issues.push(...distributionIssues(dialogue))
   issues.push(...repetitiveOpenerIssues(dialogue))
   issues.push(...ellipsisOverloadIssues(dialogue))
   issues.push(...antithesisTickIssues(dialogue))
+  if (understanding) {
+    issues.push(...promptAvoidIssues(understanding, issues))
+  }
 
   const flaggedLineIds = Array.from(new Set(issues.map((item) => item.lineId)))
   const hasHigh = issues.some((item) => item.severity === 'high')

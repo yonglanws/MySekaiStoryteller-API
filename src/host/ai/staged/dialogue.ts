@@ -383,6 +383,34 @@ ${raw.slice(0, 4000)}
   }
 }
 
+/**
+ * 必引台词缺失时的最小修复提示：保留上一轮台词稿的说话人、顺序与绝大多数台词，
+ * 只把用户指定但被改写/漏掉的句子逐字逐标点补回，避免整场重写导致新的走样。
+ */
+export function buildDialogueQuoteRepairPrompt(
+  view: CatalogView,
+  plan: StagedCastPlan,
+  options: StagedPromptOptions,
+  previous: StagedDialogue,
+  missingQuotes: readonly string[]
+): StagedMessages {
+  const base = buildDialoguePrompt(view, plan, options)
+  const quotes = missingQuotes.map((quote) => quote.trim()).filter(Boolean)
+  const quoteList = quotes.map((quote) => `- 「${quote}」`).join('\n')
+  const previousJson = JSON.stringify(previous, null, 2)
+  return {
+    system: base.system.replace('第二轮：只写台词稿', 'dialogue-repair 阶段：只修复用户必引台词'),
+    user: `${base.user}\n\n## 上一轮必引台词缺失
+上一轮台词稿没有逐字逐标点原样保留以下用户指定台词：
+${quoteList}
+
+上一轮台词稿：
+${previousJson.slice(0, 8000)}
+
+请基于上一轮台词稿做最小修改：保留原有说话人、顺序与绝大多数台词，只把上面列出的必引台词逐字逐标点原样补进最合适的某一句（可以替换相近的改写句，也可以在该说话人原有句子里接上），不要改动无关句子，不要新增动作/旁白括号。仍然只输出完整的 turns JSON 对象。`
+  }
+}
+
 export function buildDialogueLengthPrompt(
   view: CatalogView,
   plan: StagedCastPlan,
@@ -713,14 +741,15 @@ export function applyDialoguePolish(
     ...dialogue,
     lines: dialogue.lines.map((line) => {
       const updated = replacementMap.get(line.id)
-      return updated ? { ...line, content: updated.content, ...(updated.inner ? { inner: updated.inner } : {}) } : line
+      return updated
+        ? { ...line, content: updated.content, ...(updated.inner ? { inner: updated.inner } : {}) }
+        : line
     })
   }
 }
 
 /** 整句都是内心独白时改用的无声反应句：只显示、不配音。 */
 const SILENT_REACTION = '……'
-
 
 /**
  * 台词只留说出口的话（确定性兜底）：台词会被角色语音逐字念出来，

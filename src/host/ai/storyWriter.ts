@@ -20,6 +20,7 @@ import {
   buildDialoguePrompt,
   buildDialoguePolishPrompt,
   buildDialogueRepairPrompt,
+  buildDialogueQuoteRepairPrompt,
   buildDialogueLengthPrompt,
   applyDirectionDensityPatch,
   buildDirectionDensityPrompt,
@@ -47,6 +48,7 @@ import {
   normalizeStaging,
   resolveCastPersonas,
   estimateDialogueSeconds,
+  extractQuotedLines,
   resolveStoryMinutes,
   stripSpokenInnerMonologue,
   type LlmPipeline,
@@ -64,7 +66,8 @@ import { sanitizeStorySekaiBgms } from './bgmGuard'
 import {
   lintDialogueFidelity,
   repairDialogueAddresses,
-  stripStorySpokenParentheticals
+  stripStorySpokenParentheticals,
+  type DialogueLintIssue
 } from './dialogueLinter'
 import {
   buildLocalizedDirectorReviewHints,
@@ -112,6 +115,53 @@ const DEFAULT_TALK_INAPP_ASSETS = [
 
 const TTS_TRANSLATE_CHUNK_SIZE = 12
 const TTS_TRANSLATE_CONCURRENCY = 4
+
+/** single / chat 一次成稿也必须在最终成片上校验用户明确给出的必引台词。 */
+function assertSingleStoryRequiredQuotes(
+  story: StoryData,
+  view: CatalogView,
+  prompt: string
+): void {
+  const quotedLines = extractQuotedLines(prompt)
+  if (quotedLines.length === 0) return
+  const lines: StagedDialogue['lines'] = []
+  for (const snippet of story.snippets) {
+    if (snippet.type !== 'Talk') continue
+    const content = typeof snippet.data.content === 'string' ? snippet.data.content : ''
+    if (!content) continue
+    lines.push({
+      id: `l${lines.length + 1}`,
+      speaker: typeof snippet.data.speaker === 'string' ? snippet.data.speaker : '',
+      content
+    })
+  }
+  const cast = view.models.map((model) => ({
+    modelId: model.id,
+    name: view.shortName(model),
+    fullName: model.name,
+    path: model.path,
+    role: ''
+  }))
+  const report = lintDialogueFidelity(
+    { title: '', lines },
+    {
+      cast,
+      understanding: {
+        explicitRequests: [],
+        implicitSubtext: '',
+        relationshipDynamic: '',
+        emotionalArc: '',
+        quotedLines,
+        canonHooks: [],
+        avoidList: []
+      }
+    }
+  )
+  const missing = report.issues.filter((issue) => issue.code === 'prompt_quote_missing')
+  if (missing.length > 0) {
+    throw new Error(`必引台词校验失败：${missing.map((issue) => issue.message).join('；')}`)
+  }
+}
 
 /**
  * 表演设计的身体动作覆盖率下限（带 motion 的台词占比）。
@@ -336,6 +386,31 @@ function emitAssetsPlanned(options: GenerateStoryOptions, hint: PlannedStoryAsse
   } catch {
     // 后台资源预热钩子绝不阻断或破坏剧本生成
   }
+}
+
+/** 提示词贴合类问题：角色分配/明示诉求缺口、情节点缺失或倒序、避坑违规、必引台词缺失。 */
+export function isPromptAdherenceGap(issue: Pick<DialogueLintIssue, 'code'>): boolean {
+  return (
+    issue.code === 'prompt_coverage_gap' ||
+    issue.code === 'prompt_plot_order' ||
+    issue.code === 'prompt_avoid_violation' ||
+    issue.code === 'prompt_quote_missing'
+  )
+}
+
+/** director-review 的自动触发条件：校验告警、动作密度不足、没有 Talk 或提示词贴合缺口。 */
+export function shouldTriggerDirectorReview(params: {
+  storyWarnings: readonly string[]
+  motionCoverage: number
+  talkCount: number
+  promptAdherenceGaps: readonly Pick<DialogueLintIssue, 'code'>[]
+}): boolean {
+  return (
+    params.storyWarnings.length > 0 ||
+    params.motionCoverage < 0.6 ||
+    params.talkCount === 0 ||
+    params.promptAdherenceGaps.length > 0
+  )
 }
 
 /**
@@ -719,6 +794,7 @@ export class StoryWriter {
           })
           alignStoryTtsEmotionsAndCaptions(validated.story, { emotionLabels: this.emotionLabels })
         }
+        assertSingleStoryRequiredQuotes(validated.story, view, prompt)
         const singleBgmGuard = sanitizeStorySekaiBgms(validated.story, view, {
           promptText: prompt,
           logger: this.logger
@@ -825,7 +901,13 @@ export class StoryWriter {
           },
           { role: 'user', content: messages.user }
         ],
-        { json: true, signal: options.signal, temperature: stageOptions.temperature, stage, cacheKey: sharedPrefix }
+        {
+          json: true,
+          signal: options.signal,
+          temperature: stageOptions.temperature,
+          stage,
+          cacheKey: sharedPrefix
+        }
       )
       stages.push({
         stage,
@@ -905,7 +987,9 @@ export class StoryWriter {
       personas,
       targetMinutes
     })
-    this.logger.info(`[AI] 共享上下文前缀 ${sharedPrefix.length} 字符（${plan.cast.length} 名角色）`)
+    this.logger.info(
+      `[AI] 共享上下文前缀 ${sharedPrefix.length} 字符（${plan.cast.length} 名角色）`
+    )
 
     // 选角锁定后立刻在后台预热 Live2D 模型与初始背景/BGM，与后续对话/调度/表演/终审阶段完全重叠
     emitAssetsPlanned(options, {
@@ -1086,6 +1170,45 @@ export class StoryWriter {
         const condensed = condenseDialogue(dialogue, condenseTarget)
         if (condensed.lines.length === dialogue.lines.length) break
         dialogue = condensed
+      }
+    }
+
+    // 必引台词缺失时先做一次最小范围重写，避免偶发漏写/改写直接让整次生成失败。
+    const requiredQuotes = (plan.understanding?.quotedLines ?? [])
+      .map((quote) => quote.trim())
+      .filter((quote) => quote.length >= 4)
+    const missingRequiredQuotes = (candidate: StagedDialogue): string[] =>
+      requiredQuotes.filter(
+        (quote) => !candidate.lines.some((line) => line.content.includes(quote))
+      )
+    const missingBeforeRepair = missingRequiredQuotes(dialogue)
+    if (missingBeforeRepair.length > 0) {
+      try {
+        const repair = await runStage(
+          'dialogue-repair',
+          buildDialogueQuoteRepairPrompt(view, plan, promptOptions, dialogue, missingBeforeRepair)
+        )
+        const repaired = normalizeDialogue(
+          parseStageJson(repair),
+          plan,
+          Math.max(12, Math.round(targetMinutes * 18)),
+          this.emotionLabels
+        )
+        const missingAfterRepair = repaired ? missingRequiredQuotes(repaired) : missingBeforeRepair
+        if (repaired && missingAfterRepair.length < missingBeforeRepair.length) {
+          dialogue = repaired
+          this.logger.info(
+            `[AI] dialogue-repair 补回必引台词：缺失 ${missingBeforeRepair.length} -> ${missingAfterRepair.length}`
+          )
+        } else {
+          markStageFailed('重写后仍未补回必引台词')
+          warnings.push('必引台词缺失，已请求 dialogue-repair 重试但未补回')
+        }
+      } catch (error) {
+        if (options.signal?.aborted) throw error
+        const message = errorMessage(error)
+        details.push(`必引台词重写：${message}`)
+        this.logger.warn(`[AI] dialogue-repair 必引台词修复失败，保留原稿：${message}`)
       }
     }
 
@@ -1290,7 +1413,8 @@ export class StoryWriter {
         const message = errorMessage(error)
         details.push(`语音导演：${message}`)
         // 保留栈首行，便于下次直接定位（此前只有一句 TypeError 文本，无从下手）。
-        const stackHead = error instanceof Error ? (error.stack ?? '').split('\n').slice(1, 3).join(' | ') : ''
+        const stackHead =
+          error instanceof Error ? (error.stack ?? '').split('\n').slice(1, 3).join(' | ') : ''
         this.logger.warn(`[AI] 语音导演阶段异常：${message}${stackHead ? ` @ ${stackHead}` : ''}`)
         warnings.push(`语音导演失败，整场使用默认情绪：${message}`)
       }
@@ -1564,21 +1688,45 @@ export class StoryWriter {
     // 终审是整条流水线里最贵的一步之一（实测常比 direction 本身还慢）。
     // 成稿已经满足动作密度、情绪覆盖且校验无告警时跳过；显式传 directorReview 仍可强制执行。
     const storyWarnings = validated.warnings ?? []
+    // 提示词贴合缺口（角色分配未说出、情节点漏演/倒序、违反避坑清单）也要触发终审，
+    // 否则结构合法但走样的剧本会直接跳过 director-review。
+    const adherenceLint = lintDialogueFidelity(dialogue, lintContext)
+    const promptAdherenceGaps = adherenceLint.issues.filter(isPromptAdherenceGap)
     // 门槛与 direction-density 对齐（0.6）：密度只是略低于官方基线时先走便宜的定向补演，
-    // 不去付 one-shot 终审那 3~4 分钟；成稿有校验告警或近乎站桩时才需要终审。
-    const reviewNeeded =
-      storyWarnings.length > 0 ||
-      motionCoverage(direction) < 0.6 ||
-      validated.story.snippets.filter((s) => s.type === 'Talk').length === 0
+    // 不去付 one-shot 终审那 3~4 分钟；成稿有校验告警、近乎站桩或提示词贴合缺口时才需要终审。
+    const reviewNeeded = shouldTriggerDirectorReview({
+      storyWarnings,
+      motionCoverage: motionCoverage(direction),
+      talkCount: validated.story.snippets.filter((s) => s.type === 'Talk').length,
+      promptAdherenceGaps
+    })
     const shouldRunDirectorReview =
       options.directorReview ??
       (this.settings.polishDialogue === true && dialogue.lines.length >= 12 && reviewNeeded)
     if (!shouldRunDirectorReview && this.settings.polishDialogue === true) {
       this.logger.info('[AI] 成稿已满足密度/情绪与校验要求，跳过 director-review')
+    } else if (promptAdherenceGaps.length > 0 && shouldRunDirectorReview) {
+      this.logger.info(
+        `[AI] 提示词贴合检查发现 ${promptAdherenceGaps.length} 项问题，触发 director-review`
+      )
     }
     if (shouldRunDirectorReview) {
       try {
-        const reviewHints = buildLocalizedDirectorReviewHints(validated.story, view, targetMinutes)
+        const baseReviewHints = buildLocalizedDirectorReviewHints(
+          validated.story,
+          view,
+          targetMinutes
+        )
+        const reviewHints =
+          promptAdherenceGaps.length > 0
+            ? {
+                ...baseReviewHints,
+                reviewFocusPoints: [
+                  ...(baseReviewHints.reviewFocusPoints ?? []),
+                  ...promptAdherenceGaps.map((issue) => issue.message)
+                ]
+              }
+            : baseReviewHints
         const reviewResult = await runStage(
           'director-review',
           buildDirectorReviewPrompt(
