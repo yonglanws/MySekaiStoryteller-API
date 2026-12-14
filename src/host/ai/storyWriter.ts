@@ -1116,6 +1116,8 @@ export class StoryWriter {
         : undefined
     const lintPersonas = resolvedCastPersonas.length > 0 ? resolvedCastPersonas : []
     const lintContext = { ...plan, personas: lintPersonas }
+    const countMissingQuotes = (report: ReturnType<typeof lintDialogueFidelity>): number =>
+      report.issues.filter((issue) => issue.code === 'prompt_quote_missing').length
 
     if (this.settings.polishDialogue === true || explore) {
       let lintBefore = lintDialogueFidelity(dialogue, lintContext)
@@ -1149,7 +1151,8 @@ export class StoryWriter {
           if (
             polished.lines.length === dialogue.lines.length &&
             afterChars >= Math.floor(beforeChars * 0.85) &&
-            lintAfter.issues.length < lintBefore.issues.length
+            lintAfter.issues.length < lintBefore.issues.length &&
+            countMissingQuotes(lintAfter) <= countMissingQuotes(lintBefore)
           ) {
             this.logger.info(
               `[AI] dialogue-polish 采纳：问题 ${lintBefore.issues.length} -> ${lintAfter.issues.length}`
@@ -1200,7 +1203,8 @@ export class StoryWriter {
             criticized.lines.length === dialogue.lines.length &&
             afterChars >= Math.floor(beforeChars * 0.85) &&
             lintAfterCritic.issues.length <= lintBefore.issues.length &&
-            noNewHigh
+            noNewHigh &&
+            countMissingQuotes(lintAfterCritic) <= countMissingQuotes(lintBefore)
           ) {
             this.logger.info(
               `[AI] dialogue-persona-critic 采纳（问题 ${lintBefore.issues.length} -> ${lintAfterCritic.issues.length}）`
@@ -1216,7 +1220,10 @@ export class StoryWriter {
 
     // 确定性兜底：台词只留说出口的话。括号 / 星号里的内心独白、动作与旁白都会被角色语音
     // 念出来（「咲希：（……是在说我吗？）」会变成咲希亲口把疑问说出来），一律不留在 content 里。
-    const cleanedDialogue = stripSpokenInnerMonologue(dialogue)
+    const cleanedDialogue = stripSpokenInnerMonologue(
+      dialogue,
+      (lintContext.understanding?.quotedLines ?? []).map((quote) => quote.trim()).filter(Boolean)
+    )
     if (cleanedDialogue.lines.length !== dialogue.lines.length) {
       this.logger.info(
         `[AI] 台词稿有 ${dialogue.lines.length - cleanedDialogue.lines.length} 句整句内心独白并成了无声反应`

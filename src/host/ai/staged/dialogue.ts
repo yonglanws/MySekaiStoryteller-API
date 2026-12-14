@@ -245,6 +245,9 @@ export function normalizeDialogue(
   const doc = unwrapRecord(raw, ['dialogue', 'story', 'plan'])
   if (!isRecord(doc)) return null
   const labels = (emotionLabels ?? []).map((label) => label.trim()).filter(Boolean)
+  const requiredQuotes = (plan.understanding?.quotedLines ?? [])
+    .map((quote) => quote.trim())
+    .filter(Boolean)
   const lines: StagedDialogueLine[] = []
 
   const pushLine = (
@@ -260,7 +263,9 @@ export function normalizeDialogue(
       inner?: unknown
     } = {}
   ): void => {
-    const text = cleanText(content)
+    const rawContent = str(content)
+    const hasRequiredQuote = requiredQuotes.some((quote) => rawContent.includes(quote))
+    const text = cleanText(rawContent, hasRequiredQuote)
     if (!text) return
     const emotionValue = str(rawEmotion).trim()
     const emotion =
@@ -725,7 +730,10 @@ const SILENT_REACTION = '……'
  * - 整句都是内心独白的改成无声的「……」反应句，同一角色连续两句只留一句；
  * - 括号里的舞台动作提示直接丢弃。
  */
-export function stripSpokenInnerMonologue(dialogue: StagedDialogue): StagedDialogue {
+export function stripSpokenInnerMonologue(
+  dialogue: StagedDialogue,
+  protectedQuotes: readonly string[] = []
+): StagedDialogue {
   const hasSpeech = (text: string): boolean => /[\p{L}\p{N}]/u.test(text)
   const kept: StagedDialogueLine[] = []
 
@@ -741,22 +749,29 @@ export function stripSpokenInnerMonologue(dialogue: StagedDialogue): StagedDialo
 
   for (const line of dialogue.lines) {
     const original = line.content.trim()
+    const protectedQuote = protectedQuotes.find((quote) => quote && original.includes(quote))
     const { spoken, inner } = splitSpokenContent(original)
     const innerText = [line.inner?.trim() ?? '', ...inner].filter(Boolean).join('；').slice(0, 80)
+    let next: StagedDialogueLine | null = null
+    let silent = false
     if (!hasSpeech(original)) {
       // 原本就是「……」「——」这类无声句：原样保留（被括号包着的去掉括号）
-      kept.push(/[（()）]/.test(original) ? { ...line, content: SILENT_REACTION } : line)
-      continue
-    }
-    if (hasSpeech(spoken)) {
-      kept.push(
+      next = /[（()）]/.test(original) ? { ...line, content: SILENT_REACTION } : line
+    } else if (hasSpeech(spoken)) {
+      next =
         spoken === original && innerText === (line.inner ?? '')
           ? line
           : { ...line, content: spoken, ...(innerText ? { inner: innerText } : {}) }
-      )
+    } else {
+      silent = true
+    }
+    // 常规清理会删掉/改坏用户必引原句时保留原句，不剥离其中的括号内容。
+    if (protectedQuote && (silent || !next || !next.content.includes(protectedQuote))) {
+      kept.push(line)
       continue
     }
-    pushSilent(line, innerText)
+    if (silent) pushSilent(line, innerText)
+    else if (next) kept.push(next)
   }
 
   return {

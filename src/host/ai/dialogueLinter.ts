@@ -690,6 +690,9 @@ export function repairDialogueAddresses(
   if (addresses.length === 0 || cast.length === 0) return 0
   const escapeRe = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   let repaired = 0
+  const protectedQuotes = (context.understanding?.quotedLines ?? [])
+    .map((quote) => quote.trim())
+    .filter(Boolean)
 
   for (const rule of addresses) {
     const zh = rule.zh?.trim()
@@ -703,6 +706,8 @@ export function repairDialogueAddresses(
 
     for (const line of dialogue.lines) {
       if (!matchesSpeakerName(line.speaker, from, cast)) continue
+      // 句子里包含用户必引原句时不改称呼，避免确定性兜底把原样引用改坏。
+      if (protectedQuotes.some((quote) => line.content.includes(quote))) continue
       if (line.content.includes(zh)) continue
       let next = line.content
       for (const wrong of wrongForms) {

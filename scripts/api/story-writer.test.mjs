@@ -1315,3 +1315,124 @@ test('staged StoryWriter blocks rewritten required quotes when polishDialogue=fa
     'hard quote check rejects right after dialogue without running optional polish/critic stages'
   )
 })
+
+test('staged StoryWriter rejects a polish rewrite that drops a required quote', async (t) => {
+  const prompt = '瑞希在房间里说"晚上好，今天也一起练习吧"，然后笑了。'
+  const requiredQuote = '晚上好，今天也一起练习吧'
+  const seenStages = []
+  const server = http.createServer(async (req, res) => {
+    let raw = ''
+    req.setEncoding('utf8')
+    for await (const chunk of req) raw += chunk
+    const body = JSON.parse(raw)
+    const system = body.messages?.find((m) => m.role === 'system')?.content ?? ''
+    let payload
+    if (system.includes('第一轮')) {
+      seenStages.push('cast')
+      payload = {
+        title: '夜晚练习',
+        event: '房间里约定练习',
+        logline: '瑞希提出一起练习',
+        background: 'bg_room.jpg',
+        cast: [{ modelId: 1, name: '瑞希', role: '发起' }],
+        outline: ['邀请', '回应'],
+        understanding: {
+          explicitRequests: [],
+          implicitSubtext: '',
+          relationshipDynamic: '',
+          emotionalArc: '',
+          canonHooks: [],
+          avoidList: []
+        }
+      }
+    } else if (system.includes('第二轮')) {
+      seenStages.push('dialogue')
+      payload = {
+        title: '夜晚练习',
+        turns: [
+          { speaker: '瑞希', lines: [`${requiredQuote}。（小声）（其实我有点紧张）`] },
+          { speaker: '瑞希', lines: ['那就这么说定了。'] }
+        ]
+      }
+    } else if (system.includes('dialogue-polish')) {
+      seenStages.push('dialogue-polish')
+      payload = {
+        replacements: [
+          {
+            id: 'l1',
+            content: '晚上好……今天也一起练习吧。其实我心里真的有点紧张呢。'
+          }
+        ]
+      }
+    } else if (system.includes('配音导演兼情绪标注员')) {
+      seenStages.push('emotion')
+      payload = {
+        lines: [
+          { id: 'l1', emotion: '开心', ttsCaption: '明るく誘う。', ttsSpeed: 0.95 },
+          { id: 'l2', emotion: '开心', ttsCaption: '嬉しそうに答える。', ttsSpeed: 0.95 }
+        ]
+      }
+    } else if (system.includes('舞台监督')) {
+      seenStages.push('staging')
+      payload = {
+        scenes: [
+          {
+            id: 's1',
+            fromLineId: 'l1',
+            background: 'bg_room.jpg',
+            ambient: 'normal',
+            activeCast: ['瑞希'],
+            bgm: 'silence'
+          }
+        ],
+        events: []
+      }
+    } else if (system.includes('精细演技导演')) {
+      seenStages.push('direction')
+      payload = {
+        background: 'bg_room.jpg',
+        lines: [
+          { id: 'l1', motion: 'w-normal-nod01', facial: 'face_smile_01' },
+          { id: 'l2', motion: 'w-normal-nod01', facial: 'face_smile_01' }
+        ]
+      }
+    } else {
+      throw new Error(`unexpected stage: ${system.slice(0, 40)}`)
+    }
+    res.setHeader('content-type', 'application/json')
+    res.end(
+      JSON.stringify({
+        model: 'mock',
+        choices: [{ message: { content: JSON.stringify(payload) } }]
+      })
+    )
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => server.close())
+
+  process.env.MSS_TEST_LLM_KEY = 'test-key'
+  const settings = makeSettings(`http://127.0.0.1:${server.address().port}/v1`, {
+    pipeline: 'staged',
+    polishDialogue: true,
+    targetMinutes: 0.2,
+    translateForTts: false
+  })
+  const writer = new StoryWriter(
+    new LlmClient(settings, new Logger({ type: 'hidden' })),
+    settings,
+    catalog,
+    new Logger({ type: 'hidden' })
+  )
+  const result = await writer.generate({ prompt, targetMinutes: 0.2, translateForTts: false })
+  const talks = result.story.snippets.filter((snippet) => snippet.type === 'Talk')
+  assert.ok(
+    talks[0].data.content.includes(requiredQuote),
+    `pre-polish dialogue with the verbatim quote should be kept, got: ${talks[0].data.content}`
+  )
+  assert.ok(
+    !talks[0].data.content.includes('其实我有点紧张'),
+    'parenthetical inner monologue outside the required quote should still be stripped'
+  )
+  assert.ok(seenStages.includes('dialogue-polish'), 'polish stage should have run and been rejected')
+})

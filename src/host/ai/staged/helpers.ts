@@ -64,13 +64,13 @@ export const formatDialogueLineForPrompt = (text: string): string =>
 export const formatLineSubtext = (line: Pick<StagedDialogueLine, 'inner'>): string =>
   line.inner?.trim() ? `（潜台词：${line.inner.trim()}）` : ''
 
-export const cleanText = (value: unknown): string => {
-  const text = normalizePjskTerminology(
-    normalizeDialogueLineBreaks(str(value))
-      .replace(/[ \t]+$/gm, '')
-      .replace(/\n{3,}/g, '\n\n')
-      .trim()
-  )
+export const cleanText = (value: unknown, preserveTerms = false): string => {
+  const raw = normalizeDialogueLineBreaks(str(value))
+    .replace(/[ \t]+$/gm, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+  // 台词包含用户必引原句时不做术语归一化，避免把「宁宁机器人」「Wonderhoi」等原样引用改坏。
+  const text = preserveTerms ? raw : normalizePjskTerminology(raw)
   if (!text) return ''
   // 保留标点/空白后的自然断句换行；仅将词中间的硬断行并回。
   const parts = text.split('\n')

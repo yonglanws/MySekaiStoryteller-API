@@ -658,12 +658,19 @@ export function normalizeCastPlan(
           .slice(0, limit)
       : []
   // 必引台词逐字保留原文，不能截断或改写术语，否则会和用户提示词对不上。
-  const parseQuotedLines = (val: unknown): string[] =>
-    Array.isArray(val)
-      ? val
-          .map((item) => str(item).trim())
-          .filter(Boolean)
-      : []
+  // 模型偶尔会改写或补写引号内容；只接受在用户提示词原文中逐字出现的条目，
+  // 否则硬校验会去要求一条用户从未写过的台词。重复条目只保留一次。
+  const parseQuotedLines = (val: unknown): string[] => {
+    const out: string[] = []
+    if (!Array.isArray(val)) return out
+    for (const item of val) {
+      const quote = str(item).trim()
+      if (!quote || out.includes(quote)) continue
+      if (!options.scene.includes(quote)) continue
+      out.push(quote)
+    }
+    return out
+  }
 
   let understanding: StagedPromptUnderstanding | undefined
   if (isRecord(doc.understanding)) {

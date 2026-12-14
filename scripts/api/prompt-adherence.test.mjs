@@ -603,6 +603,107 @@ test('prompt quoted lines survive partial cast output, long quotes, missing unde
   )
 })
 
+test('model-reported quotedLines cannot invent or rewrite required quotes, and duplicates are dropped', () => {
+  const view = makeView()
+  const required = '我讨厌咲希，如果咲希消失就好了'
+  const plan = normalizeCastPlan(
+    {
+      cast: [{ modelId: 1013, name: '司', role: '主演' }],
+      understanding: {
+        quotedLines: [
+          required,
+          required,
+          '我讨厌咲希……如果咲希消失就好了',
+          '用户根本没写过的台词'
+        ],
+        explicitRequests: [],
+        implicitSubtext: '',
+        relationshipDynamic: '',
+        emotionalArc: '',
+        canonHooks: [],
+        avoidList: []
+      }
+    },
+    view,
+    { scene: DETAILED_PROMPT, personas: [], targetMinutes: 3 }
+  )
+  assert.deepEqual(
+    plan.understanding.quotedLines,
+    [required, '讨厌妹妹，想让妹妹消失'],
+    '只保留提示词原文中逐字出现的引用，并去重'
+  )
+  const lint = lintDialogueFidelity(
+    {
+      title: 'x',
+      lines: [
+        line('l1', '司', '我讨厌咲希，如果咲希消失就好了。'),
+        line('l2', '司', '讨厌妹妹，想让妹妹消失。')
+      ]
+    },
+    plan
+  )
+  assert.equal(
+    lint.issues.filter((issue) => issue.code === 'prompt_quote_missing').length,
+    0,
+    '台词稿原样写出用户引用时不应因模型改写版本而报缺失'
+  )
+})
+
+test('required quotes survive terminology normalization, inner-monologue stripping, and address repair', () => {
+  const view = makeView()
+  const termQuote = '宁宁机器人来了'
+  const plan = normalizeCastPlan(
+    {
+      cast: [{ modelId: 1015, name: '宁宁', role: '主演' }],
+      understanding: { quotedLines: [termQuote], explicitRequests: [], canonHooks: [] }
+    },
+    view,
+    { scene: `宁宁说"${termQuote}"。`, personas: [], targetMinutes: 3 }
+  )
+  const normalized = normalizeDialogue(
+    { turns: [{ speaker: '宁宁', lines: [`${termQuote}！`, '今天也加油。'] }] },
+    plan
+  )
+  assert.equal(normalized.lines[0].content, `${termQuote}！`, '术语归一化不能改坏必引原句')
+
+  const stripped = stripSpokenInnerMonologue(
+    {
+      title: 'x',
+      lines: [line('l1', '宁宁', '（笑）早上好！'), line('l2', '宁宁', '走吧。')]
+    },
+    ['（笑）早上好']
+  )
+  assert.equal(stripped.lines[0].content, '（笑）早上好！', '剥离内心独白不能删掉必引原句里的括号')
+
+  const mixed = stripSpokenInnerMonologue(
+    {
+      title: 'x',
+      lines: [line('l1', '宁宁', `${termQuote}！（其实有点紧张）`), line('l2', '宁宁', '走吧。')]
+    },
+    [termQuote]
+  )
+  assert.equal(
+    mixed.lines[0].content,
+    `${termQuote}！`,
+    '必引原句之外的括号内容仍应被清理'
+  )
+
+  const addressPlan = {
+    cast: [
+      { id: 1013, name: '司', fullName: '天马司', role: '' },
+      { id: 1002, name: '咲希', fullName: '天马咲希', role: '' }
+    ],
+    pairwiseAddress: [{ from: '司', to: '咲希', zh: '咲希' }],
+    understanding: { quotedLines: ['天马咲希酱，早上好'], explicitRequests: [], canonHooks: [] }
+  }
+  const addressDialogue = {
+    title: 'x',
+    lines: [line('l1', '司', '天马咲希酱，早上好！'), line('l2', '咲希', '哥哥早上好。')]
+  }
+  assert.equal(repairDialogueAddresses(addressDialogue, addressPlan), 0, '必引原句所在行不做称呼兜底')
+  assert.equal(addressDialogue.lines[0].content, '天马咲希酱，早上好！')
+})
+
 test('role assignments survive planning and are checked in the dialogue', () => {
   const view = makeView()
   const plan = normalizeCastPlan(
