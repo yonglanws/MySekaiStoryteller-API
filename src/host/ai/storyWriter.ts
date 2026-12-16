@@ -388,13 +388,14 @@ function emitAssetsPlanned(options: GenerateStoryOptions, hint: PlannedStoryAsse
   }
 }
 
-/** 提示词贴合类问题：角色分配/明示诉求缺口、情节点缺失或倒序、避坑违规、必引台词缺失。 */
+/** 提示词贴合类问题：角色分配/明示诉求缺口、情节点缺失或倒序、避坑违规、必引台词缺失、秘密泄露。 */
 export function isPromptAdherenceGap(issue: Pick<DialogueLintIssue, 'code'>): boolean {
   return (
     issue.code === 'prompt_coverage_gap' ||
     issue.code === 'prompt_plot_order' ||
     issue.code === 'prompt_avoid_violation' ||
-    issue.code === 'prompt_quote_missing'
+    issue.code === 'prompt_quote_missing' ||
+    issue.code === 'prompt_secret_leak'
   )
 }
 

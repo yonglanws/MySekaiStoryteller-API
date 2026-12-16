@@ -47,12 +47,17 @@ export {
   formatCanonGroundingBrief,
   formatLineSubtext,
   formatPromptAdherenceBlock,
+  formatPromptConstraintsBrief,
   buildSharedContextPrefix,
   resolveStoryMinutes,
   estimateDialogueSeconds,
+  extractPromptStructure,
+  extractPromptAddressRules,
   extractQuotedLines,
   extractRoleAssignments,
-  splitPromptBeats
+  isKnowledgeBoundaryText,
+  splitPromptBeats,
+  type PromptStructure
 } from './staged/helpers'
 export {
   buildCastPrompt,

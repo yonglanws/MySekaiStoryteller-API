@@ -9,6 +9,7 @@ import {
   formatDialogueLineForPrompt,
   formatLineSubtext,
   formatDirectingAnchorBlock,
+  formatPromptAdherenceBlock,
   formatWorldviewCueBlock,
   isRecord,
   matchBackground,
@@ -64,9 +65,7 @@ export function buildDirectionPrompt(
       )?.habit
       return `- ${member.name}（modelId=${member.modelId}）${member.role ? ` — ${member.role}` : ''}${note}${
         habit ? `（本场私人小习惯：${habit}）` : ''
-      }${
-        actingPrompt ? `\n${actingPrompt}` : ''
-      }`
+      }${actingPrompt ? `\n${actingPrompt}` : ''}`
     })
     .join('\n')
 
@@ -176,11 +175,13 @@ export function buildDirectionPrompt(
     typeof corpusStagedApi.getOfficialActingGuidelines === 'function'
       ? `\n${corpusStagedApi.getOfficialActingGuidelines({ castCount: plan.cast.length })}\n`
       : ''
+  const adherenceBlock = formatPromptAdherenceBlock(plan, dialogue.lines.length)
 
   return {
     system: [
       '你是 Project SEKAI 风格视觉小说的精细演技导演（directActing）。',
       '台词、幕次与情绪段已确定；你负责为每句台词设计说话者句首（at=0）动作与表情、听者反应以及静默反应（silentMotion）。',
+      '用户原始要求与提示词贴合清单是最高优先级：动作与表情必须服务原文里的前情、知识边界（秘密靠回避/躲闪/改口演，不能拆穿）、称呼关系与关键动作。',
       '不要改写任何台词，不要增删台词。只输出一个 JSON 对象。',
       options.systemPrompt?.trim() ?? ''
     ]
@@ -189,7 +190,7 @@ export function buildDirectionPrompt(
     user: `## 这一场
 小事件：${plan.event || options.scene}
 ${plan.logline ? `一句话：${plan.logline}` : ''}
-${formatDirectingAnchorBlock(plan)}${officialActingNote}${
+${formatDirectingAnchorBlock(plan)}${adherenceBlock}${officialActingNote}${
       plan.understanding?.sceneTexture
         ? `## 本场物理质感（动作要长在这个质感上）\n${plan.understanding.sceneTexture}\n\n`
         : ''
@@ -347,7 +348,7 @@ ${motionLines}
 - 只覆盖上面列出的 ${missing.size} 个 id，不要输出其它行。
 
 ## 输出 JSON
-${JSON.stringify({ lines: [{ id: exampleId, motion: plan.cast[0] ? (view.exampleMotion(plan.cast[0].modelId) || 'nod') : 'nod' }] }, null, 2)}
+${JSON.stringify({ lines: [{ id: exampleId, motion: plan.cast[0] ? view.exampleMotion(plan.cast[0].modelId) || 'nod' : 'nod' }] }, null, 2)}
 
 只输出 JSON 对象本身，不要 markdown 或解释。`
   }
@@ -379,7 +380,11 @@ export function applyDirectionDensityPatch(
     if (!line) continue
     const speaker = plan.cast.find((member) => member.name === line.speaker)
     if (!speaker) continue
-    const motion = view.canonicalAnimation(speaker.modelId, 'motion', str(item.motion ?? item.action))
+    const motion = view.canonicalAnimation(
+      speaker.modelId,
+      'motion',
+      str(item.motion ?? item.action)
+    )
     if (!motion) continue
     const existing = byId.get(id)
     if (existing?.motion || existing?.beats?.some((beat) => beat.motion)) continue
@@ -394,7 +399,8 @@ function resolveDirectionListener(
   view: CatalogView,
   plan: StagedCastPlan,
   speaker: StagedCastMember,
-  value: unknown): StagedListenerAction | undefined {
+  value: unknown
+): StagedListenerAction | undefined {
   const item = isRecord(value) ? value : { modelId: value }
   const model = resolveModel(
     view,

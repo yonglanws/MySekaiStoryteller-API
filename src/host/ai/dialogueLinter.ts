@@ -18,6 +18,7 @@ export type DialogueLintCode =
   | 'prompt_quote_missing'
   | 'prompt_plot_order'
   | 'prompt_avoid_violation'
+  | 'prompt_secret_leak'
   | 'monologue_overload'
   | 'speaker_imbalance'
   | 'repetitive_opener'
@@ -416,6 +417,8 @@ function promptCoverageIssues(
   const fullText = dialogue.lines.map((line) => line.content).join('\n')
 
   for (const request of (understanding.explicitRequests ?? []).slice(0, 4)) {
+    // 负面/秘密约束不是要在台词里出现的词，跳过覆盖检查，避免反过来逼角色说破秘密。
+    if (SECRET_PROHIBITION_RE.test(request)) continue
     const chars = distinctiveChars(request, castNames)
     if (chars.length === 0) continue
     if (isCovered(chars, fullText)) continue
@@ -580,6 +583,137 @@ function promptAvoidIssues(
       severity: hit.severity,
       message: `用户明确要求避开「${avoidText.slice(0, 80)}」中的${rule.label}，但本句仍命中 ${hit.code}：${hit.message}`
     })
+  }
+  return issues
+}
+
+const SECRET_PROHIBITION_RE =
+  /(?:不能|不要|不得|不许|禁止|不可以|别让|千万别|绝不能让?|不能被?|避免)[^，。；\n]{0,24}(?:发现|知道|察觉|看出|识破|明白|暴露|说破|揭穿)/
+
+const SECRET_GENERIC_BIGRAMS = new Set([
+  '自己',
+  '对方',
+  '别人',
+  '大家',
+  '事情',
+  '东西',
+  '什么',
+  '怎么',
+  '这个',
+  '那个',
+  '已经',
+  '原来',
+  '其实',
+  '真的',
+  '根本',
+  '秘密',
+  '隐瞒',
+  '发现',
+  '知道',
+  '察觉',
+  '明白',
+  '时候',
+  '问题',
+  '地方',
+  '原因',
+  '心情',
+  '想法',
+  '计划',
+  '未来',
+  '过去',
+  '现在',
+  '关系',
+  '身体',
+  '样子',
+  '声音',
+  '眼神',
+  '世界',
+  '学校',
+  '房间',
+  '我们',
+  '你们',
+  '他们',
+  '她们',
+  '它们'
+])
+
+/** 从「不能让 X 发现/知道 [秘密]」里抽出秘密部分的可比对双字词。 */
+function secretTermsFromBoundary(boundary: string, castNames: string[]): string[] {
+  let rest = boundary
+    .replace(/(?:不能|不要|不得|不许|禁止|不可以|别让|千万别|绝不能让?|不能被?|避免)/g, '')
+    .replace(/(?:发现|知道|察觉|看出|识破|明白|暴露|说破|揭穿|秘密|隐瞒|瞒着)/g, '')
+    .replace(
+      /(?:已经|原来|其实|真的|根本|还是|只是|不是|自己|对方|别人|大家|什么|怎么|为什么)/g,
+      ''
+    )
+  for (const name of castNames) {
+    if (!name) continue
+    if (name.length >= 2) {
+      rest = rest.split(name).join(' ')
+      continue
+    }
+    // 单字名只在独立成词时剔除，避免把「人类」里的「类」误删。
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    rest = rest.replace(
+      new RegExp(
+        `(^|[\\s，。；、,.;:和与跟对向把给让被是了也都又还])${escaped}(?=$|[\\s，。；、,.;:和与跟对向把给让被是了也都又还])`,
+        'g'
+      ),
+      '$1 '
+    )
+  }
+  rest = rest.replace(/[^\u4e00-\u9fff]/g, ' ')
+  const terms = new Set<string>()
+  for (const rawRun of rest.split(/\s+/)) {
+    if (!rawRun) continue
+    const run = rawRun.replace(
+      /[的了是在有和与及或就都也又还很不没被把给让对向从到为着过吗呢吧啊呀哦嘛我你他她它这那们]/g,
+      ''
+    )
+    for (let index = 0; index + 1 < run.length; index++) {
+      const bigram = run.slice(index, index + 2)
+      if (!SECRET_GENERIC_BIGRAMS.has(bigram)) terms.add(bigram)
+    }
+  }
+  return [...terms]
+}
+
+/**
+ * 用户明确写了「不能让 X 发现/知道某秘密」时，任何台词都不该把秘密关键词直白说出口。
+ * 只对带明确禁止语义的知识边界生效，不检查「X 不知道 Y」这类普通知识状态，避免误报。
+ */
+function promptSecretLeakIssues(
+  dialogue: StagedDialogue,
+  understanding: NonNullable<StagedCastPlan['understanding']>,
+  castNames: string[]
+): DialogueLintIssue[] {
+  const boundaries = (understanding.knowledgeBoundaries ?? [])
+    .map((item) => item.trim())
+    .filter(Boolean)
+  if (boundaries.length === 0) return []
+  const requiredQuotes = (understanding.quotedLines ?? [])
+    .map((quote) => quote.trim())
+    .filter(Boolean)
+  const issues: DialogueLintIssue[] = []
+  const seen = new Set<string>()
+  for (const boundary of boundaries) {
+    if (!SECRET_PROHIBITION_RE.test(boundary)) continue
+    const terms = secretTermsFromBoundary(boundary, castNames)
+    if (terms.length === 0) continue
+    for (const line of dialogue.lines) {
+      if (requiredQuotes.some((quote) => line.content.includes(quote))) continue
+      const hit = terms.find((term) => line.content.includes(term))
+      if (!hit) continue
+      const key = `${line.id}:${boundary}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      issues.push({
+        lineId: line.id,
+        code: 'prompt_secret_leak',
+        severity: 'high',
+        message: `用户明确要求「${boundary.slice(0, 80)}」，但本句直接说出了隐藏信息「${hit}」；秘密必须靠回避、改口、转移话题、沉默或试探演出来，不能让角色直白说破，也不能让不知情的人发现`
+      })
+    }
   }
   return issues
 }
@@ -1065,6 +1199,7 @@ export function lintDialogueFidelity(
     issues.push(...promptCoverageIssues(dialogue, understanding, castNames))
     issues.push(...promptQuoteIssues(dialogue, understanding))
     issues.push(...promptPlotOrderIssues(dialogue, understanding, castNames))
+    issues.push(...promptSecretLeakIssues(dialogue, understanding, castNames))
   }
 
   issues.push(...distributionIssues(dialogue))

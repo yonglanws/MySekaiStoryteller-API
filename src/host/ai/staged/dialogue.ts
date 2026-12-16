@@ -186,6 +186,7 @@ export function buildDialoguePrompt(
     system: [
       '你是 Project SEKAI 视觉小说编剧。这是五阶段创作的第二轮：只写台词稿（禁止写动作/表情/镜头/旁白括号）。',
       '以「出场角色完整重写人设」作为第一真相源——角色的性格、重要记忆、关系边界、语言与风格、会说与绝不会说、称呼规范压倒一切通用猜测。只输出一个 JSON 对象。',
+      '用户原始要求与提示词贴合清单是最高优先级：原文里的情节点、前情背景、知识边界、称呼设定与禁忌逐字核对；前情只作背景/暗示不按顺序重演，秘密靠回避/改口/转移话题/沉默演出来不得直白说破，原文指定称呼严格照用；冲突时以用户原文为准。',
       options.systemPrompt?.trim() ?? ''
     ]
       .filter(Boolean)
@@ -599,6 +600,7 @@ export function buildDialoguePolishPrompt(
   )
   const addressBlock = formatPairwiseAddressBlock({ ...plan, pairwiseAddress: mergedAddresses })
   const anchorBlock = formatDirectingAnchorBlock(plan)
+  const adherenceBlock = formatPromptAdherenceBlock(plan, dialogue.lines.length)
   const userPrompt = packExcerptsCleanly([options.scene ?? ''], 900)
   const speakerVoiceBlock = formatSpeakerVoiceBlock(plan, dialogue, flaggedIds, options)
   const voiceSamples = packExcerptsCleanly(options.ragContext?.sections?.dialogueVoice ?? [], 900)
@@ -612,11 +614,12 @@ export function buildDialoguePolishPrompt(
   return {
     system: [
       '你是 Project SEKAI 官方剧情的台词精修编辑（dialogue-polish）。',
-      '只做外科手术式逐句改写：仅改写下方点名的问题句，保持原意、角色口吻与字数规模，不增删句子，不改说话人。只输出一个 JSON 对象。'
+      '只做外科手术式逐句改写：仅改写下方点名的问题句，保持原意、角色口吻与字数规模，不增删句子，不改说话人。只输出一个 JSON 对象。',
+      '不得违反用户原始要求里的情节点、前情、知识边界、称呼与禁忌；秘密不能被改成直白说破，称呼不得改错。'
     ].join('\n'),
     user: `${anchorBlock}${addressBlock}${
       userPrompt ? `## 用户原始需求\n${userPrompt}\n\n` : ''
-    }${speakerVoiceBlock}${
+    }${adherenceBlock}${adherenceBlock ? '\n\n' : ''}${speakerVoiceBlock}${
       voiceSamples
         ? `## 官方口吻参照（只学称呼、断句、停顿与潜台词，严禁照抄原句）\n${voiceSamples}\n\n`
         : ''
@@ -698,7 +701,7 @@ ${linesBlock}
 1. 核对每句用词是否符合该角色的「语言与风格」「会说与绝不会说」（如奏禁用～/♪、真冬低平破碎留白、瑞希表面轻快暗藏闪避、优男/优等生面具边界）。
 2. 核对称呼是否严格符合「角色两两称呼表」，不得把姓氏/网名/正式称呼混用。
 3. 将直白说教或平淡应付的台词改写为更有潜台词、动作留白或真实记忆呼应的对白（禁止夹带括号动作描写；每行 <=30 字宽、最多 3 行）。
-4. 贴合用户原始需求：每个情节点都要真的演出来（不是被角色一句话复述），顺序与因果不走样，风格基调贯穿到底，用户给出的台词原样出现；用户点名的扮演/剧中剧分配（含黑衣人、旁白等小角色）必须由角色亲口说出来；走样处按用户的版本改回。
+4. 贴合用户原始需求：每个情节点都要真的演出来（不是被角色一句话复述），顺序与因果不走样，风格基调贯穿到底，用户给出的台词原样出现；用户点名的扮演/剧中剧分配（含黑衣人、旁白等小角色）必须由角色亲口说出来；前情只作背景/暗示，不按顺序演成后续情节；知识边界/秘密必须靠回避、改口、转移话题或沉默演出来，不能由角色直白说破，也不能让不知情角色表现得像已知；用户指定称呼严格照用；走样处按用户的版本改回。
 5. 台词只留说出口的话：内心独白不能留在 content 里（会被语音念出来）——改成说出口的话，或改成纯「……」的无声反应并把心理写进该行的 \`inner\`。省略号只留给真正的停顿，Linter 点名「以省略号开头」的句子去掉开头的「……」，改回这个角色平时的语气。
 6. 多行台词的换行统一使用 \`\\n\`，严禁用 \`/\` 或 \` / \` 表示换行。
 7. 去掉 AI 升华腔：「不是A，是B」式解释句（「不是想占有，是怕失去」「那不是你的错，只是……」）全片至多 1 次，多出来的改成具体细节、举例或答非所问；也不要让人物替观众解说气氛或主题。

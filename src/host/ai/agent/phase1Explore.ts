@@ -142,27 +142,41 @@ export async function runPhase1Exploration(
     [m.name, m.shortName ?? '', ...(m.aliases ?? [])].some((token) => {
       const clean = token.trim().toLowerCase()
       const cleanNoDe = clean.replace(/的/g, '')
-      return (clean.length >= 2 && scene.toLowerCase().includes(clean)) || (cleanNoDe.length >= 2 && sceneNoDe.includes(cleanNoDe))
+      return (
+        (clean.length >= 2 && scene.toLowerCase().includes(clean)) ||
+        (cleanNoDe.length >= 2 && sceneNoDe.includes(cleanNoDe))
+      )
     })
   )
   const notableNamedSubs = subCandidates.filter(
-    (m) => !matchedSubs.includes(m) && m.name !== m.cloudId && !/child|联动|egg|sanrio/i.test(m.cloudId ?? '')
+    (m) =>
+      !matchedSubs.includes(m) &&
+      m.name !== m.cloudId &&
+      !/child|联动|egg|sanrio/i.test(m.cloudId ?? '')
   )
   const subShown = [...matchedSubs, ...notableNamedSubs.slice(0, 14)]
   const subSummary =
     subShown.length > 0
       ? `\n可选已知配角/NPC（完整配角/童年/联动模型可用 search_assets kind="model" 检索）：${subShown
-          .map((m) => `${m.name}(modelId=${m.id}${m.aliases?.length ? `,别名:${m.aliases.slice(0, 2).join('/')}` : ''})`)
+          .map(
+            (m) =>
+              `${m.name}(modelId=${m.id}${m.aliases?.length ? `,别名:${m.aliases.slice(0, 2).join('/')}` : ''})`
+          )
           .join('、')}`
       : ''
   const maxTurns = Math.min(4, Math.max(2, options.maxToolTurns ?? 4))
 
   const baseSystemPrompt = [
     '你是 Project SEKAI 剧情前期调研 Agent（hybrid 探索阶段 / 统一只读资料核实，不写台词正文，不写 Live2D 片段）。',
+    '用户原始要求是最高优先级：先逐字逐句读原文，拆出本场事件、前情背景、知识边界/秘密（谁不知道什么、绝不能让谁发现什么、谁只是怀疑）、用户指定的称呼与关系、风格与禁忌。用户要求里写明「搜索人设关系称呼」或涉及人物关系/称呼时，必须用 lookup_character 批量核实角色人设、记忆与 pairwiseAddressBook 两两称呼，并写入 researchBrief；用户明确给出的称呼优先于人设默认。',
     '请在 1~3 轮内调用 lookup_character、search_official_corpus（含 mode:"search"、"expand" 与 "list_stories"）和 search_assets（核实云端模型/服装/背景/BGM/SE），最后用简洁 JSON 总结研究简报：',
-    '{"researchBrief":"角色记忆、关系边界、官方事件与云端素材核实结论","recommendedAssets":{"background":"...","bgm":"...","outfits":{...}},"optionalPlan":{可选 cast/scenes/understanding}}'
+    '{"researchBrief":"用户原始要求逐条拆解 + 角色记忆/关系称呼/官方事件/云端素材核实结论（与用户明确设定冲突时以用户要求为准）","recommendedAssets":{"background":"...","bgm":"...","outfits":{...}},"optionalPlan":{可选 cast/scenes/understanding}}'
   ].join('\n')
-  const userContent = `场景要求：${scene}\n可选主角摘要：${mainSummary}${subSummary}\n请核实出场角色记忆与人设边界、近期官方事件与精确云端素材 ID（含背景 file 与时段），输出研究简报 JSON。`
+  const userContent = `## 用户原始要求（最高优先级，逐字逐句读，不要遗漏）
+${scene}
+
+可选主角摘要：${mainSummary}${subSummary}
+请核实出场角色记忆与人设边界、两两称呼与关系、近期官方事件与精确云端素材 ID（含背景 file 与时段），输出研究简报 JSON。`
 
   const tryParseExploreBrief = (rawContent: string): void => {
     try {
@@ -174,7 +188,11 @@ export async function runPhase1Exploration(
       } else if (typeof rec.summary === 'string' && rec.summary.trim()) {
         synthesizedBrief = rec.summary.trim()
       }
-      if (rec.recommendedAssets && typeof rec.recommendedAssets === 'object' && !Array.isArray(rec.recommendedAssets)) {
+      if (
+        rec.recommendedAssets &&
+        typeof rec.recommendedAssets === 'object' &&
+        !Array.isArray(rec.recommendedAssets)
+      ) {
         const ra = rec.recommendedAssets as Record<string, unknown>
         const assetBits: string[] = []
         if (typeof ra.background === 'string' && ra.background.trim()) {
@@ -228,6 +246,16 @@ export async function runPhase1Exploration(
           })
           .filter(Boolean)
         if (names.length > 0) findings.push(`核实角色：${names.join('、')}`)
+        const addressBook = Array.isArray(parsed.pairwiseAddressBook)
+          ? parsed.pairwiseAddressBook
+              .map((r) => {
+                const rec = r as Record<string, unknown>
+                return `${String(rec.from ?? '')}→${String(rec.to ?? '')}:${String(rec.zh ?? '')}`
+              })
+              .filter(Boolean)
+              .join('；')
+          : ''
+        if (addressBook) findings.push(`核实两两称呼：${addressBook}`)
       } else if (toolName === 'search_assets') {
         const bgs = Array.isArray(parsed.backgrounds)
           ? parsed.backgrounds.slice(0, 4).map((b) => {

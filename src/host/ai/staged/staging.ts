@@ -19,6 +19,7 @@ import {
   formatDialogueLineForPrompt,
   formatLineSubtext,
   formatDirectingAnchorBlock,
+  formatPromptAdherenceBlock,
   formatWorldviewCueBlock,
   isBgmStopAlias,
   isRecord,
@@ -223,6 +224,7 @@ export function buildStagingPrompt(
     ]
   }
 
+  const adherenceBlock = formatPromptAdherenceBlock(plan, dialogue.lines.length)
   const presenceRule =
     plan.cast.length === 2
       ? '- **双人动态聚焦切镜（单人 Center <-> 双人 Left/Right，一律原地淡入淡出）**：本场 2 人，除开场双人同框（Left/Right）外，要善用 `events[].stageGroup` 进行干净的镜头聚焦切换——每当出现内心独白（`（……）`）、情绪转折/坦白单人重音句、或需要拉近倾听/压迫感时，**在第一句就用 `events[].stageGroup` 短暂切到单人 Center**（`activeCast: [角色名]`，先双人同时 `LayoutClear` 原地淡出，再 `LayoutAppear(Center)` 原地淡入，**严禁 `Move` 横向滑动**），并在 1~4 句后切回双人 Left/Right 同框（整场 35 句约安排 3~6 次单双人焦点切换）。同一时间地点连续对话只写 1 幕（s1），仅切换地点、跳过时段、切入回忆或出入 SEKAI 时再新开幕次。'
@@ -232,6 +234,7 @@ export function buildStagingPrompt(
     system: [
       '你是 Project SEKAI 官方演出的舞台监督与摄影导演（directStaging）。',
       '台词已经定稿；你负责规划幕次转场（Telop/PlaceInfo/SideFade/Flashback/Sekai）、原地单双人切镜（stageGroup）、音效（PlaySe）、镜头/震动、虚拟歌手全息与 BGM 静音切停。',
+      '用户原始要求与提示词贴合清单是最高优先级：分幕、背景、音效与运镜必须服务原文里的地点、前情、秘密/知识边界与关键动作。',
       '只输出一个 JSON 对象，不要改写台词。',
       options.systemPrompt?.trim() ?? ''
     ]
@@ -239,10 +242,8 @@ export function buildStagingPrompt(
       .join('\n'),
     user: `## 本场与大纲
 小事件：${plan.event || options.scene}
-${formatDirectingAnchorBlock(plan)}${
-      plan.understanding?.sceneTexture
-        ? `\n场景质感：${plan.understanding.sceneTexture}\n`
-        : ''
+${formatDirectingAnchorBlock(plan)}${adherenceBlock}${
+      plan.understanding?.sceneTexture ? `\n场景质感：${plan.understanding.sceneTexture}\n` : ''
     }
 角色（共 ${plan.cast.length} 名）：
 ${castList}${formatWorldviewCueBlock(options.ragContext)}
@@ -860,12 +861,17 @@ function enrichStagingBaseline(
         if (/手机|消息|通知|短信/.test(text)) cue = 'se00004_b.mp3'
         else if (/开门|推门|进门|进来/.test(text)) cue = 'se00043_b.mp3'
         else if (/乐谱|速写本|笔记本|纸|日程|翻/.test(text)) cue = 'se00122_b.mp3'
-        else if (/铃声|钟声|门铃/.test(text)) cue = null // 学校铃声已从生成端禁用，不用其它音效硬凑
+        else if (/铃声|钟声|门铃/.test(text))
+          cue = null // 学校铃声已从生成端禁用，不用其它音效硬凑
         else if (/Nightcord|上线|通话|麦/.test(text)) cue = 'se00084_b.mp3'
         else if (/拍照|快门/.test(text)) cue = 'se00075_b.mp3'
         if (!isBannedGenerationSe(cue)) {
           const resolved = resolveRegisteredSeFile(view, cue)?.file ?? null
-          if (resolved && !isBannedGenerationSe(resolved) && !seHits.some((h) => Math.abs(h.idx - i) < 6)) {
+          if (
+            resolved &&
+            !isBannedGenerationSe(resolved) &&
+            !seHits.some((h) => Math.abs(h.idx - i) < 6)
+          ) {
             seHits.push({ idx: i, file: resolved })
           }
         }

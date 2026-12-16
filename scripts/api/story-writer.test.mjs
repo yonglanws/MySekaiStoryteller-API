@@ -1576,7 +1576,8 @@ test('director-review gate includes prompt adherence gaps beyond validation warn
     'prompt_coverage_gap',
     'prompt_plot_order',
     'prompt_avoid_violation',
-    'prompt_quote_missing'
+    'prompt_quote_missing',
+    'prompt_secret_leak'
   ]) {
     assert.equal(
       shouldTriggerDirectorReview({ ...base, promptAdherenceGaps: [{ code }] }),

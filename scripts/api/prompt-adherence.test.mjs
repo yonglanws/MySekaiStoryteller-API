@@ -20,10 +20,15 @@ import {
 import { loadPersonas } from '../../out-host/host/ai/personas.js'
 import { CatalogView } from '../../out-host/host/ai/prompt.js'
 import {
+  buildDialoguePolishPrompt,
   buildDialoguePrompt,
   buildDirectionPrompt,
+  buildDirectorReviewPrompt,
   buildPersonaCriticPrompt,
+  buildSharedContextPrefix,
   buildStagingPrompt,
+  extractPromptAddressRules,
+  extractPromptStructure,
   extractQuotedLines,
   extractRoleAssignments,
   fallbackCastPlan,
@@ -1041,4 +1046,273 @@ test('dialogue and critic prompts carry the adherence checklist and forbid spoke
   assert.ok(critic.user.includes('台词只留说出口的话'))
   assert.ok(critic.user.includes('贴合用户原始需求'))
   assert.ok(critic.system.includes('"inner"'), 'Critic 可以顺带补潜台词')
+})
+
+test('prompt structure separates on-stage beats, backstory, knowledge boundaries and address rules', () => {
+  const prompt =
+    '后续，冬弥得知司在学校旧仓库里，带着彰人过来，结果司发现有冬弥就委婉的拒绝了，毕竟冬弥真的不能过来，不能被冬弥发现自己被触手寄生了，也不能被发现自己已经不是人类不是原来那个司了。被问为什么就转移话题，结果被彰人发现司前辈在转移话题。司把自己反锁在里面房间，冬弥和彰人根本不知道司前辈是怎么了。其实在那之前冬弥彰人两人在之前其实问过神代前辈，冬弥直觉感觉到神代前辈在说谎。搜索人设关系称呼，设定上冬弥彰人两人称呼司为司前辈，司则是直接称呼两人名字，冬弥彰人两人称呼类为神代前辈'
+  const structure = extractPromptStructure(prompt)
+  assert.deepEqual(structure.plotBeats, [
+    '冬弥得知司在学校旧仓库里，带着彰人过来，结果司发现有冬弥就委婉的拒绝了，毕竟冬弥真的不能过来',
+    '被问为什么就转移话题，结果被彰人发现司前辈在转移话题',
+    '司把自己反锁在里面房间'
+  ])
+  assert.equal(structure.backstory.length, 1)
+  assert.ok(structure.backstory[0].includes('问过神代前辈'))
+  assert.ok(structure.knowledgeBoundaries.some((item) => item.includes('不能被冬弥发现')))
+  assert.ok(structure.knowledgeBoundaries.some((item) => item.includes('不知道司前辈是怎么了')))
+  assert.ok(structure.knowledgeBoundaries.some((item) => item.includes('在说谎')))
+  assert.deepEqual(structure.addressRules, [
+    '设定上冬弥彰人两人称呼司为司前辈',
+    '司则是直接称呼两人名字',
+    '冬弥彰人两人称呼类为神代前辈'
+  ])
+  assert.deepEqual(structure.metaInstructions, ['搜索人设关系称呼'])
+  assert.deepEqual(splitPromptBeats(prompt), structure.plotBeats)
+  assert.ok(!structure.plotBeats.some((beat) => beat.includes('触手')), '秘密边界不能混进情节点')
+
+  const cast = [
+    { name: '冬弥', fullName: '青柳冬弥' },
+    { name: '彰人', fullName: '东云彰人' },
+    { name: '司', fullName: '天马司' },
+    { name: '类', fullName: '神代类' }
+  ]
+  const rules = extractPromptAddressRules(prompt, cast)
+  const ruleMap = new Map(rules.map((rule) => [`${rule.from}>${rule.to}`, rule.zh]))
+  assert.equal(ruleMap.get('冬弥>司'), '司前辈')
+  assert.equal(ruleMap.get('彰人>司'), '司前辈')
+  assert.equal(ruleMap.get('冬弥>类'), '神代前辈')
+  assert.equal(ruleMap.get('彰人>类'), '神代前辈')
+  assert.equal(ruleMap.get('司>冬弥'), '冬弥')
+  assert.equal(ruleMap.get('司>彰人'), '彰人')
+  assert.equal(ruleMap.has('司>类'), false, '「两人」应指前文提到的冬弥和彰人，不把类也算进去')
+})
+
+test('explicit prompt address rules override model and persona defaults', () => {
+  const view = makeView()
+  const plan = normalizeCastPlan(
+    {
+      cast: [
+        { modelId: 1013, name: '司', role: '前辈' },
+        { modelId: 1002, name: '咲希', role: '妹妹' },
+        { modelId: 1015, name: '宁宁', role: '朋友' }
+      ],
+      pairwiseAddress: [{ from: '司', to: '咲希', zh: '咲希' }],
+      understanding: { explicitRequests: [], canonHooks: [], avoidList: [] }
+    },
+    view,
+    {
+      scene: '设定上天马司和宁宁都称呼咲希为「咲希酱」，咲希则是直接称呼两人名字',
+      personas: [],
+      targetMinutes: 3
+    }
+  )
+  const map = new Map(plan.pairwiseAddress.map((rule) => [`${rule.from}>${rule.to}`, rule.zh]))
+  assert.equal(map.get('司>咲希'), '咲希酱', '用户明确称呼覆盖模型输出')
+  assert.equal(map.get('宁宁>咲希'), '咲希酱')
+  assert.equal(map.get('咲希>司'), '司')
+  assert.equal(map.get('咲希>宁宁'), '宁宁')
+  assert.ok(plan.understanding.addressRules.length > 0)
+})
+
+test('honorific address mentions pull the addressed character into cast', () => {
+  const model = (id, name, shortName, characterId, unit) => ({
+    id,
+    name,
+    shortName,
+    cloudId: shortName,
+    path: `cloud/${shortName}/${shortName}.model3.json`,
+    source: 'cloud',
+    characterId,
+    unit,
+    outfitCategory: '常服',
+    outfitLabel: '常服',
+    isDefault: true,
+    motions: [],
+    facials: [],
+    defaultMotion: '',
+    defaultFacial: ''
+  })
+  const view = new CatalogView({
+    models: [
+      model(1, '青柳冬弥', '冬弥', 11, 'Vivid BAD SQUAD'),
+      model(2, '东云彰人', '彰人', 12, 'Vivid BAD SQUAD'),
+      model(3, '天马司', '司', 13, 'Wonderlands×Showtime'),
+      model(4, '神代类', '类', 14, 'Wonderlands×Showtime')
+    ],
+    images: ['cloud/bg.jpg'],
+    imageDetails: [
+      {
+        id: 'bg',
+        file: 'cloud/bg.jpg',
+        name: '旧仓库',
+        description: '学校旧仓库',
+        source: 'cloud'
+      }
+    ],
+    voices: [],
+    bgm: [],
+    bgmDetails: []
+  })
+  const plan = normalizeCastPlan(
+    {
+      cast: [
+        { modelId: 1, name: '冬弥' },
+        { modelId: 2, name: '彰人' }
+      ]
+    },
+    view,
+    {
+      scene: '冬弥和彰人之前问过神代前辈，冬弥还叫了一声司前辈。',
+      personas: [],
+      targetMinutes: 3
+    }
+  )
+  assert.deepEqual(
+    plan.cast.map((member) => member.name).sort(),
+    ['冬弥', '司', '彰人', '类'].sort()
+  )
+})
+
+test('secret constraints are moved out of positive requests and leaks are flagged', () => {
+  const view = makeView()
+  const prompt =
+    '司在旧仓库里拒绝咲希，不能让咲希发现自己被触手寄生了，也不能被发现自己已经不是人类。'
+  const plan = normalizeCastPlan(
+    {
+      cast: [
+        { modelId: 1013, name: '司' },
+        { modelId: 1002, name: '咲希' }
+      ],
+      understanding: {
+        explicitRequests: ['不能让咲希发现自己被触手寄生了', '司拒绝咲希'],
+        plotBeats: ['不能让咲希发现自己被触手寄生了', '司把门反锁'],
+        implicitSubtext: '',
+        relationshipDynamic: '',
+        emotionalArc: '',
+        canonHooks: [],
+        avoidList: []
+      }
+    },
+    view,
+    { scene: prompt, personas: [], targetMinutes: 3 }
+  )
+  assert.deepEqual(plan.understanding.explicitRequests, ['司拒绝咲希'])
+  assert.ok(plan.understanding.knowledgeBoundaries.some((item) => item.includes('触手')))
+  assert.ok(plan.understanding.plotBeats.includes('司把门反锁'))
+  assert.ok(!plan.understanding.plotBeats.some((item) => item.includes('触手')))
+
+  const understanding = { ...plan.understanding }
+  const safe = lintDialogueFidelity(
+    {
+      title: 'x',
+      lines: [
+        line('l1', '司', '咲希，今天真的不方便，你先回去吧。'),
+        line('l2', '咲希', '……为什么？')
+      ]
+    },
+    { understanding, cast: plan.cast }
+  )
+  assert.equal(
+    safe.issues.filter((issue) => issue.code === 'prompt_secret_leak').length,
+    0,
+    '回避话题不算泄露秘密'
+  )
+
+  const leak = lintDialogueFidelity(
+    {
+      title: 'x',
+      lines: [line('l1', '司', '其实我已经被触手寄生了。'), line('l2', '咲希', '……')]
+    },
+    { understanding, cast: plan.cast }
+  )
+  const leaks = leak.issues.filter((issue) => issue.code === 'prompt_secret_leak')
+  assert.equal(leaks.length, 1)
+  assert.equal(leaks[0].severity, 'high')
+  assert.ok(leaks[0].message.includes('触手'))
+  assert.equal(leaks[0].lineId, 'l1')
+
+  const innerOnly = lintDialogueFidelity(
+    {
+      title: 'x',
+      lines: [line('l1', '司', '……', { inner: '不能被发现的触手寄生' }), line('l2', '咲希', '……')]
+    },
+    { understanding, cast: plan.cast }
+  )
+  assert.equal(
+    innerOnly.issues.filter((issue) => issue.code === 'prompt_secret_leak').length,
+    0,
+    '潜台词不念出来，不算泄露'
+  )
+})
+
+test('user constraints propagate globally to shared prefix and every stage prompt', () => {
+  const personas = loadPersonas({
+    personaDirs: [path.join(REPO_ROOT, 'personas', 'pjsk')],
+    personas: []
+  })
+  const view = makeView()
+  const prompt =
+    '司把咲希锁在门外，不能让咲希知道自己被寄生；其实在那之前咲希问过宁宁。设定上司称呼咲希为「咲希」，咲希直呼其名。'
+  const plan = normalizeCastPlan(
+    {
+      cast: [
+        { modelId: 1013, name: '司', role: '主演' },
+        { modelId: 1002, name: '咲希', role: '妹妹' }
+      ],
+      understanding: {
+        explicitRequests: ['司把咲希锁在门外'],
+        implicitSubtext: '',
+        relationshipDynamic: '',
+        emotionalArc: '',
+        canonHooks: [],
+        avoidList: []
+      }
+    },
+    view,
+    { scene: prompt, personas, targetMinutes: 3 }
+  )
+  const prefix = buildSharedContextPrefix(plan, {
+    scene: prompt,
+    personas,
+    targetMinutes: 3
+  })
+  assert.ok(prefix.includes('【用户原始要求（最高优先级'))
+  assert.ok(prefix.includes(prompt), '原始提示词逐字进入所有阶段共享前缀')
+  assert.ok(prefix.includes('前情背景'))
+  assert.ok(prefix.includes('知识边界/秘密'))
+  assert.ok(prefix.includes('用户指定称呼'))
+
+  const dialogue = {
+    title: 'x',
+    lines: [line('l1', '司', '咲希，今天先回去吧。'), line('l2', '咲希', '……为什么？')]
+  }
+  const options = { scene: prompt, personas, targetMinutes: 3 }
+  const polish = buildDialoguePolishPrompt(plan, dialogue, [], options)
+  assert.ok(polish.user.includes('知识边界/秘密'))
+  assert.ok(polish.user.includes('前情背景'))
+  const direction = buildDirectionPrompt(view, plan, dialogue, options)
+  assert.ok(direction.user.includes('知识边界/秘密'))
+  assert.ok(direction.user.includes('司把咲希锁在门外'))
+  const staging = buildStagingPrompt(view, plan, dialogue, options)
+  assert.ok(staging.user.includes('知识边界/秘密'))
+  assert.ok(staging.user.includes('前情背景'))
+  const review = buildDirectorReviewPrompt(
+    view,
+    plan,
+    {
+      models: [],
+      snippets: [
+        {
+          type: 'Talk',
+          wait: true,
+          delay: 0,
+          data: { speaker: '司', content: '咲希，今天先回去吧。', modelId: 1013 }
+        }
+      ]
+    },
+    options
+  )
+  assert.ok(review.user.includes('知识边界/秘密'))
+  assert.ok(review.system.includes('知识边界'))
 })

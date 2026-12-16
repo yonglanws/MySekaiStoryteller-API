@@ -4,6 +4,7 @@ import { normalizeDialogueLineBreaks } from '../validate'
 import {
   formatDialogueLineForPrompt,
   formatPairwiseAddressBlock,
+  formatPromptAdherenceBlock,
   isRecord,
   mergePairwiseAddresses,
   num,
@@ -152,6 +153,7 @@ export function buildDirectorReviewPrompt(
         ].join('\n')
       : ''
 
+  const adherenceBlock = formatPromptAdherenceBlock(plan, Math.max(1, talkCount))
   return {
     system: [
       '你是 Project SEKAI 视觉小说的总导演（Director Review）。请以观众和导演视角审视已合成的剧本时间线，评估：',
@@ -160,6 +162,7 @@ export function buildDirectorReviewPrompt(
       '3. 音频设计（开场 BGM、高潮静音切停 ChangeBgm stop:true、PlaySe 物理/情绪音效）',
       '4. 舞台节奏（Wait 呼吸留白、独立 Motion 静默反应、原地单双人焦点淡入淡出切镜；日常/谈心保持 CameraZoom 与 CharacterShake 克制不滥用）',
       '5. 表情与动作自然度（重点排查：非打招呼/告别时误用 greeting/shakehand 大挥手、双人同时大挥手或同步大动作撞拍、生气时误用 blushed/fidget/armescape、疲惫/回房时误用 face_smile/plan、非哭泣拌嘴误用 face_cry；避免机械循环，也不要无故频繁乱动）',
+      '6. 用户原始要求贴合度（情节点顺序、前情只作暗示不演成后续、知识边界/秘密没有被直白说破、不知情角色没有表现得像已知、称呼严格正确）',
       '插入 ChangeBgm 时，停曲必须写 {"file":"","stop":true,"fadeMs":600}；严禁把 STOP 当文件名写进 file，也不要给日常场景硬加镜头推拉。',
       '若发现具体薄弱处，请在 operations 中输出精准局部修补（最多 12 条）；若成稿已经精良，operations 可为空数组。严禁编造不在清单中的动作/表情/音效，严禁输出 markdown。',
       '若通过 update_talk 修改台词正文，多行换行统一使用 \\n，严禁用 / 或 " / " 表示换行。'
@@ -167,7 +170,7 @@ export function buildDirectorReviewPrompt(
     user: `## 场景与大纲
 场景：${options.scene}
 标题：${plan.title || '（无）'}
-梗概：${plan.logline || plan.event}
+梗概：${plan.logline || plan.event}${adherenceBlock}
 
 ## 成稿统计
 共 ${snippets.length} 片段 / ${talkCount} 句 Talk | PlaySe=${playSeCount} | ChangeBgm=${bgmCount} | 独立 Motion=${standaloneMotionCount} | Move=${moveCount} | Wait=${waitCount}

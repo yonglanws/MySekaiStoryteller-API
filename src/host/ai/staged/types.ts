@@ -88,6 +88,12 @@ export interface StagedPromptUnderstanding {
   emotionalTell?: string
   /** 按顺序要演出来的情节点：详细提示词逐条对应用户原文，简短提示词由规划补全 */
   plotBeats?: string[]
+  /** 发生在当前场景之前的前情/背景：只作角色已知信息与对话暗示，不按顺序演成后续情节 */
+  backstory?: string[]
+  /** 角色知道/不知道/怀疑什么、哪些秘密绝不能被谁发现；靠回避/改口/沉默演，不得直白说破 */
+  knowledgeBoundaries?: string[]
+  /** 用户明确写出的称呼设定原文（已优先并入 pairwiseAddress，保留给各阶段核对） */
+  addressRules?: string[]
   /** 提示词里用引号写出的台词，必须原样出现在台词稿里 */
   quotedLines?: string[]
   /** 用户点名的扮演/剧中剧分配（如「宁宁→玛利亚」「类→黑衣人奥格」），必须在台词里被明确说出 */

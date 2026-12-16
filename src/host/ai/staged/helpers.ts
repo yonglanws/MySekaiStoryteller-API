@@ -276,11 +276,12 @@ export function mergePairwiseAddresses(
   for (const entry of existing ?? []) {
     const key = `${entry.from}::${entry.to}`
     const prev = merged.get(key)
+    const ja = entry.ja ?? prev?.ja
     merged.set(key, {
       from: entry.from,
       to: entry.to,
       zh: entry.zh || prev?.zh || entry.to,
-      ...(entry.ja ? { ja: entry.ja } : {})
+      ...(ja ? { ja } : {})
     })
   }
   return merged.size > 0 ? [...merged.values()] : undefined
@@ -387,21 +388,354 @@ export function lineBudget(targetMinutes: number): number {
 // 提示词画像：情节点 / 必用台词 / 复杂度
 // ---------------------------------------------------------------------------
 
-/** 提示词里对 AI 说的元指令（「搜索人设关系称呼」这类），不是剧情情节点。 */
+/** 提示词里对 AI 说的检索元指令（「搜索人设关系称呼」这类），不是剧情情节点。 */
 const PROMPT_META_INSTRUCTION_RE =
-  /搜索|检索|查找|查一下|参考.{0,6}(?:人设|官方|关系)|请确保|务必保证|不要\s*OOC|注意\s*OOC/i
+  /搜索|检索|查找|查一下|参考.{0,6}(?:人设|官方|关系)|请确保|务必保证/i
 
-/** 把提示词按句读切成情节点；只保留有实际内容的短句。 */
-export function splitPromptBeats(text: string): string[] {
-  const out: string[] = []
-  for (const raw of String(text ?? '').split(/[。！？；;\n]/)) {
-    const beat = raw.replace(/["“”「」『』]/g, '').trim()
-    if (Array.from(beat).length < 4) continue
-    if (PROMPT_META_INSTRUCTION_RE.test(beat)) continue
-    out.push(beat)
-    if (out.length >= 16) break
+/** 明确发生在当前场景之前的前情句（不是「想起小时候」这类本场演出内容）。 */
+const STRONG_BACKSTORY_RE =
+  /^(?:其实)?(?:在那之前|在此之前|此前|之前|以前|曾经|先前|早先|上次|前情|背景是|故事开始前|在那以前)/
+
+/** 用户明确写出的称呼设定（如「A称呼B为X」「A直呼B名字」）。 */
+const PROMPT_ADDRESS_RULE_RE =
+  /(?:称呼|称作|称为|叫作|叫做|直呼|直接叫|直接称呼|喊|叫)[^，。；\n]{0,16}(?:为|作|做|名字|其名|姓名)/
+
+/** 带有「不能被谁发现/知道」语义的秘密边界。 */
+const KNOWLEDGE_DISCOVERY_RE =
+  /(?:不能|不要|不得|不许|禁止|不可以|别让|千万别|绝不能让?|不能被?|避免)[^，。；\n]{0,24}(?:发现|知道|察觉|看出|识破|明白|暴露|说破|揭穿)/
+
+/** 不知情/怀疑类知识状态。 */
+const IGNORANCE_RE = /(?:不知道|不清楚|不知情|蒙在鼓里|没发现|未察觉|毫不知情)/
+const SUSPICION_RE =
+  /(?:直觉|怀疑|察觉|感觉|觉得)[^，。；\n]{0,16}(?:说谎|撒谎|隐瞒|不对劲|有问题|可疑)/
+
+/** 面向编剧的否定式硬约束（「不要 OOC」「禁止旁白」），不是剧情事实。 */
+const WRITER_DIRECTIVE_RE = /^(?:请)?(?:不要|不能|不得|不许|禁止|避免|别让|千万别|切忌|严禁)/
+
+const FILLER_PROMPT_CLAUSE_RE =
+  /^(?:后续|然后|结果|于是|随后|其实|另外|而且|但是|不过|所以|同时|其中|设定上|设定|规则上|关系上)$/
+
+export interface PromptStructure {
+  /** 本场按时间顺序发生、需要用戏演出来的事件 */
+  plotBeats: string[]
+  /** 当前场景之前的前情/背景，只作已知信息与对话暗示 */
+  backstory: string[]
+  /** 谁隐瞒/不知道/怀疑什么、绝不能让谁发现什么 */
+  knowledgeBoundaries: string[]
+  /** 否定式硬约束（对应 avoidList） */
+  constraints: string[]
+  /** 用户明确写出的称呼设定原文 */
+  addressRules: string[]
+  /** 对 AI 说的检索类元指令 */
+  metaInstructions: string[]
+}
+
+export function isKnowledgeBoundaryText(text: string): boolean {
+  const value = String(text ?? '').trim()
+  if (!value) return false
+  return KNOWLEDGE_DISCOVERY_RE.test(value) || IGNORANCE_RE.test(value) || SUSPICION_RE.test(value)
+}
+
+export function isBackstoryText(text: string): boolean {
+  return STRONG_BACKSTORY_RE.test(String(text ?? '').trim())
+}
+
+export function isWriterDirectiveText(text: string): boolean {
+  return WRITER_DIRECTIVE_RE.test(String(text ?? '').trim())
+}
+
+/**
+ * 把用户原始提示词按「本场情节点 / 前情背景 / 知识边界 / 硬约束 / 称呼设定 / 元指令」拆开。
+ * 通用规则而非针对具体题材：否定秘密约束与前情不会被误当成要按顺序演出的情节点，
+ * 称呼设定也不会因为和「搜索人设关系称呼」同句而被整句丢掉。
+ */
+export function extractPromptStructure(text: string): PromptStructure {
+  const result: PromptStructure = {
+    plotBeats: [],
+    backstory: [],
+    knowledgeBoundaries: [],
+    constraints: [],
+    addressRules: [],
+    metaInstructions: []
   }
-  return out
+  for (const rawSentence of String(text ?? '').split(/[。！？；;\n]/)) {
+    const sentence = rawSentence.trim()
+    if (!sentence) continue
+    const sentenceIsBackstory = STRONG_BACKSTORY_RE.test(sentence)
+    const clauses = sentence
+      .split(/[，,]/)
+      .map((clause) => clause.trim())
+      .filter(Boolean)
+    const beatClauses: string[] = []
+    const backstoryClauses: string[] = []
+    for (const clause of clauses) {
+      if (Array.from(clause).length < 2) continue
+      if (FILLER_PROMPT_CLAUSE_RE.test(clause)) continue
+      if (PROMPT_ADDRESS_RULE_RE.test(clause)) {
+        result.addressRules.push(clause)
+        continue
+      }
+      if (isKnowledgeBoundaryText(clause)) {
+        result.knowledgeBoundaries.push(clause)
+        continue
+      }
+      if (PROMPT_META_INSTRUCTION_RE.test(clause)) {
+        result.metaInstructions.push(clause)
+        continue
+      }
+      if (isWriterDirectiveText(clause)) {
+        result.constraints.push(clause)
+        continue
+      }
+      if (sentenceIsBackstory || STRONG_BACKSTORY_RE.test(clause)) {
+        backstoryClauses.push(clause)
+      } else {
+        beatClauses.push(clause)
+      }
+    }
+    const beat = beatClauses.join('，').trim()
+    if (Array.from(beat).length >= 4) result.plotBeats.push(beat)
+    const backstory = backstoryClauses.join('，').trim()
+    if (Array.from(backstory).length >= 4) result.backstory.push(backstory)
+  }
+  result.plotBeats = result.plotBeats.slice(0, 16)
+  result.backstory = result.backstory.slice(0, 8)
+  result.knowledgeBoundaries = result.knowledgeBoundaries.slice(0, 12)
+  result.constraints = result.constraints.slice(0, 8)
+  result.addressRules = result.addressRules.slice(0, 12)
+  result.metaInstructions = result.metaInstructions.slice(0, 4)
+  return result
+}
+
+/** 把提示词按句读切成情节点；只保留本场需要演出的内容。 */
+export function splitPromptBeats(text: string): string[] {
+  return extractPromptStructure(text).plotBeats
+}
+
+const PROMPT_ADDRESS_HONORIFICS =
+  '前辈|学长|学姐|同学|君|桑|小姐|先生|老师|姐|哥|酱|亲|さん|ちゃん|くん'
+const PROMPT_ADDRESS_HONORIFIC_RE = new RegExp(`^(?:${PROMPT_ADDRESS_HONORIFICS})`)
+const SINGLE_CHAR_LEFT_DELIM_RE = /[与和跟对向把给连比让请由被、，。！？（）()“”"‘’'「」『』：:/\s]/
+const SINGLE_CHAR_RIGHT_PARTICLE_RE =
+  /^(?:则|是|都|也|均|和|与|跟|、|，|,|对|管|称|叫|喊|把|让|请|向|的)/
+
+interface PromptCastEntry {
+  shortName: string
+  fullName: string
+  familyName: string
+}
+
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+function buildPromptCastEntries(
+  cast: ReadonlyArray<{ name: string; fullName?: string }>
+): PromptCastEntry[] {
+  return cast
+    .map((member) => {
+      const shortName = String(member.name ?? '').trim()
+      const fullName = String(member.fullName ?? '').trim() || shortName
+      const familyName =
+        shortName && fullName.endsWith(shortName) && fullName.length > shortName.length
+          ? fullName.slice(0, fullName.length - shortName.length)
+          : ''
+      return { shortName, fullName, familyName }
+    })
+    .filter((entry) => Boolean(entry.shortName))
+}
+
+function entryMentionedInText(text: string, entry: PromptCastEntry): boolean {
+  const source = String(text ?? '').trim()
+  if (!source || !entry.shortName) return false
+  if (entry.fullName.length >= 2 && source.includes(entry.fullName)) return true
+  if (entry.shortName.length >= 2 && source.includes(entry.shortName)) return true
+  if (entry.shortName.length === 1) {
+    let idx = source.indexOf(entry.shortName)
+    while (idx !== -1) {
+      const prev = idx > 0 ? source[idx - 1] : ''
+      const after = source.slice(idx + 1)
+      const leftOk = idx === 0 || SINGLE_CHAR_LEFT_DELIM_RE.test(prev)
+      const rightOk =
+        !after ||
+        SINGLE_CHAR_RIGHT_PARTICLE_RE.test(after) ||
+        PROMPT_ADDRESS_HONORIFIC_RE.test(after)
+      if (leftOk && rightOk) return true
+      idx = source.indexOf(entry.shortName, idx + 1)
+    }
+  }
+  if (
+    entry.familyName.length >= 2 &&
+    new RegExp(`${escapeRegex(entry.familyName)}(?:${PROMPT_ADDRESS_HONORIFICS})`).test(source)
+  ) {
+    return true
+  }
+  return new RegExp(`${escapeRegex(entry.shortName)}(?:${PROMPT_ADDRESS_HONORIFICS})`).test(source)
+}
+
+function resolvePromptCastTargets(text: string, entries: PromptCastEntry[]): PromptCastEntry[] {
+  const value = String(text ?? '').trim()
+  if (!value) return []
+  const direct = entries.filter((entry) => entry.shortName === value || entry.fullName === value)
+  if (direct.length > 0) return direct
+  const mentions = entries.filter((entry) => entryMentionedInText(value, entry))
+  if (mentions.length <= 1) return mentions
+  const byShort = mentions.filter((entry) => value.includes(entry.shortName))
+  if (byShort.length > 0) return byShort
+  const familyCounts = new Map<string, number>()
+  for (const entry of entries) {
+    if (!entry.familyName) continue
+    familyCounts.set(entry.familyName, (familyCounts.get(entry.familyName) ?? 0) + 1)
+  }
+  const uniqueFamily = mentions.filter(
+    (entry) => entry.familyName && familyCounts.get(entry.familyName) === 1
+  )
+  return uniqueFamily.length === 1 ? uniqueFamily : []
+}
+
+function cleanPromptCallToken(raw: string): string {
+  let value = String(raw ?? '')
+    .trim()
+    .replace(/^[「『“"'（(]+|[」』”"'）)]+$/g, '')
+    .replace(/^(?:为|作|做|成|是|叫做|叫|称呼)\s*/g, '')
+    .replace(/[，。；、！？!?.\s]+$/g, '')
+    .trim()
+  // 「司前辈/学长」这类并列写法只取第一种。
+  value = value.split(/[／/]/)[0]?.trim() ?? ''
+  if (!value || value.length > 12) return ''
+  if (/^(?:名字|其名|姓名|全名)$/.test(value)) return ''
+  if (!/^[\u4e00-\u9fffA-Za-z·～ー]+$/.test(value)) return ''
+  return value
+}
+
+const OTHER_CAST_WORDS_RE = /(?:两人|二人|大家|全员|对方|彼此|他们|她们|两个人)/
+const PAIR_WORDS_RE = /(?:两人|二人|两个人)/
+
+/**
+ * 「两人/大家」这类集合指代：优先取同一句/前文最近提到的两位角色
+ * （如「冬弥彰人两人称呼司为司前辈，司则是直接称呼两人名字」里的两人=冬弥、彰人），
+ * 没有上下文时再退回到除说话者外的其他入选角色。
+ */
+function resolveCollectiveTargets(
+  subject: PromptCastEntry,
+  text: string,
+  entries: PromptCastEntry[],
+  recentMentioned: PromptCastEntry[]
+): PromptCastEntry[] {
+  const others = entries.filter((entry) => entry.shortName !== subject.shortName)
+  if (PAIR_WORDS_RE.test(text)) {
+    const fromRecent = recentMentioned.filter((entry) => entry.shortName !== subject.shortName)
+    const picked = fromRecent.slice(-2)
+    if (picked.length === 2) return picked
+    return others.slice(0, 2)
+  }
+  return others
+}
+
+/**
+ * 从用户提示词里确定性提取称呼设定，如「冬弥彰人两人称呼司为司前辈」「司直呼两人名字」。
+ * 只认已经入选角色之间的规则；返回结果由调用方以最高优先级并入 pairwiseAddress。
+ */
+export function extractPromptAddressRules(
+  text: string,
+  cast: ReadonlyArray<{ name: string; fullName?: string }>
+): StagedPairwiseAddress[] {
+  const entries = buildPromptCastEntries(cast)
+  if (entries.length < 2) return []
+  const clauses = extractPromptStructure(text).addressRules
+  const rules = new Map<string, StagedPairwiseAddress>()
+  const pushRule = (from: PromptCastEntry, to: PromptCastEntry, zh: string): void => {
+    if (!from || !to || from.shortName === to.shortName || !zh) return
+    rules.set(`${from.shortName}::${to.shortName}`, {
+      from: from.shortName,
+      to: to.shortName,
+      zh
+    })
+  }
+
+  const recentMentioned: PromptCastEntry[] = []
+  const noteClauseMentions = (clauseText: string): void => {
+    const mentions = entries
+      .filter((entry) => entryMentionedInText(clauseText, entry))
+      .sort((a, b) => {
+        const ia = clauseText.indexOf(a.shortName)
+        const ib = clauseText.indexOf(b.shortName)
+        return (ia < 0 ? 999 : ia) - (ib < 0 ? 999 : ib)
+      })
+    if (mentions.length === 0) return
+    const merged = [...recentMentioned.filter((entry) => !mentions.includes(entry)), ...mentions]
+    recentMentioned.splice(0, recentMentioned.length, ...merged.slice(-6))
+  }
+
+  for (const rawClause of clauses) {
+    const clause = rawClause
+      .replace(/^(?:设定上|设定|规则上|关系上|其中|另外|而且|并且|同时|还有|注意)[，,\s]*/g, '')
+      .trim()
+    if (!clause) continue
+    noteClauseMentions(clause)
+
+    // 1) 「A称呼B名字 / A直呼两人名字」→ 对目标使用其名字（given name）
+    const nameCall = /^(.+?)(?:直呼|直接叫|直接称呼|称呼|叫|称|喊)(.*(?:名字|其名|姓名).*)$/.exec(
+      clause
+    )
+    if (nameCall) {
+      const subjectText = (nameCall[1] ?? '')
+        .replace(/(?:则是|则|是|都|也|均|平时|一直|向来|直接)+$/g, '')
+        .trim()
+      const subjectEntries = entries.filter((entry) => entryMentionedInText(subjectText, entry))
+      const rest = (nameCall[2] ?? '').trim()
+      if (subjectEntries.length > 0) {
+        for (const subject of subjectEntries) {
+          const explicitTargets = resolvePromptCastTargets(rest, entries)
+          const targets =
+            explicitTargets.length > 0
+              ? explicitTargets
+              : OTHER_CAST_WORDS_RE.test(rest)
+                ? resolveCollectiveTargets(subject, rest, entries, recentMentioned)
+                : entries.filter((entry) => entry.shortName !== subject.shortName)
+          for (const target of targets) {
+            pushRule(subject, target, target.shortName)
+          }
+        }
+        continue
+      }
+    }
+
+    // 2) 「A称呼B为X」「A叫B作X」「A称B为X」
+    const direct = /^(.+?)(?:称呼|称作|称为|叫作|叫做|叫|称|喊)(.+?)(?:为|作|做|成)(.+)$/.exec(
+      clause
+    )
+    // 3) 「A对B称呼为X」「A管B叫X」
+    const via =
+      /^(.+?)(?:对|管)(.+?)(?:称呼|称作|称为|叫作|叫做|叫|称|喊)(?:为|作|做|成)?(.+)$/.exec(clause)
+    // 4) 「A叫B「X」」
+    const quoted =
+      /^(.+?)(?:称呼|称作|称为|叫作|叫做|叫|称|喊)(.+?)[「『“"']([^」』”"']{1,12})[」』”"']$/.exec(
+        clause
+      )
+    const parsed = direct ?? via ?? quoted
+    if (!parsed) continue
+    const subjectText = (parsed[1] ?? '').trim()
+    const objectText = (parsed[2] ?? '').trim()
+    const callText = (parsed[3] ?? '').trim()
+    const subjectEntries = entries.filter((entry) => entryMentionedInText(subjectText, entry))
+    if (subjectEntries.length === 0) continue
+    const explicitTargets = resolvePromptCastTargets(objectText, entries)
+    const call = cleanPromptCallToken(callText)
+    for (const subject of subjectEntries) {
+      const targets =
+        explicitTargets.length > 0
+          ? explicitTargets
+          : OTHER_CAST_WORDS_RE.test(objectText)
+            ? resolveCollectiveTargets(subject, objectText, entries, recentMentioned)
+            : []
+      for (const target of targets) {
+        const zh = call || target.shortName
+        pushRule(subject, target, zh)
+      }
+    }
+  }
+  return [...rules.values()].slice(0, 24)
 }
 
 /** 引号内容出现在标题/术语/曲名等非台词语境时，不应当成必须念出来的台词。 */
@@ -721,7 +1055,7 @@ export function formatPromptAdherenceBlock(plan: StagedCastPlan, budget: number)
     .slice(0, 6)
   if (requests.length > 0) {
     parts.push(
-      `- 用户明确要求（每个都要在对话里被自然演到，不能只让角色口头汇报）：${requests.join('；')}`
+      `- 用户明确要求（只指本场必须发生的正面事件；每个都要用戏自然演到，不能只让角色口头汇报）：${requests.join('；')}`
     )
   }
   const roles = (u.roleAssignments ?? [])
@@ -731,6 +1065,33 @@ export function formatPromptAdherenceBlock(plan: StagedCastPlan, budget: number)
   if (roles.length > 0) {
     parts.push(
       `- 扮演/剧中剧分配（必须由角色亲口说出来，连黑衣人/旁白这类小角色也不能省）：${roles.join('、')}`
+    )
+  }
+  const addressRules = (u.addressRules ?? [])
+    .map((item) => oneLine(item, 100))
+    .filter(Boolean)
+    .slice(0, 8)
+  if (addressRules.length > 0) {
+    parts.push(
+      `- 用户指定称呼（最高优先级，优先于通用称呼/人设默认，严格照此叫）：${addressRules.join('；')}`
+    )
+  }
+  const backstory = (u.backstory ?? [])
+    .map((item) => oneLine(item, 140))
+    .filter(Boolean)
+    .slice(0, 6)
+  if (backstory.length > 0) {
+    parts.push(
+      `- 前情背景（发生在当前场景之前，只作角色已知信息，在对话里自然提及/暗示即可；不要按顺序演成后续情节，也不要让角色集体复述）：${backstory.join('；')}`
+    )
+  }
+  const boundaries = (u.knowledgeBoundaries ?? [])
+    .map((item) => oneLine(item, 160))
+    .filter(Boolean)
+    .slice(0, 8)
+  if (boundaries.length > 0) {
+    parts.push(
+      `- 知识边界/秘密（靠回避、改口、转移话题、沉默或试探演出来；绝不能由角色直白说破，也不能让不知情的人表现得像已经知道；只是怀疑的保持怀疑，不要擅自确认或揭穿）：${boundaries.join('；')}`
     )
   }
   if (u.sceneTexture) {
@@ -762,8 +1123,41 @@ export function formatPromptAdherenceBlock(plan: StagedCastPlan, budget: number)
   if (quotes.length > 0) {
     parts.push(`- 必须原样出现的台词：${quotes.map((quote) => `「${quote}」`).join('、')}`)
   }
+  const avoid = (u.avoidList ?? [])
+    .map((item) => oneLine(item, 100))
+    .filter(Boolean)
+    .slice(0, 8)
+  if (avoid.length > 0) {
+    parts.push(`- 禁忌/负面约束（绝对不能违反）：${avoid.join('；')}`)
+  }
   if (parts.length === 0) return ''
-  return `\n## 提示词贴合清单（逐条落实，不许走样）\n${parts.join('\n')}`
+  return `\n## 提示词贴合清单（逐条落实，不许走样；与用户原始要求冲突时以原文为准）\n${parts.join('\n')}`
+}
+
+/**
+ * 精简版约束索引，放进所有阶段共用的共享前缀：只列用户原文里最容易在阶段间丢失的
+ * 硬约束（称呼、前情、知识边界、禁忌），不替代各阶段直接阅读原始要求。
+ */
+export function formatPromptConstraintsBrief(plan: StagedCastPlan): string {
+  const u = plan.understanding
+  if (!u) return ''
+  const lines: string[] = []
+  const addressRules = (u.addressRules ?? []).map((item) => oneLine(item, 100)).filter(Boolean)
+  if (addressRules.length > 0) lines.push(`- 用户指定称呼：${addressRules.join('；')}`)
+  const backstory = (u.backstory ?? []).map((item) => oneLine(item, 120)).filter(Boolean)
+  if (backstory.length > 0)
+    lines.push(`- 前情背景（只作背景/暗示，不按顺序演成后续）：${backstory.join('；')}`)
+  const boundaries = (u.knowledgeBoundaries ?? []).map((item) => oneLine(item, 140)).filter(Boolean)
+  if (boundaries.length > 0) {
+    lines.push(
+      `- 知识边界/秘密（不得直白说破，不知情者不能表现如已知，怀疑不等于证实）：${boundaries.join('；')}`
+    )
+  }
+  const avoid = (u.avoidList ?? []).map((item) => oneLine(item, 90)).filter(Boolean)
+  if (avoid.length > 0) lines.push(`- 禁忌/负面约束：${avoid.join('；')}`)
+  return lines.length > 0
+    ? `\n【用户约束索引（仅为便于核对，冲突时一律以【用户原始要求】原文为准）】\n${lines.join('\n')}`
+    : ''
 }
 
 export function formatWorldviewCueBlock(ragContext?: RagRetrieveResult | null): string {
@@ -810,12 +1204,14 @@ export function buildSharedContextPrefix(
 
   return [
     '【本场公共上下文（所有阶段共用，不要复述、只按它执行）】',
-    `场景：${options.scene}`,
+    '【用户原始要求（最高优先级：逐字逐句遵守，不得遗漏、改写或降级为二手概括；情节点、前情、称呼、知识边界与禁忌一律以这段原文为准）】',
+    options.scene.trim(),
     plan.event ? `小事件：${plan.event}` : '',
     plan.logline ? `一句话：${plan.logline}` : '',
     `目标成片时长：约 ${options.targetMinutes} 分钟`,
     '出场角色（名字与 modelId 固定，禁止增删或改名）：',
     castLines,
+    formatPromptConstraintsBrief(plan).trim(),
     formatDirectingAnchorBlock(plan).trim(),
     '【全局硬规则】',
     '- 只输出 JSON 对象本身，不要 markdown 代码块或解释文字。',

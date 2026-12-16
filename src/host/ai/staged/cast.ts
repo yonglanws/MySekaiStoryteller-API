@@ -15,10 +15,15 @@ import {
 import { normalizeScenarioEffectName } from '../scenarioCues'
 import {
   castMemberFor,
+  extractPromptAddressRules,
+  extractPromptStructure,
   extractQuotedLines,
   extractRoleAssignments,
   formatCanonGroundingBrief,
+  isBackstoryText,
+  isKnowledgeBoundaryText,
   isRecord,
+  isWriterDirectiveText,
   lineBudget,
   matchBgm,
   mergePairwiseAddresses,
@@ -58,6 +63,28 @@ const PERSON_LEFT_DELIM_RE = /[与和跟找对向把给连比让请由被、，�
 
 const PERSON_RIGHT_DELIM_RE = /[与和跟对向把给、，。！？（）()“”"‘’'「」『』：:/\s]/
 
+const PERSON_HONORIFIC_SUFFIX_RE =
+  /^(?:前辈|学长|学姐|同学|君|桑|小姐|先生|老师|姐|哥|酱|亲|さん|ちゃん|くん)/
+
+function modelFamilyName(model: CatalogModel): string {
+  const full = (model.name ?? '').trim()
+  const short = (model.shortName ?? '').trim()
+  if (full && short && full.length > short.length && full.endsWith(short)) {
+    return full.slice(0, full.length - short.length)
+  }
+  return ''
+}
+
+function hasHonorificMention(scene: string, base: string): boolean {
+  if (!base || base.length < 2) return false
+  let idx = scene.indexOf(base)
+  while (idx !== -1) {
+    if (PERSON_HONORIFIC_SUFFIX_RE.test(scene.slice(idx + base.length))) return true
+    idx = scene.indexOf(base, idx + 1)
+  }
+  return false
+}
+
 const SINGLE_CHAR_NON_NAME_WORDS: Record<string, RegExp> = {
   类: /类型|类似|种类|分类|人类|同类|这类|那类|此类|另类|肉类|酒类|鱼类|鸟类|门类|之类|各类|全类|品类|大类/,
   司: /公司|司机|上司|司令|司仪|司法|司空|司职|司马|有司/,
@@ -77,6 +104,7 @@ function hasSingleCharNameMention(scene: string, shortName: string): boolean {
     const next = idx + 1 < scene.length ? scene[idx + 1] : ''
     const leftOk = idx === 0 || PERSON_LEFT_DELIM_RE.test(prev)
     const rightSepOk = idx + 1 === scene.length || PERSON_RIGHT_DELIM_RE.test(next)
+    const honorificOk = PERSON_HONORIFIC_SUFFIX_RE.test(scene.slice(idx + 1))
     // 「连」作副词（如「连我都忘了」）高频误判，仅在明确人名并列/介词称谓且非后续代词时匹配
     const particleGuard =
       shortName !== '连' ||
@@ -97,7 +125,7 @@ function hasSingleCharNameMention(scene: string, shortName: string): boolean {
         spansCompound = true
       }
     }
-    if (!spansCompound && particleGuard && (leftOk || rightSepOk)) {
+    if (!spansCompound && particleGuard && (leftOk || rightSepOk || honorificOk)) {
       return true
     }
     idx = scene.indexOf(shortName, idx + 1)
@@ -105,15 +133,32 @@ function hasSingleCharNameMention(scene: string, shortName: string): boolean {
   return false
 }
 
-function isModelMentionedInScene(scene: string, model: CatalogModel): boolean {
+function isModelMentionedInScene(
+  scene: string,
+  model: CatalogModel,
+  familyCounts?: Map<string, number>
+): boolean {
   if (model.name && scene.includes(model.name)) return true
   const short = (model.shortName ?? '').trim()
   if (!short) return false
-  if (short.length >= 2) return scene.includes(short)
-  return hasSingleCharNameMention(scene, short)
+  if (short.length >= 2 && scene.includes(short)) return true
+  if (short.length === 1 && hasSingleCharNameMention(scene, short)) return true
+  // 姓氏+敬语（如「神代前辈」）也要识别成点名；同姓多人时避免把两个都拉进 cast。
+  const family = modelFamilyName(model)
+  if (family.length >= 2) {
+    const count = familyCounts?.get(family) ?? 1
+    if (count <= 1 && hasHonorificMention(scene, family)) return true
+  }
+  return false
 }
 
 function findMentionedPrimaryModels(scene: string, models: CatalogModel[]): CatalogModel[] {
+  const familyCounts = new Map<string, number>()
+  for (const model of models) {
+    const family = modelFamilyName(model)
+    if (!family) continue
+    familyCounts.set(family, (familyCounts.get(family) ?? 0) + 1)
+  }
   const seenChar = new Set<string>()
   const picked: CatalogModel[] = []
   for (const model of models) {
@@ -122,7 +167,7 @@ function findMentionedPrimaryModels(scene: string, models: CatalogModel[]): Cata
         ? `char:${model.characterId}`
         : `name:${model.name.toLowerCase()}`
     if (seenChar.has(key)) continue
-    if (isModelMentionedInScene(scene, model)) {
+    if (isModelMentionedInScene(scene, model, familyCounts)) {
       seenChar.add(key)
       picked.push(model)
     }
@@ -252,12 +297,12 @@ export function buildCastPrompt(view: CatalogView, options: StagedPromptOptions)
       : []
   const candidateAddressBlock =
     candidateAddressBook.length > 0
-      ? `\n\n## 候选角色已知人设称呼（pairwiseAddress 必须采纳）\n${candidateAddressBook
+      ? `\n\n## 候选角色已知人设称呼（pairwiseAddress 必须采纳；用户原文明确写出的称呼优先于这里）\n${candidateAddressBook
           .map((r) => `- ${r.from} → ${r.to}：「${r.zh}」${r.note ? `（${r.note}）` : ''}`)
           .join('\n')}`
       : ''
   const researchBriefBlock = options.researchBrief?.trim()
-    ? `\n\n## 前置探索研究简报（已核实人设记忆、官方剧情与云端素材，选角与大纲优先采纳）\n${options.researchBrief.trim()}`
+    ? `\n\n## 前置探索研究简报（已核实人设记忆、官方剧情与云端素材；用于核对事实，若与用户原始要求冲突一律以用户原始要求为准）\n${options.researchBrief.trim()}`
     : ''
 
   const backgrounds = view
@@ -343,7 +388,16 @@ export function buildCastPrompt(view: CatalogView, options: StagedPromptOptions)
             ]
           : [],
       emotionalTell: '情绪最重的那一拍，角色身体先于台词做了什么',
-      plotBeats: ['按顺序要演出来的情节点：谁做了什么、导致什么（简短 4~8 条，详细分镜 6~16 条）'],
+      plotBeats: [
+        '按顺序要演出来的情节点：谁做了什么、导致什么（只写本场镜头里发生的事件；简短 4~8 条，详细分镜 6~16 条）'
+      ],
+      backstory: [
+        '发生在当前场景之前的前情/背景（只作角色已知信息与对话暗示，不按顺序演成后续情节）；没有则留空数组'
+      ],
+      knowledgeBoundaries: [
+        '谁隐瞒什么、绝不能让谁发现/知道什么、谁不知道什么、谁只是怀疑什么；没有则留空数组'
+      ],
+      addressRules: ['用户原文里明确写出的称呼设定（如「A称呼B为X」）；没有则留空数组'],
       quotedLines: ['提示词里用引号写出的台词，逐字照抄；没有则留空数组'],
       roleAssignments: [
         '用户点名的扮演/剧中剧分配（如「宁宁→玛利亚」「类→黑衣人奥格」）；没有则留空数组'
@@ -397,9 +451,10 @@ export function buildCastPrompt(view: CatalogView, options: StagedPromptOptions)
     system: [
       '你是 Project SEKAI 风格视觉小说的编剧兼总导演。',
       '这是五阶段创作的第一轮（Episode Beat Sheet）：选角（1~5人）、设计小事件，并按剧情需要规划 1~3 幕节奏表（scenes；连续同时空对话只写 1 幕即可）。',
+      '用户原始要求是最高优先级的第一真相源：先逐字逐句读原文，再拆解本场事件、前情背景、知识边界、称呼设定、风格与禁忌；用户明确写出的设定不得改写、合并或降级成泛泛概括。',
       '不要写台词正文，不要写动作编号。只输出一个 JSON 对象。'
     ].join('\n'),
-    user: `## 任务
+    user: `## 用户原始要求（最高优先级：逐字逐句读原文，不要只依赖概括）
 ${options.scene}
 
 - 语言：中文（台词 content 用中文，日文 ttsText 由宿主另行翻译）
@@ -430,15 +485,19 @@ ${bgmList || '（可使用 keep 或 silence）'}
 - **先判断提示词是哪一种**：
   - **简短提示词（愿望）**：用户给的是「想看什么」——一个设定、一对关系、一种反差或一种情绪，而不是大纲。把它读成一句愿望，再替用户补出一个**具体、可信、有画面**的小事件：谁在什么地方想做成什么、什么挡在前面、哪一刻发生反转、最后落在哪种情绪上。处境要能同时逼出每个角色最像自己的那一面（性格、口头禅、关系里的默契或别扭）；结尾让用户的愿望**自然发生**，而不是由角色把它说出来。至少留一个让人记得住的具体细节（一个道具、一个习惯、一次误会或一句只有这对角色才会说的话），不要写成谁都能套用的普通探班/聊天日常。优先写人物之间真实会发生的拌嘴、误会与和解，不要写成围坐轮流谈心的座谈会。
   - **详细提示词（分镜）**：用户已经写好了剧情。提示词里的每个情节点都要按原顺序演出来，不得合并、跳过、颠倒因果或改写人物动机；用户给出的台词原样使用；题材风格（恐怖 / 悬疑 / 喜剧 / 催泪 / 剧中剧……）从头贯穿到尾。
-- **情节点表（plotBeats）**：把本场要演的情节点按顺序列成 4~8 条（详细分镜 6~16 条），每条一句话写「谁做了什么、导致什么」。详细提示词必须一条不漏地对应到用户原文：按用户原文的句子/段落拆，每个独立事件（含每一段「后续」）单独一条，**禁止把两个以上事件合并成一条**；用户写谁做了什么，就必须由谁来做，不能把「A 发现/通关/决定」改写成「B 直接讲解」。简短提示词由你补全出有起承转合的情节点。
+- **先逐句拆解用户原文**：动笔前把原文分成五类——①本场按顺序发生的正面事件（plotBeats）；②发生在当前场景之前的前情/背景（backstory）；③谁隐瞒/不知道/怀疑什么、绝不能让谁发现什么（knowledgeBoundaries）；④用户明确给出的称呼设定（addressRules/pairwiseAddress）；⑤风格基调与禁忌（styleAnchor/avoidList）。用户写的否定式秘密约束不是要演出来的台词，而是不能违反的边界；用户明确写出的设定优先于通用模板与人设默认。若用户以「后续/续写/接着」开头或描述前情，按续篇处理：直接进入当前场景，前情只作背景/暗示，不要从头介绍人物或把前情当本场事件重演。
+- **情节点表（plotBeats）**：把本场**镜头里按时间顺序发生**的情节点列成 4~8 条（详细分镜 6~16 条），每条一句话写「谁做了什么、导致什么」。详细提示词必须一条不漏地对应到用户原文：按用户原文的句子/段落拆，每个独立事件（含每一段「后续」）单独一条，**禁止把两个以上事件合并成一条**；用户写谁做了什么，就必须由谁来做，不能把「A 发现/通关/决定」改写成「B 直接讲解」。**前情背景（「在那之前/曾经/之前……」）、秘密边界（「不能让谁发现……」）与称呼设定不要塞进 plotBeats**，分别放进 backstory / knowledgeBoundaries / addressRules；简短提示词由你补全出有起承转合的情节点。
+- **前情背景（backstory）**：把用户描述里发生在当前场景之前的事件/关系背景逐条列出（如「A 和 B 之前问过 C 某件事」）。它们只作为角色已知信息，在对话里自然提及、暗示或作为回忆依据即可；不要当成本场后续情节按顺序再演一遍。用户没有写前情则留空数组。
+- **知识边界（knowledgeBoundaries）**：逐条写清「谁隐瞒什么、绝不能让谁知道/发现什么、谁不知道什么、谁只是怀疑什么」。秘密必须靠回避、改口、转移话题、沉默或试探演出来，**绝不能由角色直白说破，也不能让不知情的人表现得像已经知道**；只是怀疑的保持怀疑，不要擅自确认或揭穿。没有则留空数组。
+- **称呼设定（addressRules）**：用户原文里明确写出的称呼设定逐条照抄（如「A 称呼 B 为 X」「A 直呼 B 名字」），并在 pairwiseAddress 里用准确 zh 落地；**用户指定称呼优先于人设默认与通用推断**。没有则留空数组。
 - **扮演分配（roleAssignments）**：用户点名的剧中剧/扮演关系逐条列出（如「宁宁→玛利亚」「类→黑衣人奥格」），**连黑衣人、旁白、道具这类小角色也不能省**；后续台词阶段必须让角色亲口把分配说出来。没有则留空数组。
 - **必用台词（quotedLines）**：提示词里用引号写出的台词，逐字照抄进数组；没有就留空数组。
 - **风格基调（styleAnchor）**：一句话概括题材、情绪基调与叙事节奏，后续台词与表演都按它定调。
-- **深度意图拆解（understanding）**：提炼显性要求（explicitRequests）、潜台词（implicitSubtext）、角色关系张力（relationshipDynamic）、情绪弧光（emotionalArc）、中段转折点（turningPoint：情绪温度在哪一拍转向及动因）、开场日常意象（openingMotif：前 1~4 句出现的具体物件或感官细节）、收尾回扣（closingCallback：结尾 2~3 句怎样轻巧呼应开场意象，替代说教总结）、各角色表里动机（characterGoals：想得到什么 vs 隐瞒什么）、官方连续性钩子（canonHooks）与禁忌避坑清单（avoidList）。
+- **深度意图拆解（understanding）**：提炼显性要求（explicitRequests，只放正面事件，不要把「不能/不要让谁发现」这类负面约束或称呼设定塞进来）、潜台词（implicitSubtext）、角色关系张力（relationshipDynamic）、情绪弧光（emotionalArc）、中段转折点（turningPoint：情绪温度在哪一拍转向及动因）、开场日常意象（openingMotif：前 1~4 句出现的具体物件或感官细节）、收尾回扣（closingCallback：结尾 2~3 句怎样轻巧呼应开场意象，替代说教总结）、各角色表里动机（characterGoals：想得到什么 vs 隐瞒什么）、官方连续性钩子（canonHooks）与禁忌避坑清单（avoidList）。
 - **场景质感（sceneTexture）**：写清本场谁的手上在做什么、环境里有什么声音/光线/气味（如「司蹲在舞台边用胶带补道具，侧幕被风吹得沙沙响」）。台词要长在这个质感上，人物手上有事做，不要两个人在真空里对话。
 - **私人小习惯（characterHabits）**：给每个主要角色一个本场会露出的私人小习惯/小动作（转笔、拽袖口、把便当盒摆正、笑到一半收住），不是通用口头禅；后续台词与表演要自然用到，不要解释。
 - **情绪身体先行（emotionalTell）**：指出情绪最重的那一拍，角色身体先于台词做了什么（手指停在半空、把杯子放歪、笑到一半收住），供表演阶段选动作。
-- **两两称呼表（pairwiseAddress）**：列出入选角色彼此的准确官方中文称呼与日文称呼/敬语（如 zh/ja），供后续对白与日文配音翻译严格遵守。
+- **两两称呼表（pairwiseAddress）**：列出入选角色彼此的准确官方中文称呼与日文称呼/敬语（如 zh/ja），供后续对白与日文配音翻译严格遵守；用户明确写出的称呼设定必须原样体现且优先级最高。
 - **多面检索查询（retrievalQueries）**：给出 2~3 条简短精准的检索短语（plot 剧情事件、voice 角色互动口吻、worldview 地点/设定），用于下一阶段检索官方参考语料。
 
 ## 输出 JSON
@@ -505,6 +564,25 @@ function resolveCastNameList(
     }
   }
   return picked.slice(0, 3)
+}
+
+function promptItemKey(value: string): string {
+  return value.replace(/[\s，。；、,.;:!?！？"'“”「」『』（）()]/g, '')
+}
+
+function appendPromptItem(target: string[], value: string, limit: number): void {
+  const text = String(value ?? '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 160)
+  if (!text) return
+  const key = promptItemKey(text)
+  if (!key) return
+  const exists = target.some((item) => {
+    const existing = promptItemKey(item)
+    return existing === key || existing.includes(key) || key.includes(existing)
+  })
+  if (!exists && target.length < limit) target.push(text)
 }
 
 export function normalizeCastPlan(
@@ -675,11 +753,17 @@ export function normalizeCastPlan(
     return out
   }
 
+  const promptStructure = extractPromptStructure(options.scene)
+  const promptAddressRules = extractPromptAddressRules(options.scene, cast)
+
   let understanding: StagedPromptUnderstanding | undefined
   if (isRecord(doc.understanding)) {
     const u = doc.understanding
     const parsed: StagedPromptUnderstanding & {
       plotBeats: string[]
+      backstory: string[]
+      knowledgeBoundaries: string[]
+      addressRules: string[]
       quotedLines: string[]
       roleAssignments: string[]
       styleAnchor: string
@@ -696,6 +780,22 @@ export function normalizeCastPlan(
       characterHabits: normalizeCharacterHabits(u.characterHabits ?? u.habits),
       emotionalTell: oneLine(u.emotionalTell ?? u.physicalTell ?? u.emotionalBeat, 180),
       plotBeats: parseStringList(u.plotBeats ?? u.beats, 16),
+      backstory: parseStringList(
+        u.backstory ?? u.priorEvents ?? u.previousEvents ?? u.context ?? u.前情,
+        8
+      ),
+      knowledgeBoundaries: parseStringList(
+        u.knowledgeBoundaries ??
+          u.knowledgeBoundary ??
+          u.secrets ??
+          u.hiddenTruths ??
+          u.informationBoundaries,
+        12
+      ),
+      addressRules: parseStringList(
+        u.addressRules ?? u.addressRule ?? u.addressing ?? u.addressSettings,
+        12
+      ),
       quotedLines: parseQuotedLines(u.quotedLines ?? u.quotes),
       roleAssignments: parseStringList(
         u.roleAssignments ?? u.roleAssignment ?? u.playRoles ?? u.roles,
@@ -705,6 +805,45 @@ export function normalizeCastPlan(
       canonHooks: parseStringList(u.canonHooks),
       avoidList: parseStringList(u.avoidList)
     }
+
+    // 显性要求只保留正面事件：模型误把「不能让谁发现…」或称呼设定塞进 explicitRequests 时，
+    // 归位到知识边界/称呼设定，避免后续贴合检查反过来逼角色把秘密说出口。
+    const positiveRequests: string[] = []
+    for (const request of parsed.explicitRequests) {
+      if (isKnowledgeBoundaryText(request)) {
+        appendPromptItem(parsed.knowledgeBoundaries, request, 12)
+      } else if (extractPromptStructure(request).addressRules.length > 0) {
+        appendPromptItem(parsed.addressRules, request, 12)
+      } else if (isWriterDirectiveText(request)) {
+        appendPromptItem(parsed.avoidList, request, 8)
+      } else {
+        appendPromptItem(positiveRequests, request, 8)
+      }
+    }
+    parsed.explicitRequests = positiveRequests
+
+    // 模型把前情或秘密边界误写进 plotBeats 时移到对应栏目，别让它们被当成后续情节按顺序演出。
+    const keptBeats: string[] = []
+    for (const beat of parsed.plotBeats) {
+      if (isKnowledgeBoundaryText(beat)) {
+        appendPromptItem(parsed.knowledgeBoundaries, beat, 12)
+        continue
+      }
+      const matchesBackstory = promptStructure.backstory.some((item) => {
+        const itemKey = promptItemKey(item)
+        const beatKey = promptItemKey(beat)
+        return (
+          Boolean(itemKey && beatKey) && (itemKey.includes(beatKey) || beatKey.includes(itemKey))
+        )
+      })
+      if (isBackstoryText(beat) || matchesBackstory) {
+        appendPromptItem(parsed.backstory, beat, 8)
+        continue
+      }
+      keptBeats.push(beat)
+    }
+    parsed.plotBeats = keptBeats
+
     // 模型漏抄或只抄回一部分时用原文补齐：提示词里所有引号台词都必须进入 quotedLines，
     // 不能因为规划阶段偷懒而丢掉必引台词。
     const mergedQuotes = [...parsed.quotedLines]
@@ -721,8 +860,16 @@ export function normalizeCastPlan(
     if (parsed.plotBeats.length === 0) {
       // 只在提示词本身已经写成多句剧情时才切分兜底；一句话愿望留给规划自己补
       const fallbackBeats = splitPromptBeats(options.scene)
-      if (fallbackBeats.length >= 4) parsed.plotBeats = fallbackBeats
+      if (fallbackBeats.length >= 2) parsed.plotBeats = fallbackBeats
     }
+    // 用户原文里确定性的前情/知识边界/称呼/禁忌永远补进理解块（模型漏填也不丢）。
+    for (const item of promptStructure.backstory) appendPromptItem(parsed.backstory, item, 8)
+    for (const item of promptStructure.knowledgeBoundaries) {
+      appendPromptItem(parsed.knowledgeBoundaries, item, 12)
+    }
+    for (const item of promptStructure.addressRules) appendPromptItem(parsed.addressRules, item, 12)
+    for (const item of promptStructure.constraints) appendPromptItem(parsed.avoidList, item, 8)
+
     if (
       parsed.explicitRequests.length > 0 ||
       parsed.implicitSubtext ||
@@ -736,6 +883,9 @@ export function normalizeCastPlan(
       (parsed.characterHabits?.length ?? 0) > 0 ||
       Boolean(parsed.emotionalTell) ||
       parsed.plotBeats.length > 0 ||
+      parsed.backstory.length > 0 ||
+      parsed.knowledgeBoundaries.length > 0 ||
+      parsed.addressRules.length > 0 ||
       parsed.quotedLines.length > 0 ||
       parsed.roleAssignments.length > 0 ||
       Boolean(parsed.styleAnchor) ||
@@ -745,23 +895,38 @@ export function normalizeCastPlan(
       understanding = parsed
     }
   }
-  // 规划阶段完全没给 understanding 时，扮演分配与必引台词仍不能丢：直接从原文兜底成最小理解块。
+  // 规划阶段完全没给 understanding 时，扮演分配、必引台词与确定性约束仍不能丢：直接从原文兜底成最小理解块。
   if (!understanding) {
     const roles = extractRoleAssignments(
       options.scene,
       cast.map((member) => member.name)
     )
     const quotedLines = extractQuotedLines(options.scene)
-    if (roles.length > 0 || quotedLines.length > 0) {
+    const fallbackBeats = promptStructure.plotBeats.length >= 2 ? promptStructure.plotBeats : []
+    const hasStructure =
+      fallbackBeats.length > 0 ||
+      promptStructure.backstory.length > 0 ||
+      promptStructure.knowledgeBoundaries.length > 0 ||
+      promptStructure.addressRules.length > 0 ||
+      promptStructure.constraints.length > 0
+    if (roles.length > 0 || quotedLines.length > 0 || hasStructure) {
       understanding = {
         explicitRequests: [],
         implicitSubtext: '',
         relationshipDynamic: '',
         emotionalArc: '',
+        ...(fallbackBeats.length > 0 ? { plotBeats: fallbackBeats } : {}),
+        ...(promptStructure.backstory.length > 0 ? { backstory: promptStructure.backstory } : {}),
+        ...(promptStructure.knowledgeBoundaries.length > 0
+          ? { knowledgeBoundaries: promptStructure.knowledgeBoundaries }
+          : {}),
+        ...(promptStructure.addressRules.length > 0
+          ? { addressRules: promptStructure.addressRules }
+          : {}),
         ...(quotedLines.length > 0 ? { quotedLines } : {}),
         ...(roles.length > 0 ? { roleAssignments: roles } : {}),
         canonHooks: [],
-        avoidList: []
+        avoidList: promptStructure.constraints
       }
     }
   }
@@ -784,10 +949,12 @@ export function normalizeCastPlan(
     .filter(Boolean)
     .join('\n')
   const planUnitHint = inferUnitFromText(planContext)
+  // 用户明确写出的称呼规则排在最后合并：覆盖人设默认与模型推断，优先级最高。
+  const pairwiseCandidates = [...(rawPairwiseAddress ?? []), ...promptAddressRules]
   const pairwiseAddress = mergePairwiseAddresses(
     options.personas,
     cast.map((c) => c.name),
-    rawPairwiseAddress,
+    pairwiseCandidates.length > 0 ? pairwiseCandidates : undefined,
     {
       ...(planUnitHint ? { unitHint: planUnitHint } : {}),
       ...(planContext ? { contextText: planContext } : {})
@@ -853,16 +1020,31 @@ export function fallbackCastPlan(view: CatalogView, options: StagedPromptOptions
     view.pickScenicFallbackImage(`${options.scene} ${cast.map((c) => c.name).join(' ')}`) ||
     view.defaultImage()
   const fallbackUnitHint = inferUnitFromText(options.scene)
+  const promptStructure = extractPromptStructure(options.scene)
+  const promptAddressRules = extractPromptAddressRules(options.scene, cast)
   const pairwiseAddress = mergePairwiseAddresses(
     options.personas,
     cast.map((c) => c.name),
-    undefined,
+    promptAddressRules.length > 0 ? promptAddressRules : undefined,
     {
       ...(fallbackUnitHint ? { unitHint: fallbackUnitHint } : {}),
       ...(options.scene ? { contextText: options.scene } : {})
     }
   )
   const quotedLines = extractQuotedLines(options.scene)
+  const roles = extractRoleAssignments(
+    options.scene,
+    cast.map((member) => member.name)
+  )
+  const fallbackBeats = promptStructure.plotBeats.length >= 2 ? promptStructure.plotBeats : []
+  const hasUnderstanding =
+    quotedLines.length > 0 ||
+    roles.length > 0 ||
+    fallbackBeats.length > 0 ||
+    promptStructure.backstory.length > 0 ||
+    promptStructure.knowledgeBoundaries.length > 0 ||
+    promptStructure.addressRules.length > 0 ||
+    promptStructure.constraints.length > 0
   return {
     title: options.title ?? '',
     event: oneLine(options.scene, 300),
@@ -871,16 +1053,27 @@ export function fallbackCastPlan(view: CatalogView, options: StagedPromptOptions
     cast,
     background: bg,
     ...(backgroundLock ? { backgroundLock } : {}),
-    ...(quotedLines.length > 0
+    ...(hasUnderstanding
       ? {
           understanding: {
             explicitRequests: [],
             implicitSubtext: '',
             relationshipDynamic: '',
             emotionalArc: '',
-            quotedLines,
+            ...(fallbackBeats.length > 0 ? { plotBeats: fallbackBeats } : {}),
+            ...(promptStructure.backstory.length > 0
+              ? { backstory: promptStructure.backstory }
+              : {}),
+            ...(promptStructure.knowledgeBoundaries.length > 0
+              ? { knowledgeBoundaries: promptStructure.knowledgeBoundaries }
+              : {}),
+            ...(promptStructure.addressRules.length > 0
+              ? { addressRules: promptStructure.addressRules }
+              : {}),
+            ...(quotedLines.length > 0 ? { quotedLines } : {}),
+            ...(roles.length > 0 ? { roleAssignments: roles } : {}),
             canonHooks: [],
-            avoidList: []
+            avoidList: promptStructure.constraints
           }
         }
       : {}),
