@@ -26,6 +26,8 @@ export interface MotionTraceEvent {
   /** 上一段被这次 cue 打断的动作 */
   previous?: string
   reason?: string
+  /** 被替换的是入场静态兜底站姿（startStandingPose），不计入真实动作打断 */
+  standingPose?: boolean
 }
 
 /** 当前正在渲染的 snippet；AdvancedModel 记录动作追踪时带上它。 */

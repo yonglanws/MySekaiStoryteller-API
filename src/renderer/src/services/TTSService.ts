@@ -130,11 +130,19 @@ export const DEFAULT_TTS_CONFIG: TTSConfig = {
   }
 }
 
+export type TtsResultKind =
+  | 'ok'
+  | 'unconfigured_voice'
+  | 'non_verbal_skip'
+  | 'error'
+
 export interface TTSResult {
   audioBuffer: ArrayBuffer
   duration: number
   success: boolean
   error?: string
+  /** 失败/跳过原因分类：用于导出诊断区分无音色角色、非语言跳过与真实服务失败 */
+  kind?: TtsResultKind
 }
 
 interface CacheEntry {
@@ -212,6 +220,17 @@ export class TTSService {
     return undefined
   }
 
+  /** 该角色是否配置了可用音色（含全局默认参考音频回退）。 */
+  hasVoiceForCharacter(characterName: string): boolean {
+    if (this.getCharacterVoice(characterName)) return true
+    return Boolean(this.config.defaultRefAudioPath?.trim())
+  }
+
+  /** 当前已配置音色的角色名列表（供导出诊断分类使用）。 */
+  getConfiguredCharacterNames(): string[] {
+    return [...this.characterConfigs.keys()]
+  }
+
   clearCache(): void {
     this.audioCache.clear()
   }
@@ -287,7 +306,8 @@ export class TTSService {
         audioBuffer: new ArrayBuffer(0),
         duration: 0,
         success: false,
-        error: 'TTS is not enabled'
+        error: 'TTS is not enabled',
+        kind: 'error'
       }
     }
 
@@ -295,7 +315,13 @@ export class TTSService {
       // 绝不把中文/非日文送去 Irodori：宁可这一句没有声音，也不能读出错误语言。
       const message = `IrodoriTTS requires Japanese text; refusing non-Japanese line: "${text.slice(0, 30)}"`
       this.logger.error(message)
-      return { audioBuffer: new ArrayBuffer(0), duration: 0, success: false, error: message }
+      return {
+        audioBuffer: new ArrayBuffer(0),
+        duration: 0,
+        success: false,
+        error: message,
+        kind: 'error'
+      }
     }
 
     const charConfig = this.getCharacterVoice(characterName)
@@ -336,7 +362,8 @@ export class TTSService {
         audioBuffer: new ArrayBuffer(0),
         duration: 0,
         success: false,
-        error: `No reference audio configured for character: ${characterName}`
+        error: `No reference audio configured for character: ${characterName}`,
+        kind: 'unconfigured_voice'
       }
     }
 
@@ -393,7 +420,8 @@ export class TTSService {
           audioBuffer: new ArrayBuffer(0),
           duration: 0,
           success: false,
-          error: 'TTS API returned empty audio data'
+          error: 'TTS API returned empty audio data',
+          kind: 'error'
         }
       }
 
@@ -406,7 +434,8 @@ export class TTSService {
       const result: TTSResult = {
         audioBuffer,
         duration,
-        success: true
+        success: true,
+        kind: 'ok'
       }
 
       this.addToCache(cacheKey, result)
@@ -418,7 +447,8 @@ export class TTSService {
         audioBuffer: new ArrayBuffer(0),
         duration: 0,
         success: false,
-        error: `TTS request failed: ${error instanceof Error ? error.message : String(error)}`
+        error: `TTS request failed: ${error instanceof Error ? error.message : String(error)}`,
+        kind: 'error'
       }
     } finally {
       if (lease) {
@@ -454,11 +484,14 @@ export class TTSService {
     })
     const refs = (voice.refAudioPaths ?? []).map((item) => item.trim()).filter(Boolean)
     if (!refs.length && !voice.refAudioPath?.trim()) {
+      // 角色未在 tts.characters 配置音色（且没有全局默认参考音频）：这是预期静默，
+      // 按文案估算时长，不应报成 Irodori 服务合成失败。
       return {
         audioBuffer: new ArrayBuffer(0),
         duration: 0,
         success: false,
-        error: `No reference audio configured for character: ${characterName}`
+        error: `No reference audio configured for character: ${characterName}`,
+        kind: 'unconfigured_voice'
       }
     }
 
@@ -498,7 +531,8 @@ export class TTSService {
         audioBuffer: new ArrayBuffer(0),
         duration: 0,
         success: false,
-        error: `Invalid TTS apiBaseUrl: ${this.config.apiBaseUrl}`
+        error: `Invalid TTS apiBaseUrl: ${this.config.apiBaseUrl}`,
+        kind: 'error'
       }
     }
 
@@ -516,7 +550,8 @@ export class TTSService {
         audioBuffer: new ArrayBuffer(0),
         duration: 0,
         success: false,
-        error: 'Skipped empty or non-verbal Irodori TTS input'
+        error: 'Skipped empty or non-verbal Irodori TTS input',
+        kind: 'non_verbal_skip'
       }
     }
     const irodoriMeta = (payload.irodori ?? {}) as Record<string, unknown>
@@ -534,12 +569,13 @@ export class TTSService {
           audioBuffer: new ArrayBuffer(0),
           duration: 0,
           success: false,
-          error: 'Irodori TTS returned empty audio data'
+          error: 'Irodori TTS returned empty audio data',
+          kind: 'error'
         }
       }
       this.logger.info(`Irodori TTS returned audio: ${audioBuffer.byteLength} bytes`)
       const duration = await this.calculateAudioDuration(audioBuffer)
-      const result: TTSResult = { audioBuffer, duration, success: true }
+      const result: TTSResult = { audioBuffer, duration, success: true, kind: 'ok' }
       this.addToCache(cacheKey, result)
       return result
     } catch (error) {
@@ -549,7 +585,8 @@ export class TTSService {
         success: false,
         error: `Irodori TTS request failed: ${
           error instanceof Error ? error.message : String(error)
-        }`
+        }`,
+        kind: 'error'
       }
     }
   }

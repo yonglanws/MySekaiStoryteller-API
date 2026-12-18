@@ -16,6 +16,8 @@ import {
 } from '../prompt'
 import { CURATED_SCENARIO_EFFECTS, normalizeScenarioEffectName } from '../scenarioCues'
 import {
+  alignSceneAmbient,
+  ambientTimeHint,
   formatDialogueLineForPrompt,
   formatLineSubtext,
   formatDirectingAnchorBlock,
@@ -288,7 +290,7 @@ ${presenceRule}
   - 虚拟歌手在现实场景现身或远程通话时，在 \`hologramCast\` 或 \`hologram: { modelId, enabled: true }\` 启用 \`hologram\` 着色器；**非「世界」持有者（如普通家长/路人配角）不直接肉身 \`sekaiIn\` 进入 SEKAI**，若跨设定安排虚拟歌手与现实配角交锋，优先用手机全息投影（\`hologramCast\`）或梦境/错觉包装。
 - **音效贴合动作（宁缺毋滥）**：同一条台词最多 1 个 PlaySe；开场 1~2 句内不要叠 3 个音效；普通走进房间、放便当、坐下不要配 \`run_women\`/\`run_men\` 跑步声，只有台词明确在跑/追/逃时才用；没有对应动作就不要硬加脚步声，环境音优先选与画面动作一一对应的那一个。
 - **特效与转场**：跳时间/换场地优先善用 \`SideFade\`（\`transitionIn: "sideFade"\`），回忆段务必配 \`transitionIn: "flashback"\`, \`isFlashback: true\`（自动接 \`WhiteOut -> se00053_b -> FlashbackIn -> WhiteIn\`），时段/氛围变化用 \`ambient\`（\`normal\`/\`evening\`/\`night\`），出入 SEKAI 用 \`sekaiIn\`/\`sekaiOut\`，天候粒子用（${CURATED_SCENARIO_EFFECTS.join('/')}）。\`scenarioEffect\` 还可以写官方剧情常用的舞台光效：\`light_down_01\`（聚光灯压暗/聚焦，认真或压抑场面）、\`line\` / \`line_legend\`（集中线/速度线，冲击或追逐）；不要用没有语义的随机粒子。官方每话约 33 个特效/转场提示，其中淡入淡出约 37%、换背景 18%、震动 8%、着色器 6%、场景特效 11%、侧滑 7%、字幕条 5%、回忆滤镜 5%：特效以「换场淡入淡出 + 少量点睛」为主，不是越多越好。
-- **BGM 与停顿节奏**：首幕（s1）必须从可用 BGM 清单选定契合开场氛围的曲目（例如追逐/对峙/低落选戏剧或沉重曲，日常/喜剧选轻快日常曲）；若刻意做冷开场，最多留 2~4 句静音并在第 5 句（l5）前用 \`bgmCut\` 切入 BGM，**严禁前段大段无声**。全场 BGM 切换务必克制：**30~35 句规模剧本全场控制在 2~4 首以内**，避免每隔 4~5 句频繁换曲打断情绪沉淀。大部分台词 \`delay: 0\`，只把 1.0/1.5 秒停顿放在关键沉默句的 \`pauseBefore\`。**换场要像官方一样先停曲**：官方每话约 8 次 BGM 事件，其中约一半是换场前后的 \`silence\`（\`bgm00000\`）——在每幕最后 1~2 句用 \`bgmCut: { action: "stop", fadeMs: 2000 }\` 停曲，让转场在黑场/侧滑里安静下来，下一幕再进新曲；不要把静音只留到全片唯一的高潮。
+- **BGM 与停顿节奏**：首幕（s1）必须从可用 BGM 清单选定契合开场氛围的曲目（例如追逐/对峙/低落选戏剧或沉重曲，日常/喜剧选轻快日常曲）；若刻意做冷开场，最多留 2~4 句静音并在第 5 句（l5）前用 \`bgmCut\` 切入 BGM，**严禁前段大段无声**。\`bgmCut: { action: "stop" }\` 只用于短暂高潮留白，**停曲后最多 2 句对白内必须用 \`bgmCut: { action: "play" }\` 或下一幕 BGM 接回**，严禁停曲后连续多句无曲干音。全场 BGM 切换务必克制：**30~35 句规模剧本全场控制在 2~4 首以内**，避免每隔 4~5 句频繁换曲打断情绪沉淀。大部分台词 \`delay: 0\`，只把 1.0/1.5 秒停顿放在关键沉默句的 \`pauseBefore\`。**换场要像官方一样先停曲**：官方每话约 8 次 BGM 事件，其中约一半是换场前后的 \`silence\`（\`bgm00000\`）——在每幕最后 1~2 句用 \`bgmCut: { action: "stop", fadeMs: 2000 }\` 停曲，让转场在黑场/侧滑里安静下来，下一幕再进新曲；不要把静音只留到全片唯一的高潮。
 - **严禁跨世界线误用 SEKAI 专属 BGM**：标注「仅限对应SEKAI场景 / 仅限SEKAI内使用 / SEKAI主题 / SEKAI氛围」的曲目（如无人「世界」主题曲 \`bgm_area00005\`/\`nightcode_untitled*\`、教室/舞台/街头/奇幻乐园「世界」主题曲 \`bgm_area00001..00004\`/\`*_untitled*\` 等）**绝对禁止**用于任何现实世界场景（卧室、客厅、家庭餐厅、教室、天台、涩谷街头、Nightcord 语音连线等）；进入某组合 SEKAI 时也只能选用该组合对应的 SEKAI 主题曲或通用 SEKAI 曲，严禁混用其他组合的 SEKAI 主题曲。
 - **对齐 Stage 1 转折点**：把 BGM 静音切停、1.0/1.5 秒停顿、镜头推近/震动与 Move 峰值优先安排在转折点前后 1~3 句；开场意象句给一个安静的停顿或特写，收尾回扣句不要加大动作。
 
@@ -391,15 +393,24 @@ export function fallbackStaging(
     if (activeCast.length === 0) {
       activeCast = plan.cast.slice(0, Math.min(2, plan.cast.length)).map((c) => c.modelId)
     }
-    const sceneBgHint = [ps.placeInfo, ps.telop, ps.summary, plan.event, plan.logline, castHint]
+    const sceneBgHint = [
+      ps.placeInfo,
+      ps.telop,
+      ambientTimeHint(ps.ambient),
+      ps.summary,
+      plan.event,
+      plan.logline,
+      castHint
+    ]
       .filter(Boolean)
       .join(' ')
     const bg = normalizeBackground(view, ps.background, sceneBgHint)
     const bgDetail = view.canonicalImageEntry(bg)
-    const ambient =
-      bgDetail?.timeOfDay === '白天' && ps.ambient === 'evening' && !ps.isFlashback
-        ? 'normal'
-        : ps.ambient
+    const ambient = alignSceneAmbient(ps.ambient, {
+      telop: ps.telop,
+      backgroundEntry: bgDetail,
+      isFlashback: ps.isFlashback
+    })
     scenes.push({
       id: ps.id,
       fromLineId: lines[fromIndex]?.id ?? 'l1',
@@ -565,6 +576,7 @@ function enrichStagingBaseline(
     const sceneBgHint = [
       ctxInput.placeInfo,
       ctxInput.telop,
+      ambientTimeHint(scene.ambient),
       ctxInput.summary,
       ctxInput.promptText,
       ctxInput.dialogueText,
@@ -581,16 +593,16 @@ function enrichStagingBaseline(
       const repaired = normalizeBackground(view, '', sceneBgHint)
       if (repaired) {
         scene.background = repaired
-        const repairedEntry = view.canonicalImageEntry(repaired)
-        if (
-          repairedEntry?.timeOfDay === '白天' &&
-          scene.ambient === 'evening' &&
-          !scene.isFlashback
-        ) {
-          scene.ambient = 'normal'
-        }
       }
     }
+    const effectiveEntry = scene.background
+      ? view.canonicalImageEntry(scene.background)
+      : currentEntry
+    scene.ambient = alignSceneAmbient(scene.ambient, {
+      telop: scene.telop,
+      backgroundEntry: effectiveEntry,
+      isFlashback: scene.isFlashback
+    })
   }
 
   const usedSafeBgms = new Set<string>()
@@ -726,6 +738,79 @@ function enrichStagingBaseline(
     lastActiveFile = item.file
     lastPlayLine = item.lineIndex
     wasStopped = false
+  }
+
+  // ChangeBgm(stop) 只允许短暂高潮静默（最多 2 句对话），超出后自动接续 BGM；
+  // 同时修复 maxBgmPlays 裁剪后留下的孤立 stop（后面没有任何 play）。
+  {
+    interface BgmEntry {
+      lineIndex: number
+      action: 'play' | 'stop'
+      file: string
+      scene?: StagedStagingScene
+      event?: StagedStagingEvent
+    }
+    const entries: BgmEntry[] = []
+    for (const scene of staging.scenes) {
+      if (!scene.bgm || scene.bgm === 'keep') continue
+      if (scene.bgm === 'silence') {
+        entries.push({ lineIndex: scene.fromIndex, action: 'stop', file: '', scene })
+      } else {
+        entries.push({ lineIndex: scene.fromIndex, action: 'play', file: scene.bgm, scene })
+      }
+    }
+    for (const ev of staging.events) {
+      if (!ev.bgmCut) continue
+      if (ev.bgmCut.action === 'stop') {
+        entries.push({ lineIndex: ev.lineIndex, action: 'stop', file: '', event: ev })
+      } else if (ev.bgmCut.file) {
+        entries.push({ lineIndex: ev.lineIndex, action: 'play', file: ev.bgmCut.file, event: ev })
+      }
+    }
+    entries.sort((a, b) => a.lineIndex - b.lineIndex)
+    let lastPlayFile = ''
+    const additions: Array<{ lineIndex: number; file: string }> = []
+    for (let idx = 0; idx < entries.length; idx++) {
+      const entry = entries[idx]
+      if (entry.action === 'play') {
+        lastPlayFile = entry.file
+        continue
+      }
+      // stop：找到后续第一个 play
+      let nextPlay: BgmEntry | null = null
+      for (let j = idx + 1; j < entries.length; j++) {
+        if (entries[j].action === 'play') {
+          nextPlay = entries[j]
+          break
+        }
+      }
+      const nextPlayLine = nextPlay ? nextPlay.lineIndex : Number.POSITIVE_INFINITY
+      // stop 所在行本身算静音第 1 句；最多再允许 2 句纯干音，因此后续 play 必须在 stop+3 内出现。
+      if (nextPlayLine <= entry.lineIndex + 3) continue
+      const recoveryLine = entry.lineIndex + 3
+      if (recoveryLine >= lines.length) continue
+      const fallbackFile =
+        lastPlayFile ||
+        nextPlay?.file ||
+        pickOpeningBgmForScene(view, plan, dialogue, sceneContextAt(0).summary ?? '', sceneContextAt(0))
+      if (!fallbackFile) continue
+      additions.push({ lineIndex: recoveryLine, file: fallbackFile })
+    }
+    for (const add of additions) {
+      const existing = eventsByLine.get(add.lineIndex)
+      if (existing) {
+        if (!existing.bgmCut) {
+          existing.bgmCut = { action: 'play', file: add.file, fadeMs: 1200 }
+        }
+      } else {
+        const created: StagedStagingEvent = {
+          lineId: lines[add.lineIndex].id,
+          lineIndex: add.lineIndex,
+          bgmCut: { action: 'play', file: add.file, fadeMs: 1200 }
+        }
+        eventsByLine.set(add.lineIndex, created)
+      }
+    }
   }
 
   // 开场首幕 BGM 兜底：长场次禁止因 scene0.bgm 留空或无效 silence 导致前几分钟全程无声；
@@ -909,14 +994,22 @@ function capStageGroupChurn(
     }
     return 0
   }
+  const signatureOf = (ids: number[]): string => [...ids].sort((a, b) => a - b).join(',')
   const currentSize = new Map<number, number>()
+  const currentSignature = new Map<number, string>()
   for (let i = 0; i < scenes.length; i++) {
-    currentSize.set(i, scenes[i].activeCast?.length || Math.min(2, plan.cast.length))
+    const ids = scenes[i].activeCast?.length
+      ? scenes[i].activeCast
+      : plan.cast.slice(0, Math.min(2, plan.cast.length)).map((c) => c.modelId)
+    currentSize.set(i, ids.length)
+    currentSignature.set(i, signatureOf(ids))
   }
   const lineCount = Math.max(1, dialogue.lines.length)
   const isTwoPerson = plan.cast.length === 2
   const maxSoloCuts = Math.min(6, Math.max(2, Math.floor(lineCount / 6)))
-  const maxGroupChanges = Math.min(10, Math.max(3, Math.floor(lineCount / 4)))
+  // 多人戏更严格：同一对/组至少粘滞 3 句，且整幕切换次数控制在 ~6 次以内，
+  // 避免 36 句对白出现 37 次 LayoutAppear/LayoutClear 的逐句闪切。
+  const maxGroupChanges = Math.min(8, Math.max(2, Math.floor(lineCount / 6)))
   const soloCuts = new Map<number, number>()
   const groupChanges = new Map<number, number>()
   const lastSoloAt = new Map<number, number>()
@@ -931,12 +1024,15 @@ function capStageGroupChurn(
     const sceneIndex = sceneIndexAt(event.lineIndex)
     const targetSize = event.stageGroup.activeCast.length
     const previousSize = currentSize.get(sceneIndex) ?? targetSize
+    const targetSignature = signatureOf(event.stageGroup.activeCast)
+    const previousSignature = currentSignature.get(sceneIndex) ?? ''
 
     if (isTwoPerson) {
       // 双人场只节流「单人 Center 特写」：这是整组 Clear + Appear 的真正来源。
       // 双人恢复事件始终保留，否则被丢掉的 solo 可能让舞台卡在单人。
       if (targetSize !== 1) {
         currentSize.set(sceneIndex, targetSize)
+        currentSignature.set(sceneIndex, targetSignature)
         kept.push(event)
         continue
       }
@@ -952,29 +1048,33 @@ function capStageGroupChurn(
       soloCuts.set(sceneIndex, used + 1)
       lastSoloAt.set(sceneIndex, event.lineIndex)
       currentSize.set(sceneIndex, targetSize)
+      currentSignature.set(sceneIndex, targetSignature)
       kept.push(event)
       continue
     }
 
-    // >=3 人：分组切换本身是必要的，但同样限制频率与次数。
-    const isChange = targetSize !== previousSize
-    const used = groupChanges.get(sceneIndex) ?? 0
-    const last = lastGroupAt.get(sceneIndex)
-    if (
-      isChange &&
-      (used >= maxGroupChanges || (last !== undefined && event.lineIndex - last < 2))
-    ) {
+    // >=3 人：按实际成员集合（而非仅人数）判断切换，防止 2人->2人换人时漏计。
+    const isChange = targetSignature !== previousSignature
+    if (!isChange) {
       const { stageGroup: _dropped, ...rest } = event
       if (Object.keys(rest).some((key) => key !== 'lineId' && key !== 'lineIndex')) {
         kept.push(rest as StagedStagingEvent)
       }
       continue
     }
-    if (isChange) {
-      groupChanges.set(sceneIndex, used + 1)
-      lastGroupAt.set(sceneIndex, event.lineIndex)
+    const used = groupChanges.get(sceneIndex) ?? 0
+    const last = lastGroupAt.get(sceneIndex)
+    if (used >= maxGroupChanges || (last !== undefined && event.lineIndex - last < 3)) {
+      const { stageGroup: _dropped, ...rest } = event
+      if (Object.keys(rest).some((key) => key !== 'lineId' && key !== 'lineIndex')) {
+        kept.push(rest as StagedStagingEvent)
+      }
+      continue
     }
+    groupChanges.set(sceneIndex, used + 1)
+    lastGroupAt.set(sceneIndex, event.lineIndex)
     currentSize.set(sceneIndex, targetSize)
+    currentSignature.set(sceneIndex, targetSignature)
     kept.push(event)
   }
   staging.events = kept
@@ -1028,9 +1128,11 @@ export function normalizeStaging(
       .slice(idx, Math.min(lines.length, idx + 8))
       .map((l) => l.content)
       .join(' ')
+    const rawAmbient = normalizeAmbient(item.ambient ?? item.timeOfDay)
     const sceneBgHint = [
       placeInfo,
       telop,
+      ambientTimeHint(rawAmbient),
       plannedScene?.summary,
       plan.event,
       plan.logline,
@@ -1045,10 +1147,11 @@ export function normalizeStaging(
       sceneBgHint
     )
     const bgDetail = view.canonicalImageEntry(bg)
-    let ambient = normalizeAmbient(item.ambient ?? item.timeOfDay)
-    if (bgDetail?.timeOfDay === '白天' && ambient === 'evening' && !isFlashback) {
-      ambient = 'normal'
-    }
+    const ambient = alignSceneAmbient(rawAmbient, {
+      telop,
+      backgroundEntry: bgDetail,
+      isFlashback
+    })
     scenes.push({
       id: str(item.id).trim() || `s${scenes.length + 1}`,
       fromLineId: lines[idx].id,

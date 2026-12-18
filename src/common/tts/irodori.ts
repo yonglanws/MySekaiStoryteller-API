@@ -319,6 +319,12 @@ const EMOJI_TOKEN_PATTERN =
   /(?:\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic}\uFE0F?)*)/gu
 
 /** 仅含标点/省略号/破折号/叹号/孤立促音/空白的非语言行（无实词） */
+const IRODORI_MUSIC_NOTE_PATTERN = /[♪♫♬♩]+/gu
+
+/** 剥离 Irodori 不安全白名单外的 ♪/♫/♬/♩ 音乐符号（其它角色歌唱语义由宿主 ttsText 层转成 🎵）。 */
+export function stripIrodoriMusicNotes(input: string): string {
+  return String(input ?? '').replace(IRODORI_MUSIC_NOTE_PATTERN, '').replace(/[ \t]{2,}/g, ' ').trim()
+}
 const BARE_NON_VERBAL_PATTERN = /^[\s….\-—–―ー〜～!！?？、,，。・♪っッ「」『』（）()]+$/u
 
 /** 提取文本中的所有 Irodori Emoji（保留 ZWJ 与 FE0F）。 */
@@ -408,7 +414,10 @@ export function normalizeIrodoriSpeechText(
     emotionLabel === '伤心' || emotionLabel === '生气'
       ? stripJoyfulIrodoriEmojis(input, true)
       : input
-  const cleaned = enforceIrodoriEmojiBudget(emotionFiltered, MAX_EMOJIS_PER_LINE)
+  const cleaned = enforceIrodoriEmojiBudget(
+    stripIrodoriMusicNotes(emotionFiltered),
+    MAX_EMOJIS_PER_LINE
+  )
   if (!cleaned) {
     return {
       text: '',

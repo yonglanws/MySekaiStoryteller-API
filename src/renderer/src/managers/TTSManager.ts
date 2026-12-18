@@ -4,7 +4,8 @@ import {
   DEFAULT_TTS_CONFIG,
   CharacterVoiceConfig,
   TranslationConfig,
-  BGMConfig
+  BGMConfig,
+  type TtsResultKind
 } from '../services/TTSService'
 import { TranslationService } from '../services/TranslationService'
 import { AudioTrackData } from './video-export/AudioMuxer'
@@ -49,6 +50,8 @@ interface SynthesizeResult {
   success: boolean
   duration: number
   index: number
+  status?: TtsResultKind
+  error?: string
 }
 
 const DEFAULT_CONCURRENCY = 4
@@ -182,6 +185,22 @@ export class TTSManager {
     this.characterConfigs.set(characterName, voiceConfig)
     this.ttsService?.setCharacterVoice(characterName, voiceConfig)
     this.logger.info(`Character voice configured: ${characterName}`)
+  }
+
+  /** 已配置音色的角色名（供导出诊断区分无音色角色）。 */
+  getConfiguredCharacterNames(): string[] {
+    return [...this.characterConfigs.keys()]
+  }
+
+  /** 角色是否有可用音色（含全局默认参考音频回退）。 */
+  hasVoiceForCharacter(characterName: string): boolean {
+    const name = characterName.trim()
+    if (!name) return false
+    if (this.ttsService?.getCharacterVoice?.(name)) return true
+    for (const configured of this.characterConfigs.keys()) {
+      if (configured.includes(name) || name.includes(configured)) return true
+    }
+    return Boolean(this.config.defaultRefAudioPath?.trim())
   }
 
   setCurrentTime(timeMs: number): void {
@@ -432,7 +451,7 @@ export class TTSManager {
       const hasSpeakableTts = hasSpeakableSpeechText(talk.ttsText)
       const hasSpeakableContent = hasSpeakableSpeechText(talk.content)
       if (!hasSpeakableTts && !hasSpeakableContent) {
-        return { success: false, duration: 0, index: talk.index }
+        return { success: false, duration: 0, status: 'non_verbal_skip', index: talk.index }
       }
       const lineOverride: IrodoriLineOverride | undefined =
         talk.ttsCaption || talk.ttsSpeed !== undefined || talk.ttsSpecialScene !== undefined
@@ -477,16 +496,16 @@ export class TTSManager {
     emotion = '',
     lineOverride?: IrodoriLineOverride,
     trackStartTimeMs?: number
-  ): Promise<{ success: boolean; duration: number }> {
+  ): Promise<{ success: boolean; duration: number; status?: TtsResultKind; error?: string }> {
     if (!hasSpeakableSpeechText(text)) {
-      return { success: false, duration: 0 }
+      return { success: false, duration: 0, status: 'non_verbal_skip' }
     }
     if (!this.ttsService) {
       this.initialize()
     }
 
     if (!this.ttsService) {
-      return { success: false, duration: 0 }
+      return { success: false, duration: 0, status: 'error' }
     }
 
     const startTime = trackStartTimeMs ?? this.currentTimeMs
@@ -508,10 +527,15 @@ export class TTSManager {
         snippetIndex
       }
       this.upsertAudioTrack(audioTrack)
-      return { success: true, duration: ttsResult.duration }
+      return { success: true, duration: ttsResult.duration, status: 'ok' }
     }
 
-    return { success: false, duration: 0 }
+    return {
+      success: false,
+      duration: 0,
+      status: ttsResult.kind ?? 'error',
+      ...(ttsResult.error ? { error: ttsResult.error } : {})
+    }
   }
 
   private calculateCurrentTimeMsFromIndex(targetIndex: number): number {
@@ -530,9 +554,9 @@ export class TTSManager {
     emotion = '',
     lineOverride?: IrodoriLineOverride,
     trackStartTimeMs?: number
-  ): Promise<{ success: boolean; duration: number }> {
+  ): Promise<{ success: boolean; duration: number; status?: TtsResultKind; error?: string }> {
     if (!hasSpeakableSpeechText(text)) {
-      return { success: false, duration: 0 }
+      return { success: false, duration: 0, status: 'non_verbal_skip' }
     }
     // 使用纯文本内容作为缓存键，与预取时保持一致
     const cacheKey = text
@@ -565,7 +589,7 @@ export class TTSManager {
     }
 
     if (!this.ttsService) {
-      return { success: false, duration: 0 }
+      return { success: false, duration: 0, status: 'error' }
     }
 
     const startTime = trackStartTimeMs ?? this.currentTimeMs
@@ -587,10 +611,15 @@ export class TTSManager {
         snippetIndex
       }
       this.upsertAudioTrack(audioTrack)
-      return { success: true, duration: ttsResult.duration }
+      return { success: true, duration: ttsResult.duration, status: 'ok' }
     }
 
-    return { success: false, duration: 0 }
+    return {
+      success: false,
+      duration: 0,
+      status: ttsResult.kind ?? 'error',
+      ...(ttsResult.error ? { error: ttsResult.error } : {})
+    }
   }
 
   private buildTimelineWithTTS(snippets: SnippetData[]): SnippetTimelineEntry[] {
@@ -703,7 +732,7 @@ export class TTSManager {
     snippetIndex?: number,
     emotion = '',
     lineOverride?: IrodoriLineOverride
-  ): Promise<{ success: boolean; duration: number }> {
+  ): Promise<{ success: boolean; duration: number; status?: TtsResultKind; error?: string }> {
     // 不清空缓存，允许复用预取结果
     return this.translateAndSynthesizeWithPrefetch(
       text,

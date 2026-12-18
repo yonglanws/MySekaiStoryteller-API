@@ -9,6 +9,7 @@ import {
   type OfficialLintReport
 } from './officialLinter'
 import { repairSpokenStageDirections } from './dialogueLinter'
+import { alignSceneAmbient } from './ambient'
 import * as facialSemanticsMod from './facialSemantics'
 import * as personasMod from './personas'
 import {
@@ -97,6 +98,57 @@ const toBool = (value: unknown, fallback = false): boolean => {
   if (typeof value === 'string') return ['true', '1', 'yes'].includes(value.toLowerCase())
   if (typeof value === 'number') return value !== 0
   return fallback
+}
+
+/** AI 剧情里 Wait 的最长停顿（毫秒）：防止模型把毫秒误写进按秒计的 snippet.delay 导致超长定格。 */
+export const WAIT_MAX_DURATION_MS = 8000
+/** 非 Wait 片段 snippet.delay 的安全上限（秒）。 */
+export const SNIPPET_DELAY_MAX_SECONDS = 15
+
+/**
+ * 把 Wait.data.duration 规范成毫秒：兼容模型偶尔误写秒（0 < duration <= 10 视为秒），
+ * 并夹断到 WAIT_MAX_DURATION_MS。
+ */
+export function normalizeWaitDurationMs(rawDuration: number): number {
+  if (!Number.isFinite(rawDuration) || rawDuration <= 0) return 0
+  const ms = rawDuration <= 10 ? rawDuration * 1000 : rawDuration
+  return Math.round(Math.min(WAIT_MAX_DURATION_MS, Math.max(0, ms)))
+}
+
+/**
+ * Wait 上误填的 snippet.delay（单位是秒）换算为毫秒：
+ * - >= 20 视为把毫秒当秒填了（如 600/700）；
+ * - 0 < delay <= 20 视为秒（如 0.6 / 1.5，或误写的 15 秒也会被封顶）。
+ */
+export function waitDelayToMs(rawDelay: number): number {
+  if (!Number.isFinite(rawDelay) || rawDelay <= 0) return 0
+  const ms = rawDelay >= 20 ? rawDelay : rawDelay * 1000
+  return Math.round(Math.max(0, ms))
+}
+
+/** 把 Wait 片段上误填的 delay 合并进 data.duration（封顶 WAIT_MAX_DURATION_MS）。 */
+export function mergeWaitDelayIntoData(
+  data: Record<string, unknown>,
+  rawDelay: number,
+  maxMs = WAIT_MAX_DURATION_MS
+): void {
+  const delayMs = waitDelayToMs(rawDelay)
+  if (delayMs <= 0) return
+  const rawDuration = toNumber(data.duration, 0)
+  const existingMs = normalizeWaitDurationMs(rawDuration)
+  data.duration = Math.round(Math.min(maxMs, Math.max(0, existingMs + delayMs)))
+}
+
+/**
+ * 规范化非 Wait 片段的 snippet.delay / op.delay（秒）：
+ * - >= 20 明显是把毫秒当秒填了，按毫秒换算（700 -> 0.7s）；
+ * - 超过 maxSeconds 的夹断到 maxSeconds。
+ */
+export function normalizeSnippetDelaySeconds(rawDelay: number, maxSeconds = SNIPPET_DELAY_MAX_SECONDS): number {
+  if (!Number.isFinite(rawDelay) || rawDelay <= 0) return 0
+  let seconds = rawDelay >= 20 ? rawDelay / 1000 : rawDelay
+  if (seconds > maxSeconds) seconds = maxSeconds
+  return Number(seconds.toFixed(3))
 }
 
 const toStr = (value: unknown, fallback = ''): string => {
@@ -3259,7 +3311,33 @@ function diversifyActingAndPreTalkMotions(
                   tIdx - (lastMotionAtTalk.get(speakerId) ?? -10) >= 2
                 ? speakerId
                 : -1
-          if (chosenId !== -1) {
+          const hasNearbyMotionOrAppear = (actorId: number): boolean => {
+            // 避免刚 LayoutAppear（静态站姿/入场动作）或紧邻同角色 Motion 时再追加独立 Motion，
+            // 否则新动作会在 <400ms 内覆盖入场姿态/前一个 Motion。
+            const prev = snippets[i - 1]
+            if (
+              isRecord(prev) &&
+              prev.type === 'LayoutAppear' &&
+              isRecord(prev.data) &&
+              toNumber(prev.data.modelId, -1) === actorId
+            ) {
+              return true
+            }
+            for (let k = Math.max(0, i - 1); k <= Math.min(snippets.length - 1, i + 2); k++) {
+              if (k === i) continue
+              const sn = snippets[k]
+              if (
+                isRecord(sn) &&
+                sn.type === 'Motion' &&
+                isRecord(sn.data) &&
+                toNumber(sn.data.modelId, -1) === actorId
+              ) {
+                return true
+              }
+            }
+            return false
+          }
+          if (chosenId !== -1 && !hasNearbyMotionOrAppear(chosenId)) {
             const isListener = chosenId !== speakerId
             const cheerfulScene = isCheerfulComedySnippetContext(snippets, i)
             const freshM = pickFreshMotion(
@@ -3319,6 +3397,153 @@ export interface ValidationResult {
   story: StoryData
   warnings: string[]
   lint?: OfficialLintReport
+}
+
+/**
+ * 同幕 Telop 时段与 AmbientColor 一致性校验：
+ * 例如 Telop「第二天早上」配 AmbientColor(night) 会把白天场景强行压暗，按 Telop 时段自动对齐。
+ */
+function alignStoryAmbientColors(
+  story: JsonRecord,
+  view: CatalogView,
+  warn?: (message: string) => void
+): void {
+  const snippets = Array.isArray(story.snippets) ? (story.snippets as JsonRecord[]) : []
+  if (snippets.length === 0) return
+  const images = Array.isArray(story.images) ? (story.images as JsonRecord[]) : []
+  const imageById = new Map<number, string>()
+  for (const img of images) {
+    if (!isRecord(img)) continue
+    const id = toNumber(img.id, Number.NaN)
+    const file = cleanPath(img.image)
+    if (Number.isFinite(id) && file) imageById.set(id, file)
+  }
+  let currentImage = ''
+  let segmentStart = 0
+  const flushSegment = (endExclusive: number): void => {
+    const segment = snippets.slice(segmentStart, endExclusive)
+    const telop = segment
+      .filter((s) => s.type === 'Telop' && isRecord(s.data))
+      .map((s) => toStr((s.data as JsonRecord).content))
+      .filter(Boolean)
+      .join(' ')
+    const entry = currentImage ? view.canonicalImageEntry(currentImage) : null
+    for (const s of segment) {
+      if (s.type !== 'AmbientColor' || !isRecord(s.data)) continue
+      const raw = toStr(s.data.mode).toLowerCase()
+      const mode = raw === 'evening' ? 'evening' : raw === 'night' ? 'night' : 'normal'
+      const aligned = alignSceneAmbient(mode, { telop, backgroundEntry: entry })
+      if (aligned !== mode) {
+        s.data.mode = aligned
+        warn?.(
+          `AmbientColor ${mode} 与同幕时段（${telop || entry?.timeOfDay || '背景'}）不一致，已对齐为 ${aligned}`
+        )
+      }
+    }
+  }
+  for (let i = 0; i < snippets.length; i++) {
+    if (snippets[i].type === 'ChangeBackgroundImage') {
+      flushSegment(i)
+      const d = isRecord(snippets[i].data) ? (snippets[i].data as JsonRecord) : {}
+      const imageId = toNumber(d.imageId, Number.NaN)
+      currentImage = Number.isFinite(imageId) ? imageById.get(imageId) ?? '' : ''
+      segmentStart = i + 1
+    }
+  }
+  flushSegment(snippets.length)
+}
+
+/**
+ * 动作并发冲突守卫：禁止在带 delay 的 Motion 之后（或紧邻同角色 Motion 之后）再插入
+ * wait:false (Now) 的并发 Motion——后者会立即开播，并在前一个延迟 Motion 启动时被
+ * 250ms 反向覆盖；同时移除紧邻同角色立即动作 Talk、会被瞬间打断的冗余静默 Motion。
+ * 冲突片段优先只移除身体动作（保留表情）；若连表情也没有则整条移除。
+ */
+function normalizeMotionConcurrency(story: JsonRecord, warn?: (message: string) => void): void {
+  const snippets = Array.isArray(story.snippets) ? (story.snippets as JsonRecord[]) : []
+  interface LastMotion {
+    index: number
+    delay: number
+    wait: boolean
+    name: string
+  }
+  const lastByModel = new Map<number, LastMotion>()
+  const removed = new Set<number>()
+  const dropBodyMotion = (snippet: JsonRecord, data: JsonRecord, index: number, reason: string): void => {
+    const motionName = toStr(data.motion).trim()
+    delete data.motion
+    if (!toStr(data.facial).trim()) {
+      removed.add(index)
+    }
+    warn?.(`snippets[${index}] Motion ${motionName} ${reason}，已移除该身体动作`)
+  }
+  for (let i = 0; i < snippets.length; i++) {
+    const snippet = snippets[i]
+    if (!isRecord(snippet)) continue
+    const kind = toStr(snippet.type)
+    const data = isRecord(snippet.data) ? (snippet.data as JsonRecord) : {}
+    if (kind === 'LayoutClear') {
+      const mid = toNumber(data.modelId, Number.NaN)
+      if (Number.isFinite(mid)) lastByModel.delete(mid)
+      continue
+    }
+    if (kind !== 'Motion') continue
+    const modelId = toNumber(data.modelId, Number.NaN)
+    const motionName = toStr(data.motion).trim()
+    if (!Number.isFinite(modelId) || !motionName) continue
+    const isNow =
+      snippet.progressBehavior === 'Now' ||
+      (snippet.progressBehavior === undefined && snippet.wait === false)
+    const delay = Math.max(0, toNumber(snippet.delay, 0))
+    const waitTrue = snippet.wait === true || snippet.progressBehavior === 'WaitFinished'
+    const previous = lastByModel.get(modelId)
+    if (
+      previous &&
+      isNow &&
+      i - previous.index <= 6 &&
+      (previous.delay > 0 || previous.wait || i - previous.index === 1)
+    ) {
+      // 前序 Motion 仍在延迟/播放中：后一个 Now Motion 会抢先开播并在前一个启动时被反向覆盖。
+      dropBodyMotion(snippet, data, i, '与同角色前序 Motion 并发冲突')
+      continue
+    }
+    // 顺序静默反应 Motion 紧邻下一句同角色立即动作 Talk 时，也会在启动瞬间被 Talk 打断；
+    // 去掉其身体动作（保留表情）或移除该冗余 Motion。
+    const next = snippets[i + 1]
+    if (
+      waitTrue &&
+      isRecord(next) &&
+      next.type === 'Talk' &&
+      isRecord(next.data) &&
+      toNumber(next.delay, 0) < 0.8 &&
+      toNumber(next.data.modelId, -1) === modelId
+    ) {
+      const nextData = next.data as JsonRecord
+      const nextActs = Array.isArray(nextData.actions) ? (nextData.actions as JsonRecord[]) : []
+      const immediateConflict =
+        (toStr(nextData.motion).trim() && toNumber(nextData.modelId, -1) === modelId) ||
+        nextActs.some(
+          (a) =>
+            isRecord(a) &&
+            toNumber(a.modelId, modelId) === modelId &&
+            Boolean(toStr(a.motion).trim()) &&
+            toNumber(a.at, 0) < 0.35
+        )
+      if (immediateConflict) {
+        dropBodyMotion(snippet, data, i, '紧邻同角色立即动作 Talk，会被瞬间打断')
+        continue
+      }
+    }
+    lastByModel.set(modelId, {
+      index: i,
+      delay,
+      wait: waitTrue,
+      name: motionName
+    })
+  }
+  if (removed.size > 0) {
+    story.snippets = snippets.filter((_s, idx) => !removed.has(idx))
+  }
 }
 
 /**
@@ -3701,7 +3926,7 @@ export function validateAndFixStory(
     // 背景可以写本地文件名、云端 id（bg_a000301）或可读名（教室）；
     // canonicalImageEntry 统一收束到目录里的 file，并拦截误选的纯黑/纯色转场幕布。
     const rawPath = cleanPath(value)
-    const entry = rawPath ? view.canonicalImageEntry(rawPath) : null
+    const entry = rawPath ? view.canonicalImageEntry(rawPath, storySceneContext) : null
     if (entry) {
       if (
         isSolidOrCurtainBackground(entry) &&
@@ -3795,6 +4020,27 @@ export function validateAndFixStory(
     }
     const data = isRecord(snippet.data) ? snippet.data : {}
 
+    if ((snippet.delay as number) > 0) {
+      const rawDelay = snippet.delay as number
+      if (kind === 'Wait') {
+        // Wait 的等待时长在 data.duration（毫秒），snippet.delay 的单位是秒：
+        // 模型常把 500/600/700 毫秒写进 delay，会造成 500~700 秒定格冻结。
+        mergeWaitDelayIntoData(data, rawDelay)
+        snippet.delay = 0
+        warn(
+          `snippets[${index}] Wait 携带 delay=${rawDelay}（按秒计），已合并进 data.duration 并归零`
+        )
+      } else {
+        const normalizedDelay = normalizeSnippetDelaySeconds(rawDelay, SNIPPET_DELAY_MAX_SECONDS)
+        if (Math.abs(normalizedDelay - rawDelay) > 1e-6) {
+          warn(
+            `snippets[${index}] ${kind} delay=${rawDelay}s 疑似单位误填或超出上限，已规范为 ${normalizedDelay}s`
+          )
+        }
+        snippet.delay = normalizedDelay
+      }
+    }
+
     if (
       [
         'Talk',
@@ -3848,13 +4094,19 @@ export function validateAndFixStory(
           normalizeDialogueLineBreaks(stripZeroWidth(toStr(data.content, '...')))
         )
       )
-      data.content = stripZeroWidth(sanitizeDisplayText(content)) || '...'
+      data.content =
+        stripZeroWidth(
+          sanitizeDisplayText(ttsTextMod.sanitizeMusicNotes(content, toStr(data.speaker, '')))
+        ) || '...'
       data.voice = toStr(data.voice, '')
       const rawTtsText = typeof data.ttsText === 'string' ? stripZeroWidth(data.ttsText).trim() : ''
       data.ttsText =
         ttsTextMod.hasTranslationContent(data.content as string) &&
         ttsTextMod.hasTranslationContent(rawTtsText)
-          ? enforceIrodoriEmojiBudget(rawTtsText, 2)
+          ? enforceIrodoriEmojiBudget(
+              ttsTextMod.sanitizeMusicNotes(rawTtsText, toStr(data.speaker, '')),
+              2
+            )
           : ''
       const rawEmotion = toStr(data.emotion, '').trim()
       const labels = options.emotionLabels ?? []
@@ -4153,9 +4405,14 @@ export function validateAndFixStory(
 
     if (kind === 'Wait') {
       const rawDuration = toNumber(data.duration, 600)
-      // 兼容模型偶尔误写秒（<=10 且非 0）与标准毫秒
-      const ms = rawDuration > 0 && rawDuration <= 10 ? Math.round(rawDuration * 1000) : rawDuration
-      data.duration = Math.min(30000, Math.max(0, ms))
+      // 兼容模型偶尔误写秒（<=10 且非 0）与标准毫秒；AI 剧情 Wait 上限收紧到 8s
+      const ms = normalizeWaitDurationMs(rawDuration)
+      data.duration = Math.min(WAIT_MAX_DURATION_MS, Math.max(0, ms))
+      // Wait 禁止携带正数 snippet.delay（防御性兜底，前面已合并并归零）
+      if ((snippet.delay as number) > 0) {
+        mergeWaitDelayIntoData(data, snippet.delay as number)
+        snippet.delay = 0
+      }
       if (snippet.progressBehavior === undefined) {
         snippet.wait = true
       }
@@ -4435,10 +4692,12 @@ export function validateAndFixStory(
   enforceCameraShakeOpeningRestraint(story, warn)
   enrichDynamicFocusStaging(story, view, warn)
   normalizeScene(story, warn)
+  alignStoryAmbientColors(story, view, warn)
   splitOverflowTalks(story)
   repairActingMismatches(story, view, warn)
   ensureListenerReactivity(story, view, warn)
   diversifyActingAndPreTalkMotions(story, view, warn)
+  normalizeMotionConcurrency(story, warn)
   capTheatricalBodyMotions(story, view, warn)
   // 确定性限制整场 ttsSpecialScene 占比 <= 15%，并重新钳制被降级句子的语速
   {

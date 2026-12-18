@@ -1,6 +1,7 @@
 import { resolvePersonaByName, type PersonaEntry } from './personas'
 import type { StagedCastPlan, StagedDialogue } from './staged'
 import { hasZeroWidthChars, stripZeroWidthChars } from './ttsText'
+import { CHARACTERS } from '../assets/names'
 
 export type DialogueLintCode =
   | 'therapy_cliche'
@@ -24,6 +25,8 @@ export type DialogueLintCode =
   | 'repetitive_opener'
   | 'antithesis_tick'
   | 'zero_width_char'
+  | 'adjacent_repeat'
+  | 'non_cast_character'
 
 export interface DialogueLintIssue {
   lineId: string
@@ -377,20 +380,87 @@ function promptQuoteIssues(
   return issues
 }
 
-/** 省略号开头占比超过三成、或含省略号的句子超过六成时，把超出常量的那部分句子逐条点名。 */
+/** 省略号开头占比超过三成、或含省略号的句子超过四成时，把超出常量的那部分句子逐条点名。 */
 function ellipsisOverloadIssues(dialogue: StagedDialogue): DialogueLintIssue[] {
   const lines = dialogue.lines
   if (lines.length < 6) return []
   const leading = lines.filter((line) => /^[「『“"']?…/.test(line.content.trim()))
-  const anyShare = lines.filter((line) => /…/.test(line.content)).length / lines.length
-  if (leading.length / lines.length <= 0.3 && anyShare <= 0.6) return []
+  const anyLines = lines.filter((line) => /…/.test(line.content))
+  const leadingShare = leading.length / lines.length
+  const anyShare = anyLines.length / lines.length
+  if (leadingShare <= 0.3 && anyShare <= 0.4) return []
   const tolerated = Math.ceil(lines.length * 0.2)
-  return leading.slice(tolerated, tolerated + 10).map((line) => ({
-    lineId: line.id,
-    code: 'ellipsis_overload' as const,
-    severity: 'medium' as const,
-    message: `全场 ${Math.round((leading.length / lines.length) * 100)}% 的台词以省略号开头（${Math.round(anyShare * 100)}% 含省略号），所有人都像在同一种欲言又止的腔调里；请去掉开头的「……」，改回这个角色平时的语气`
-  }))
+  const issues: DialogueLintIssue[] = []
+  const seen = new Set<string>()
+  const push = (line: (typeof lines)[number]): void => {
+    if (seen.has(line.id)) return
+    seen.add(line.id)
+    issues.push({
+      lineId: line.id,
+      code: 'ellipsis_overload',
+      severity: 'medium',
+      message: `全场 ${Math.round(leadingShare * 100)}% 的台词以省略号开头（${Math.round(anyShare * 100)}% 含省略号，超过 40% 阈值），所有人都像在同一种欲言又止的腔调里；请去掉多余的「……」，把普通陈述句改回句号/逗号或这个角色平时的语气`
+    })
+  }
+  for (const line of leading.slice(tolerated, tolerated + 10)) push(line)
+  if (anyShare > 0.4) {
+    for (const line of anyLines.slice(tolerated, tolerated + 12)) push(line)
+  }
+  return issues
+}
+
+/**
+ * 确定性压降省略号过载（不删台词正文）：超过 20% 的开头省略号与超过 40% 的含省略号句子
+ * 逐句去掉多余的「……」，给 LLM 精修后仍原样通过的情况兜底。返回改写的句数。
+ */
+export function reduceEllipsisOverload(
+  dialogue: StagedDialogue,
+  protectedQuotes: readonly string[] = []
+): number {
+  const lines = dialogue.lines
+  if (lines.length < 6) return 0
+  const isProtected = (line: { content: string }): boolean =>
+    protectedQuotes.some((quote) => quote.trim() && line.content.includes(quote.trim()))
+  let changed = 0
+  const leadingLines = lines.filter((line) => /^[「『“"']?…/.test(line.content.trim()))
+  const toleratedLeading = Math.ceil(lines.length * 0.2)
+  if (leadingLines.length > toleratedLeading) {
+    const toFix = new Set(
+      leadingLines.slice(toleratedLeading).map((line) => line.id)
+    )
+    for (const line of lines) {
+      if (!toFix.has(line.id) || isProtected(line)) continue
+      const next = line.content
+        .replace(/^([「『“"']?)(?:…+|\.{3,})+/u, '$1')
+        .replace(/^[，,、\s]+/, '')
+        .trim()
+      if (next && next !== line.content) {
+        line.content = next
+        changed += 1
+      }
+    }
+  }
+  const anyLines = lines.filter((line) => /…/.test(line.content))
+  if (anyLines.length / lines.length > 0.4) {
+    const toleratedAny = Math.floor(lines.length * 0.4)
+    let excess = anyLines.length - toleratedAny
+    for (let i = anyLines.length - 1; i >= 0 && excess > 0; i--) {
+      const line = anyLines[i]
+      if (isProtected(line)) continue
+      if (!/[\p{L}\p{N}]/u.test(line.content)) continue
+      const next = line.content
+        .replace(/…+/gu, '')
+        .replace(/[，,]{2,}/g, '，')
+        .replace(/^[，,、\s]+/, '')
+        .trim()
+      if (next && next !== line.content) {
+        line.content = next
+        changed += 1
+        excess -= 1
+      }
+    }
+  }
+  return changed
 }
 
 /** 「不是A，是B」式解释句：AI 最爱的升华结构，全片出现两次以上就把多出来的逐条点名。 */
@@ -557,7 +627,7 @@ const PROMPT_AVOID_RULES: Array<{
   },
   {
     re: /称呼|敬语|名字|性别/,
-    codes: ['address_mismatch', 'gender_label_violation'],
+    codes: ['address_mismatch', 'gender_label_violation', 'non_cast_character'],
     label: '称呼/性别标签'
   }
 ]
@@ -951,6 +1021,7 @@ export function repairDialogueAddresses(
   const protectedQuotes = (context.understanding?.quotedLines ?? [])
     .map((quote) => quote.trim())
     .filter(Boolean)
+  const placeholder = '\u0000ADDR_ZH\u0000'
 
   for (const rule of addresses) {
     const zh = rule.zh?.trim()
@@ -960,27 +1031,40 @@ export function repairDialogueAddresses(
     const member = cast.find((entry) => entry.name === to || entry.fullName === to)
     const toShort = member?.name ?? to
     const toFull = member?.fullName ?? to
-    const wrongForms = [...new Set([toShort, toFull].filter((name) => name && name !== zh))]
+    // 长形式优先，避免「天马司君」先被「司君」拆坏；即使 zh === toShort（如约定直呼「司」）
+    // 也必须继续修复「司君」这类多出来的敬称后缀。
+    const wrongForms = [...new Set([toFull, toShort].filter(Boolean))].sort(
+      (a, b) => b.length - a.length
+    )
 
     for (const line of dialogue.lines) {
       if (!matchesSpeakerName(line.speaker, from, cast)) continue
       // 句子里包含用户必引原句时不改称呼，避免确定性兜底把原样引用改坏。
       if (protectedQuotes.some((quote) => line.content.includes(quote))) continue
-      if (line.content.includes(zh)) continue
       let next = line.content
+      // 1) 带敬称的错误形式：类桑 / 宁宁酱 / 司君（即使本句已经出现过正确称呼 zh 也要修）
       for (const wrong of wrongForms) {
         const escaped = escapeRe(wrong)
-        // 带敬称的错误形式：类桑 / 宁宁酱 / 司君
-        next = next.replace(new RegExp(`${escaped}(?:${ADDRESS_HONORIFIC_SUFFIX})`, 'g'), zh)
-        // 称呼位置：句首或标点/引号之后，后面紧跟句读/空白/结尾
         next = next.replace(
+          new RegExp(`${escaped}(?:${ADDRESS_HONORIFIC_SUFFIX})`, 'g'),
+          (match) => (match === zh ? match : zh)
+        )
+      }
+      // 2) 独立的错误称呼形式：先保护已存在的正确称呼，避免在 zh 内部二次替换
+      const protectedNext = next.split(zh).join(placeholder)
+      let replaced = protectedNext
+      for (const wrong of wrongForms) {
+        if (wrong === zh) continue
+        const escaped = escapeRe(wrong)
+        replaced = replaced.replace(
           new RegExp(
             `(^|[，,。！!？?…、；;：:\\s「『“"])${escaped}(?=[，,。！!？?…、；;：:\\s」』”"]|$)`,
             'g'
           ),
-          `$1${zh}`
+          `$1${placeholder}`
         )
       }
+      next = replaced.split(placeholder).join(zh)
       if (next !== line.content) {
         line.content = next
         repaired += 1
@@ -988,6 +1072,143 @@ export function repairDialogueAddresses(
     }
   }
   return repaired
+}
+
+function normalizeForRepeat(text: string): string {
+  return text.replace(/[\s\p{P}\p{S}]/gu, '')
+}
+
+function longestCommonSubstringLength(a: string, b: string): number {
+  if (!a || !b) return 0
+  const prev = new Array<number>(b.length + 1).fill(0)
+  let best = 0
+  for (let i = 1; i <= a.length; i++) {
+    let diag = 0
+    for (let j = 1; j <= b.length; j++) {
+      const temp = prev[j]
+      if (a[i - 1] === b[j - 1]) {
+        prev[j] = diag + 1
+        if (prev[j] > best) best = prev[j]
+      } else {
+        prev[j] = 0
+      }
+      diag = temp
+    }
+  }
+  return best
+}
+
+/** 同说话人相邻两句的高重叠/逐字复读检测（如「九个章。所以，你常来。而且还差一个。」接「所以，你常来。而且还差一个。」）。 */
+function adjacentRepeatIssues(dialogue: StagedDialogue): DialogueLintIssue[] {
+  const lines = dialogue.lines
+  if (lines.length < 2) return []
+  const issues: DialogueLintIssue[] = []
+  for (let i = 1; i < lines.length; i++) {
+    const prev = lines[i - 1]
+    const curr = lines[i]
+    if (prev.speaker !== curr.speaker) continue
+    const a = normalizeForRepeat(prev.content)
+    const b = normalizeForRepeat(curr.content)
+    if (!a || !b) continue
+    const shorter = Math.min(a.length, b.length)
+    const contained = shorter >= 8 && (a.includes(b) || b.includes(a))
+    const exactShort = a === b && a.length >= 4
+    const lcs = contained || exactShort ? shorter : longestCommonSubstringLength(a, b)
+    if (!exactShort && !contained && lcs < 8) continue
+    issues.push({
+      lineId: curr.id,
+      code: 'adjacent_repeat',
+      severity: 'high',
+      message: `${curr.speaker} 相邻两句（${prev.id} / ${curr.id}）逐字复读或高重叠（重复约 ${Math.min(lcs, shorter)} 字），请合并成一句或删去重复半句，只保留一次表达`
+    })
+  }
+  return issues
+}
+
+const NON_CAST_CALL_PREFIX_RE = /(?:喂|哎|嘿|那个|等等|我说|听好|叫|喊|找|对|向|跟|和|请|让)[，,、\s]*$/
+const NON_CAST_FOLLOW_RE =
+  /^(?:[，,。！!？?、…~～\s」』”"）)]|你|您|快|别|这|那|过来|等等|听|看|怎么|干|也|还|呀|啊|呢|吧|说|道|问|来|去|走|君|酱|桑|亲|同学|前辈|学长|学姐|先生|小姐|老师)/
+
+/**
+ * 未参演角色直接呼唤/对戏检测：本场 Cast 不含某个系列角色，但台词以「喂，绘名」「司君」
+ * 这类直接称呼/对戏口吻点名他，说明说话人或在场角色串角，标为高危触发局部重写。
+ * 普通背景提及（「听说绘名最近……」）不算，避免误伤。
+ */
+function nonCastCharacterIssues(
+  dialogue: StagedDialogue,
+  plan?: DialogueLintContext
+): DialogueLintIssue[] {
+  const cast = plan?.cast ?? []
+  if (cast.length === 0) return []
+  const castTokens = new Set<string>()
+  for (const member of cast) {
+    for (const value of [member.name, member.fullName]) {
+      if (typeof value === 'string' && value.trim()) castTokens.add(value.trim())
+    }
+  }
+  const isInCast = (entry: (typeof CHARACTERS)[number]): boolean =>
+    [...castTokens].some(
+      (name) =>
+        name === entry.name ||
+        name === entry.shortName ||
+        name.includes(entry.name) ||
+        entry.name.includes(name)
+    )
+  const nonCast = CHARACTERS.filter((entry) => !isInCast(entry))
+  if (nonCast.length === 0) return []
+  const issues: DialogueLintIssue[] = []
+  const seen = new Set<string>()
+  for (const line of dialogue.lines) {
+    const content = line.content
+    if (!content) continue
+    for (const entry of nonCast) {
+      const variants = [...new Set([entry.name, entry.shortName].filter(Boolean))]
+      let hit: string | null = null
+      for (const variant of variants) {
+        const single = Array.from(variant).length === 1
+        const escaped = variant.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+        const re = new RegExp(escaped, 'g')
+        let m: RegExpExecArray | null
+        while ((m = re.exec(content)) !== null) {
+          const start = m.index
+          const end = start + m[0].length
+          const before = content.slice(0, start)
+          const after = content.slice(end)
+          const prevChar = start > 0 ? content[start - 1] : ''
+          const nextChar = after.length > 0 ? after[0] : ''
+          const atBoundaryBefore =
+            start === 0 || /[，,。！!？?、…—\s「『“"'（(：:]/.test(prevChar) || NON_CAST_CALL_PREFIX_RE.test(before)
+          if (single) {
+            const honorificAfter = /^(?:君|酱|桑|亲|同学|前辈|学长|学姐|先生|小姐|老师|姐|哥)/.test(after)
+            const directCall =
+              atBoundaryBefore &&
+              (honorificAfter || /^[，,。！!？?、…~～\s」』”"）)]/.test(after) || /^[你您快别这那过听看]/.test(after))
+            if (!directCall) continue
+          } else {
+            if (!atBoundaryBefore) continue
+            const followsDirectly = NON_CAST_FOLLOW_RE.test(after)
+            const calledByName = NON_CAST_CALL_PREFIX_RE.test(before)
+            if (!followsDirectly && !calledByName) continue
+          }
+          hit = m[0]
+          break
+        }
+        if (hit) break
+      }
+      if (!hit) continue
+      const key = `${line.id}:${entry.name}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      issues.push({
+        lineId: line.id,
+        code: 'non_cast_character',
+        severity: 'high',
+        message: `本场 Cast 不含「${entry.name}」，但 ${line.speaker} 的台词在直接呼唤/对戏「${hit}」；疑似说话人串角或场外角色幻觉，请改为在场角色之间的对话`
+      })
+      break
+    }
+  }
+  return issues
 }
 
 /**
@@ -1139,16 +1360,32 @@ export function lintDialogueFidelity(
               `${familyName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?!家|一|兄|姐|弟|妹|集团|父|母|爸|妈)`
             )
           : null
-      // 约定直呼其名时，名字后面多出来的敬称（「司君」「宁宁酱」）同样是误称
-      const namePlusHonorific =
-        zh === toShort
-          ? new RegExp(
-              `${toShort.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:君|酱|桑|亲|同学|前辈|学长|学姐|先生|小姐|老师)`
-            )
-          : null
+      // 约定称呼本身之外，名字后面多出来的敬称（「司君」「宁宁酱」）都是误称：
+      // 无论 zh 是否等于 toShort、也无论本句是否同时出现正确称呼 zh，都要检测。
+      const suffixForms = [...new Set([toFull, toShort].filter(Boolean))].sort(
+        (a, b) => b.length - a.length
+      )
+      const findWrongSuffix = (content: string): string | undefined => {
+        // 只保护「完整正确称呼」：若 zh 本身不带敬称（如「司」），不能把「司君」里的「司」也保护掉。
+        const zhEndsWithHonorific = new RegExp(`(?:${ADDRESS_HONORIFIC_SUFFIX})$`).test(zh)
+        const zhEsc = zh.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+        const protectRe = new RegExp(
+          zhEndsWithHonorific ? zhEsc : `${zhEsc}(?!${ADDRESS_HONORIFIC_SUFFIX})`,
+          'g'
+        )
+        const withoutZh = zh ? content.replace(protectRe, ' ') : content
+        for (const wrong of suffixForms) {
+          const escaped = wrong.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+          const match = new RegExp(
+            `${escaped}(?:${ADDRESS_HONORIFIC_SUFFIX})`
+          ).exec(withoutZh)
+          if (match && match[0] !== zh) return match[0]
+        }
+        return undefined
+      }
       for (const line of lines) {
         if (!matchesSpeakerName(line.speaker, from, cast)) continue
-        const suffixed = namePlusHonorific?.exec(line.content)?.[0]
+        const suffixed = findWrongSuffix(line.content)
         if (suffixed) {
           issues.push({
             lineId: line.id,
@@ -1202,8 +1439,10 @@ export function lintDialogueFidelity(
     issues.push(...promptSecretLeakIssues(dialogue, understanding, castNames))
   }
 
+  issues.push(...nonCastCharacterIssues(dialogue, plan))
   issues.push(...distributionIssues(dialogue))
   issues.push(...repetitiveOpenerIssues(dialogue))
+  issues.push(...adjacentRepeatIssues(dialogue))
   issues.push(...ellipsisOverloadIssues(dialogue))
   issues.push(...antithesisTickIssues(dialogue))
   if (understanding) {

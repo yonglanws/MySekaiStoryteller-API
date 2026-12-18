@@ -29,6 +29,13 @@ export interface DiagnosticSnippet {
   actions: DiagnosticAction[]
 }
 
+export type DiagnosticTtsStatus =
+  | 'ok'
+  | 'unconfigured_voice'
+  | 'skipped_non_verbal'
+  | 'error'
+  | 'disabled'
+
 export interface DiagnosticTtsLine {
   index: number
   speaker: string
@@ -38,6 +45,10 @@ export interface DiagnosticTtsLine {
   durationMs: number
   plannedDurationMs: number
   synthesisText: string
+  /** 诊断分流：成功 / 无配置音色（预期静默）/ 非语言跳过 / 真实失败 / TTS 关闭 */
+  status?: DiagnosticTtsStatus
+  statusLabel?: string
+  error?: string
 }
 
 export interface DiagnosticMotionEvent {
@@ -54,6 +65,8 @@ export interface DiagnosticMotionEvent {
   fadeMs?: number
   previous?: string
   reason?: string
+  /** 被替换的是 LayoutAppear 的静态兜底站姿（不计入真实动作打断） */
+  standingPose?: boolean
 }
 
 export interface DiagnosticLogRecord {
@@ -123,6 +136,10 @@ export interface ExportDiagnostics {
     avgAbsDriftMs: number
     ttsLines: number
     ttsTotalMs: number
+    ttsOkLines?: number
+    ttsUnconfiguredVoiceLines?: number
+    ttsSkippedNonVerbalLines?: number
+    ttsFailedLines?: number
     motionEvents: number
     motionStarts: number
     motionInterrupts: number

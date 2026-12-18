@@ -16,7 +16,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const renderer = path.join(root, 'src/renderer/src')
 const common = path.join(root, 'src/common')
 
-function loadService(t) {
+function loadService(t, options = {}) {
   let fetchCalls = 0
   let builderCalls = 0
   const context = vm.createContext({
@@ -47,11 +47,13 @@ function loadService(t) {
     [
       path.join(common, 'tts/irodori.ts'),
       {
-        buildIrodoriSpeechRequest: () => {
-          builderCalls++
-          throw new Error('Irodori request builder reached')
-        },
-        resolveIrodoriVoice: () => ({ refAudioPath: 'ref.wav' })
+        buildIrodoriSpeechRequest:
+          options.buildRequest ??
+          (() => {
+            builderCalls++
+            throw new Error('Irodori request builder reached')
+          }),
+        resolveIrodoriVoice: (base) => ({ refAudioPath: base?.refAudioPath ?? '' })
       }
     ]
   ])
@@ -93,7 +95,8 @@ function loadService(t) {
       provider: 'irodori',
       apiBaseUrl: 'http://127.0.0.1:1',
       defaultRefAudioPath: 'ref.wav',
-      irodori: { defaultLoraAdapter: '', defaultCaption: '' }
+      irodori: { defaultLoraAdapter: '', defaultCaption: '' },
+      ...(options.config ?? {})
     }),
     fetchCalls: () => fetchCalls,
     builderCalls: () => builderCalls
@@ -144,4 +147,26 @@ test('TTSService.calculateAudioDuration parses RIFF/WAVE subchunks when LIST/JUN
 
   const durationMs = await service.calculateAudioDuration(buf)
   assert.equal(durationMs, 100)
+})
+
+test('IrodoriTTS reports unconfigured voices as unconfigured_voice instead of a service failure', async (t) => {
+  const { service, fetchCalls, builderCalls } = loadService(t, {
+    config: { defaultRefAudioPath: '' }
+  })
+  const result = await service.synthesizeSpeech('こんにちは、今日も練習しよう', '朝比奈真冬')
+  assert.equal(result.success, false)
+  assert.equal(result.kind, 'unconfigured_voice')
+  assert.equal(service.hasVoiceForCharacter('朝比奈真冬'), false)
+  assert.equal(fetchCalls(), 0)
+  assert.equal(builderCalls(), 0)
+})
+
+test('IrodoriTTS reports empty normalized payload as non_verbal_skip', async (t) => {
+  const { service, fetchCalls } = loadService(t, {
+    buildRequest: () => ({ input: '' })
+  })
+  const result = await service.synthesizeSpeech('……っ', '瑞希')
+  assert.equal(result.success, false)
+  assert.equal(result.kind, 'non_verbal_skip')
+  assert.equal(fetchCalls(), 0)
 })

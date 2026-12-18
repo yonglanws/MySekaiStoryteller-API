@@ -182,11 +182,23 @@ function createPixiHarness({ loadImpl, fromImpl } = {}) {
     destroy() {}
   }
 
+  class FakeColorMatrixFilter {
+    constructor() {
+      this.matrix = []
+      this.resolution = 1
+      this.destroyed = false
+    }
+    destroy() {
+      this.destroyed = true
+    }
+  }
+
   const pixiMock = {
     Application: class {},
     Assets: {
       load: loadImpl ?? (async () => FakeTexture.EMPTY)
     },
+    ColorMatrixFilter: FakeColorMatrixFilter,
     Container: FakeContainer,
     Sprite: FakeSprite,
     Texture: FakeTexture
@@ -375,4 +387,84 @@ test('ChangeBackgroundImageSnippet recovers from missing imageId via fallback te
     data: { imageId: 1 }
   })
   await emptySnippet.runSnippet()
+})
+
+test('BackgroundLayer stacks ambient color matrix with blur and resets cleanly', async () => {
+  const { BgLayer, fakeApp } = createPixiHarness()
+  const bg = new BgLayer(fakeApp)
+  const container = bg.getContainer()
+  assert.equal(container.filters, null)
+
+  bg.setAmbientColor('night')
+  assert.equal(container.filters.length, 1)
+  const ambient = container.filters[0]
+  assert.equal(ambient.matrix[0], 0.62)
+  assert.equal(ambient.matrix[6], 0.68)
+  assert.equal(ambient.matrix[12], 0.82)
+
+  await bg.setBackgroundBlur(true, 1, 0)
+  assert.equal(container.filters.length, 2, 'ambient and blur filters must coexist')
+  assert.equal(container.filters[0], ambient)
+
+  bg.setAmbientColor('evening')
+  assert.equal(container.filters.length, 2)
+  assert.equal(container.filters[0], ambient)
+  assert.equal(ambient.matrix[0], 0.9)
+  assert.equal(ambient.matrix[6], 0.8)
+  assert.equal(ambient.matrix[12], 0.66)
+
+  await bg.setBackgroundBlur(false, 1, 0)
+  assert.equal(container.filters.length, 1)
+  assert.equal(container.filters[0], ambient)
+
+  bg.resetAmbientColor()
+  assert.equal(container.filters, null)
+  bg.setAmbientColor('night')
+  bg.setAmbientColor('normal')
+  assert.equal(container.filters, null)
+
+  bg.setAmbientColor('night')
+  const finalFilter = container.filters[0]
+  bg.destroy()
+  assert.equal(finalFilter.destroyed, true)
+})
+
+test('AmbientColorSnippet applies the same ambient mode to model and background layers', async () => {
+  const calls = []
+  const fakeLogger = {
+    warn() {},
+    info() {},
+    debug() {},
+    error() {}
+  }
+  const AmbientColorSnippet = loadTsModule(
+    path.join(renderer, 'snippets/AmbientColorSnippet.ts'),
+    new Map([
+      ['../utils/Logger', { default: () => fakeLogger }],
+      ['../managers/AnimationManager', { default: { delay: async () => {} } }]
+    ])
+  ).default
+  const app = {
+    layerModel: {
+      setAmbientColor(mode) {
+        calls.push(['model', mode])
+      }
+    },
+    layerBackground: {
+      setAmbientColor(mode) {
+        calls.push(['background', mode])
+      }
+    }
+  }
+  const snippet = new AmbientColorSnippet(app, {
+    type: 'AmbientColor',
+    wait: false,
+    delay: 0,
+    data: { mode: 'night' }
+  })
+  await snippet.runSnippet()
+  assert.deepEqual(calls, [
+    ['model', 'night'],
+    ['background', 'night']
+  ])
 })

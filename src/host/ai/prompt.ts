@@ -376,7 +376,7 @@ const UNIT_QUERY_KEYWORDS: Array<[RegExp, string]> = [
   [/奏|真冬|绘名|瑞希|25时|nightcord|无人|深夜/i, '25时，Nightcord de.']
 ]
 
-function extractQueryTimeHint(query: string): string | null {
+export function extractQueryTimeHint(query: string): string | null {
   if (/深夜|25点|凌晨|半夜|熬夜/.test(query)) return '深夜'
   if (/黄昏|傍晚|夕阳|晚霞|日落|落日|夕暮|夕焼け/.test(query)) return '黄昏'
   if (/夜晚|夜间|晚上|今晚|夜里|夜景|夜空|暗灯|关灯|黑夜|夜深|夜色/.test(query)) return '夜晚'
@@ -461,6 +461,7 @@ const SEMANTIC_BG_HINT_RULES: SemanticBgHintRule[] = [
   { pattern: /音乐教室|音乐室|部室|社团室/, tokens: ['音乐教室', '校园'], indoor: '室内' },
   { pattern: /天台|屋顶|屋上/, tokens: ['天台'], indoor: '室外' },
   { pattern: /走廊|楼道/, tokens: ['走廊', '校园'] },
+  { pattern: /旧仓库|仓库|杂物间|储藏室/, tokens: ['仓库', '室内'], indoor: '室内' },
   { pattern: /操场|运动场|体育课/, tokens: ['操场', '校园'], indoor: '室外' },
   { pattern: /中庭|校园中庭/, tokens: ['中庭', '校园'], indoor: '室外' },
   { pattern: /校门|学校门口/, tokens: ['校门', '校园'], indoor: '室外' },
@@ -540,6 +541,7 @@ function extractSemanticBgHints(query: string): SemanticBgHints {
     tokens.has('宫益坂女子学园') ||
     tokens.has('天台') ||
     tokens.has('走廊') ||
+    tokens.has('仓库') ||
     tokens.has('操场') ||
     tokens.has('校门') ||
     tokens.has('中庭')
@@ -1164,7 +1166,7 @@ export class CatalogView {
    * 背景选择：本地文件、云端 id（bg_a000301）与可读名（教室）及带时段/语义变体（如「神山高校 天台·黄昏」「考场」「神山高校教室」）都接受。
    * 返回登记项本身，调用方可拿到 file 与展示名。
    */
-  canonicalImageEntry(value: unknown): CatalogImage | null {
+  canonicalImageEntry(value: unknown, contextHint = ''): CatalogImage | null {
     const raw = cleanPath(value)
     if (!raw) return null
     const details = this.imageDetailsList()
@@ -1182,7 +1184,8 @@ export class CatalogView {
     )
     if (exactId) return exactId
 
-    const hints = extractSemanticBgHints(raw)
+    const combinedQuery = [raw, contextHint.trim()].filter(Boolean).join(' ')
+    const hints = extractSemanticBgHints(combinedQuery)
     const allowSolid = isExplicitDarkVoidContext(raw) || /纯色|黑屏|白屏|幕布/i.test(raw)
     const scenicPool = details.filter((detail) => {
       if (!allowSolid && isSolidOrCurtainBackground(detail)) return false
@@ -1412,6 +1415,9 @@ export class CatalogView {
         return 1
       return 2
     }
+    const genericSchoolQuery = /^(?:学校|校园|校内)?(?:走廊|楼道|教室|旧仓库|仓库|天台|操场|中庭|校门)$/.test(
+      stripped
+    )
     const byName = effectiveDetails
       .filter((detail) => {
         const nameLower = detail.name.toLowerCase()
@@ -1434,11 +1440,14 @@ export class CatalogView {
             Number(!hints.wantSekai && b.category === 'SEKAI世界') ||
           Number(!hints.wantCall && a.category === '线上通话') -
             Number(!hints.wantCall && b.category === '线上通话') ||
+          Number(genericSchoolQuery && a.category !== '校园') -
+            Number(genericSchoolQuery && b.category !== '校园') ||
+          // 校园人物场景优先命中所属学校（泛词「走廊」不能因为电视台走廊名字里也带「走廊」就抢赢校舍）。
+          Number(Boolean(hints.schoolHint && !entryHasSchool(a, hints.schoolHint))) -
+            Number(Boolean(hints.schoolHint && !entryHasSchool(b, hints.schoolHint))) ||
           // 名字命中优先于别名命中：泛词「餐厅」不该因为某条别名里带「咖啡餐厅」就配到纽约小巷。
           nameHitRank(a) - nameHitRank(b) ||
           timeRank(a) - timeRank(b) ||
-          Number(Boolean(hints.schoolHint && !entryHasSchool(a, hints.schoolHint))) -
-            Number(Boolean(hints.schoolHint && !entryHasSchool(b, hints.schoolHint))) ||
           Number(Boolean(hints.indoorHint && a.indoor && a.indoor !== hints.indoorHint)) -
             Number(Boolean(hints.indoorHint && b.indoor && b.indoor !== hints.indoorHint)) ||
           Number(a.name.includes('#') || a.name.includes('衍生场景')) -
@@ -1458,6 +1467,13 @@ export class CatalogView {
           return semanticAlt.entry
         }
       }
+      // 校园人物场景里泛词「仓库」只靠别名命中江户影视村时，优先改用同校舍/室内语义命中。
+      if (hints.schoolHint && !entryHasSchool(topName, hints.schoolHint)) {
+        const semanticAlt = bestSemanticMatch()
+        if (semanticAlt && entryHasSchool(semanticAlt.entry, hints.schoolHint)) {
+          return semanticAlt.entry
+        }
+      }
       return topName
     }
 
@@ -1473,8 +1489,8 @@ export class CatalogView {
     return byFile.length === 1 ? byFile[0] : null
   }
 
-  canonicalImage(value: unknown): string | null {
-    return this.canonicalImageEntry(value)?.file ?? null
+  canonicalImage(value: unknown, contextHint = ''): string | null {
+    return this.canonicalImageEntry(value, contextHint)?.file ?? null
   }
 
   /**

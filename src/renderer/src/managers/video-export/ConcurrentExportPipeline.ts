@@ -98,6 +98,9 @@ export interface ConcurrentPipelineConfig {
 export interface PipelineTTSResult {
   success: boolean
   duration: number
+  /** ok / unconfigured_voice / non_verbal_skip / error */
+  status?: 'ok' | 'unconfigured_voice' | 'non_verbal_skip' | 'error'
+  error?: string
 }
 
 export interface PipelineMetrics {
@@ -301,7 +304,7 @@ export class ConcurrentExportPipeline {
       ttsManager.setCurrentTime(this.timeCursorMs)
 
       const startTime = this.now()
-      let pipelineResult: PipelineTTSResult = { success: false, duration: 0 }
+      let pipelineResult: PipelineTTSResult = { success: false, duration: 0, status: 'error' }
 
       try {
         const hasSpeakableTts = hasSpeakableSpeechText(talk.ttsText)
@@ -311,9 +314,14 @@ export class ConcurrentExportPipeline {
           this.logger.info(
             `TTS [${talk.index}] "${talk.speaker}": skipped (punctuation-only silent beat)`
           )
-          pipelineResult = { success: false, duration: 0 }
+          pipelineResult = { success: false, duration: 0, status: 'non_verbal_skip' }
         } else {
-          let result: { success: boolean; duration: number }
+          let result: {
+            success: boolean
+            duration: number
+            status?: 'ok' | 'unconfigured_voice' | 'non_verbal_skip' | 'error'
+            error?: string
+          }
 
           const lineOverride =
             talk.ttsCaption || talk.ttsSpeed !== undefined || talk.ttsSpecialScene !== undefined
@@ -347,7 +355,9 @@ export class ConcurrentExportPipeline {
 
           pipelineResult = {
             success: result.success,
-            duration: result.duration
+            duration: result.duration,
+            ...(result.status ? { status: result.status } : {}),
+            ...(result.error ? { error: result.error } : {})
           }
 
           const telemetry = buildTtsTelemetrySummary(ttsManager, talk, lineOverride)
@@ -356,6 +366,14 @@ export class ConcurrentExportPipeline {
             synthesizedDurations.set(talk.index, result.duration)
             this.logger.info(
               `TTS [${talk.index}] "${talk.speaker}": success, duration=${result.duration}ms, latency=${latency.toFixed(0)}ms${telemetry}`
+            )
+          } else if (result.status === 'unconfigured_voice') {
+            this.logger.info(
+              `TTS [${talk.index}] "${talk.speaker}": 无配置音色，按文本估算时长（预期静默）`
+            )
+          } else if (result.status === 'non_verbal_skip') {
+            this.logger.info(
+              `TTS [${talk.index}] "${talk.speaker}": 非语言/纯标点行，跳过合成`
             )
           } else {
             this.metrics.ttsFailureCount++
@@ -368,7 +386,7 @@ export class ConcurrentExportPipeline {
         const latency = this.now() - startTime
         this.metrics.ttsLatenciesMs.push(latency)
         this.metrics.ttsFailureCount++
-        pipelineResult = { success: false, duration: 0 }
+        pipelineResult = { success: false, duration: 0, status: 'error' }
         this.logger.error(
           `TTS [${talk.index}] exception: ${error instanceof Error ? error.message : String(error)}`
         )
@@ -426,7 +444,7 @@ export class ConcurrentExportPipeline {
     }
 
     if (this.isAborted) {
-      return this.ttsResults.get(snippetIndex) ?? { success: false, duration: 0 }
+      return this.ttsResults.get(snippetIndex) ?? { success: false, duration: 0, status: 'error' }
     }
 
     if (this.ttsReadyFlags.get(snippetIndex)) {
@@ -457,7 +475,7 @@ export class ConcurrentExportPipeline {
       }
 
       const onReady = (): void => {
-        finish(this.ttsResults.get(snippetIndex) ?? { success: false, duration: 0 })
+        finish(this.ttsResults.get(snippetIndex) ?? { success: false, duration: 0, status: 'error' })
       }
 
       let resolverSet = this.ttsWaitResolvers.get(snippetIndex)
@@ -489,7 +507,7 @@ export class ConcurrentExportPipeline {
           `TTS wait timeout for snippet ${snippetIndex} (${this.config.ttsTimeoutMs}ms)`
         )
         this.ttsReadyFlags.set(snippetIndex, true)
-        this.ttsResults.set(snippetIndex, { success: false, duration: 0 })
+        this.ttsResults.set(snippetIndex, { success: false, duration: 0, status: 'error' })
         finish({ success: false, duration: 0 })
       }
 
@@ -606,7 +624,7 @@ export class ConcurrentExportPipeline {
 
     for (const [index, resolvers] of this.ttsWaitResolvers) {
       this.ttsReadyFlags.set(index, true)
-      this.ttsResults.set(index, { success: false, duration: 0 })
+      this.ttsResults.set(index, { success: false, duration: 0, status: 'error' })
       for (const resolver of Array.from(resolvers)) {
         resolver()
       }

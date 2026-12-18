@@ -19,6 +19,12 @@ import {
   isSolidOrCurtainBackground,
   type CatalogView
 } from '../prompt'
+export {
+  alignSceneAmbient,
+  ambientFromTimeText,
+  ambientTimeHint,
+  type AmbientMode
+} from '../ambient'
 import { isVirtualSingerModel } from '../scenarioCues'
 import { normalizeDialogueLineBreaks } from '../validate'
 import type {
@@ -313,7 +319,9 @@ export function matchBackground(
 ): string {
   const text = str(value).trim()
   if (!text) return ''
-  const entry = view.canonicalImageEntry(text)
+  // 把场景上下文（角色所属学校/团体、Telop、scene.ambient 时段）一起传入匹配，
+  // 避免「走廊」「旧仓库」这类泛词在缺时段/学校线索时误选电视台或江户古装村。
+  const entry = view.canonicalImageEntry(text, options.contextHint ?? '')
   if (!entry) return ''
   const allowSolid =
     Boolean(options.allowSolidCurtain) ||

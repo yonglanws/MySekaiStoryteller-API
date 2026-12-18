@@ -15,6 +15,7 @@ import {
 } from '../personas'
 import { type CatalogView } from '../prompt'
 import { normalizeDialogueLineBreaks } from '../validate'
+import { sanitizeMusicNotes } from '../ttsText'
 import {
   castBlock,
   cleanText,
@@ -266,7 +267,7 @@ export function normalizeDialogue(
   ): void => {
     const rawContent = str(content)
     const hasRequiredQuote = requiredQuotes.some((quote) => rawContent.includes(quote))
-    const text = cleanText(rawContent, hasRequiredQuote)
+    const text = sanitizeMusicNotes(cleanText(rawContent, hasRequiredQuote), member.name)
     if (!text) return
     const emotionValue = str(rawEmotion).trim()
     const emotion =
@@ -629,6 +630,7 @@ ${lineBlocks}
 ## 改写要求
 - 仅输出 \`replacements\` 数组，每项含 \`id\` 与改写后的 \`content\`。
 - 去掉 AI 心理咨询套话、动作旁白与说教总结，改用具体细节、停顿（……、——）或侧面回应表达。
+- 省略号只留给真正的欲言又止：若问题是省略号过载，必须把普通陈述句里的「……」删掉或改成句号/逗号，把含省略号句占比压到 40% 以下。
 - 保持该说话者的语感（口头禅、句尾习惯、称呼方式）；不要把所有人都改成同一种温和口吻。
 - 若问题写着「用户明确要求」或「官方钩子」，就把缺失的人/物/事自然带进这一句（用具体名词，不要另起一段解释）。
 - 若问题是结尾说教，就用开场意象或日常小约定轻巧回扣，不作总结陈词。
@@ -702,7 +704,7 @@ ${linesBlock}
 2. 核对称呼是否严格符合「角色两两称呼表」，不得把姓氏/网名/正式称呼混用。
 3. 将直白说教或平淡应付的台词改写为更有潜台词、动作留白或真实记忆呼应的对白（禁止夹带括号动作描写；每行 <=30 字宽、最多 3 行）。
 4. 贴合用户原始需求：每个情节点都要真的演出来（不是被角色一句话复述），顺序与因果不走样，风格基调贯穿到底，用户给出的台词原样出现；用户点名的扮演/剧中剧分配（含黑衣人、旁白等小角色）必须由角色亲口说出来；前情只作背景/暗示，不按顺序演成后续情节；知识边界/秘密必须靠回避、改口、转移话题或沉默演出来，不能由角色直白说破，也不能让不知情角色表现得像已知；用户指定称呼严格照用；走样处按用户的版本改回。
-5. 台词只留说出口的话：内心独白不能留在 content 里（会被语音念出来）——改成说出口的话，或改成纯「……」的无声反应并把心理写进该行的 \`inner\`。省略号只留给真正的停顿，Linter 点名「以省略号开头」的句子去掉开头的「……」，改回这个角色平时的语气。
+5. 台词只留说出口的话：内心独白不能留在 content 里（会被语音念出来）——改成说出口的话，或改成纯「……」的无声反应并把心理写进该行的 \`inner\`。省略号只留给真正的停顿，Linter 点名「以省略号开头」的句子去掉开头的「……」，改回这个角色平时的语气；全场含省略号句超过 40% 时把普通陈述句的省略号删掉/改句号，切实压低比例。
 6. 多行台词的换行统一使用 \`\\n\`，严禁用 \`/\` 或 \` / \` 表示换行。
 7. 去掉 AI 升华腔：「不是A，是B」式解释句（「不是想占有，是怕失去」「那不是你的错，只是……」）全片至多 1 次，多出来的改成具体细节、举例或答非所问；也不要让人物替观众解说气氛或主题。
 8. 场景质感与私人小习惯有没有真的长进台词里；重要情绪是不是一步到位（应该先掩饰、再漏出一半、最后才承认或爆发），有没有「话到嘴边又咽回去」的拍子。
@@ -730,8 +732,12 @@ export function applyDialoguePolish(
     if (!isRecord(item)) continue
     const id = str(item.id ?? item.lineId).trim()
     if (!id || !allowedIds.has(id)) continue
-    const content = normalizePjskTerminology(
-      normalizeDialogueLineBreaks(str(item.content ?? item.text ?? item.line)).trim()
+    const speaker = dialogue.lines.find((line) => line.id === id)?.speaker ?? ''
+    const content = sanitizeMusicNotes(
+      normalizePjskTerminology(
+        normalizeDialogueLineBreaks(str(item.content ?? item.text ?? item.line)).trim()
+      ),
+      speaker
     )
     if (!content) continue
     // 润色可以顺带补潜台词；没有给 inner 时保留原有的

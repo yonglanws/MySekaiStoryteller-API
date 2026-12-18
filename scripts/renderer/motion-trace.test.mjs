@@ -182,7 +182,8 @@ test('AdvancedModel records request/loaded/started/interrupted with clip duratio
   events = Array.from(motionTrace.snapshot())
   const interrupted = events.find((event) => event.event === 'interrupted')
   assert.ok(interrupted, JSON.stringify(events))
-  assert.equal(interrupted.name, 'w-normal-nod01')
+  assert.equal(interrupted.name, 'w-cute-smile01', 'name = 新动作')
+  assert.equal(interrupted.previous, 'w-normal-nod01', 'previous = 被打断的旧动作')
   assert.ok(interrupted.playedMs >= 0)
   assert.equal(interrupted.clipDurationMs, 2600)
 
@@ -195,4 +196,94 @@ test('AdvancedModel records request/loaded/started/interrupted with clip duratio
   assert.equal(started[1].snippetIndex, 42, '显式 index 覆盖异步上下文，后台 cue 也能正确归因')
   assert.equal(interrupted.snippetIndex, 42)
   assert.equal(body.stopCalls, 0, '整个切换过程都没有清空旧动作')
+})
+
+test('AdvancedModel excludes standing-pose replacement and finished clips from interrupted events', async () => {
+  const f = fixture()
+  const { default: AdvancedModel } = f.load('model/AdvancedModel.ts')
+  const { motionTrace } = f.load('managers/video-export/MotionTraceCollector.ts')
+  motionTrace.reset()
+
+  const body = makeBodyManager()
+  const facial = makeBodyManager()
+  const model = Object.create(AdvancedModel.prototype)
+  model._metadata = { id: 8 }
+  model.destroyed = false
+  model.actionController = new AbortController()
+  model.channelGeneration = [0, 0]
+  model.bodyChainArmed = false
+  model.bodyChainGeneration = -1
+  model.bodyChainTimer = null
+  model.recentBodyMotions = []
+  model.bodyIgnoredParamIds = []
+  model.currentBodyMotion = null
+  model.currentBodyStartedAt = 0
+  model.currentBodyClipDurationMs = 0
+  model.currentBodyIsStandingPose = false
+  model.bodyFinishReported = true
+  model.channelFadeSeconds = [0.5, 0.25]
+  model.facialForceNext = false
+  model.firstBodyCue = true
+  model.defaultMotionName = null
+  model.blinkState = { status: 'ready', doSleep: false, opening: 1 }
+  model.internalModel = {
+    parallelMotionManager: [body, facial],
+    motionManager: {
+      definitions: {
+        'w-normal-nod01': [{}],
+        'w-cute-smile01': [{}],
+        'w-normal-glad01': [{}]
+      },
+      motionGroups: {
+        'w-normal-nod01': [{ getDuration: () => 2.6, name: 'w-normal-nod01' }],
+        'w-cute-smile01': [{ getDuration: () => 2.6, name: 'w-cute-smile01' }],
+        'w-normal-glad01': [{ getDuration: () => 2.6, name: 'w-normal-glad01' }]
+      },
+      async loadMotion(name) {
+        return {
+          getDuration: () => 2.6,
+          name
+        }
+      }
+    }
+  }
+  model.logger = { info() {}, warn() {}, error() {}, debug() {} }
+
+  await model.startStandingPose(false, 1)
+  let events = Array.from(motionTrace.snapshot())
+  assert.equal(events.filter((event) => event.event === 'started').length, 1)
+  assert.equal(model.currentBodyMotion, 'w-normal-nod01')
+
+  // LayoutAppear 静态站姿被第一句动作替换：不算真实动作被腰斩。
+  body.playing = true
+  body.finished = false
+  await model.startCharacterChannel(0, 'w-cute-smile01', [], undefined, undefined, true, 2)
+  events = Array.from(motionTrace.snapshot())
+  assert.equal(
+    events.filter((event) => event.event === 'interrupted').length,
+    0,
+    'standing pose replacement must not record interrupted'
+  )
+
+  // 已播满 clipDurationMs 的正常换动作：也不算腰斩。
+  model.currentBodyStartedAt = Date.now() - 3000
+  model.currentBodyClipDurationMs = 2600
+  await model.startCharacterChannel(0, 'w-normal-glad01', [], undefined, undefined, true, 3)
+  events = Array.from(motionTrace.snapshot())
+  assert.equal(
+    events.filter((event) => event.event === 'interrupted').length,
+    0,
+    'completed clip replacement must not record interrupted'
+  )
+
+  // 真正中途打断仍要记录，并带正确的 previous。
+  model.currentBodyStartedAt = Date.now() - 300
+  model.currentBodyClipDurationMs = 2600
+  await model.startCharacterChannel(0, 'w-normal-nod01', [], undefined, undefined, true, 4)
+  events = Array.from(motionTrace.snapshot())
+  const interrupted = events.filter((event) => event.event === 'interrupted')
+  assert.equal(interrupted.length, 1)
+  assert.equal(interrupted[0].name, 'w-normal-nod01')
+  assert.equal(interrupted[0].previous, 'w-normal-glad01')
+  assert.ok(interrupted[0].playedMs >= 250)
 })

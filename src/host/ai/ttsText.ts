@@ -21,13 +21,39 @@ export function hasZeroWidthChars(text: string): boolean {
   return /[\u200B\u200C\u2060\uFEFF]/u.test(String(text ?? ''))
 }
 
+const MUSIC_NOTE_CHARS_RE = /[♪♫♬♩]/gu
+const MUSIC_SINGING_CONTEXT_RE =
+  /歌|唄|歌う|歌って|歌い|唱|ハミング|口ずさ|メロディ|リズム|カラオケ|sing|歌唱|哼唱|唱吧/i
+const MUSIC_NOTE_BANNED_SPEAKER_RE = /^(?:宵崎)?奏$|^东云慎英$|^慎英$/
+
+/**
+ * 清洗台词/ttsText 中的非法音乐符号 ♪/♫/♬/♩：
+ * - 奏 / 东云慎英等人设禁用音符的角色直接剥离；
+ * - 其它角色仅在歌唱语义（歌う/唱/哼唱/卡拉OK 等）下转成 Irodori 安全白名单里的 🎵，否则剥离。
+ */
+export function sanitizeMusicNotes(text: string, speaker = ''): string {
+  const value = String(text ?? '')
+  if (!MUSIC_NOTE_CHARS_RE.test(value)) return value
+  MUSIC_NOTE_CHARS_RE.lastIndex = 0
+  const banned = MUSIC_NOTE_BANNED_SPEAKER_RE.test(speaker.trim())
+  const singing = !banned && MUSIC_SINGING_CONTEXT_RE.test(value)
+  const replacement = singing ? '🎵' : ''
+  let cleaned = value.replace(/[♪♫♬♩]+/gu, replacement)
+  cleaned = cleaned.replace(/(🎵[\s]*){2,}/gu, '🎵').replace(/[ \t]{2,}/g, ' ').trim()
+  return cleaned
+}
+
 /**
  * 清洗发往 IrodoriTTS 的日文台词：
  * 1. 剥离零宽字符（\u200b、\ufeff 等，保留 \u200D 以兼容组合 Emoji）；
- * 2. 保留 Irodori 情绪表达 Emoji 并按安全白名单与单句预算（<=2）裁剪。
+ * 2. 剥离/规范化不在 Irodori 安全白名单里的 ♪ 音符；
+ * 3. 保留 Irodori 情绪表达 Emoji 并按安全白名单与单句预算（<=2）裁剪。
  */
-export function cleanTtsText(text: string): string {
-  return enforceIrodoriEmojiBudget(stripZeroWidthChars(text), 2)
+export function cleanTtsText(text: string, speaker = ''): string {
+  return enforceIrodoriEmojiBudget(
+    stripZeroWidthChars(sanitizeMusicNotes(text, speaker)),
+    2
+  )
 }
 
 /**
@@ -164,15 +190,18 @@ export async function ensureJapaneseTtsText(
   const retries = Math.max(0, Math.floor(options.retries ?? 2))
   let translated = 0
 
-  // 预先清洗已有 Talk 的 content 与 ttsText 中的零宽字符（保留 Irodori Emoji）
+  // 预先清洗已有 Talk 的 content 与 ttsText 中的零宽字符（保留 Irodori Emoji）与非法 ♪ 音符
   for (const snippet of story.snippets) {
     if (snippet.type !== 'Talk') continue
-    const data = snippet.data as { content?: string; ttsText?: string }
-    if (typeof data.content === 'string' && hasZeroWidthChars(data.content)) {
-      data.content = stripZeroWidthChars(data.content)
+    const data = snippet.data as { content?: string; ttsText?: string; speaker?: string }
+    const speaker = typeof data.speaker === 'string' ? data.speaker : ''
+    if (typeof data.content === 'string') {
+      const next = sanitizeMusicNotes(stripZeroWidthChars(data.content), speaker)
+      if (next !== data.content) data.content = next
     }
-    if (typeof data.ttsText === 'string' && data.ttsText && hasZeroWidthChars(data.ttsText)) {
-      data.ttsText = stripZeroWidthChars(data.ttsText)
+    if (typeof data.ttsText === 'string' && data.ttsText) {
+      const next = sanitizeMusicNotes(stripZeroWidthChars(data.ttsText), speaker)
+      if (next !== data.ttsText) data.ttsText = next
     }
   }
 
@@ -215,7 +244,10 @@ export async function ensureJapaneseTtsText(
         }
         for (let index = 0; index < chunk.length; index++) {
           const rawValue = output[index]
-          const value = typeof rawValue === 'string' ? cleanTtsText(rawValue) : ''
+          const value =
+            typeof rawValue === 'string'
+              ? cleanTtsText(rawValue, chunk[index].speaker ?? '')
+              : ''
           if (!value || !isJapaneseText(value)) {
             logger.warn(`[TTS] snippets[${chunk[index].snippetIndex}] 翻译结果不是日文，已忽略`)
             continue
@@ -267,6 +299,7 @@ const countSpokenChars = (text: string): number => text.replace(SPOKEN_STRIP_RE,
 interface TalkSignalProfile {
   snippetIndex: number
   data: Record<string, unknown>
+  speaker: string
   content: string
   ttsText: string
   emotion: string
@@ -325,8 +358,14 @@ function buildTalkSignalProfile(
   snippetIndex: number,
   data: Record<string, unknown>
 ): TalkSignalProfile {
-  const content = typeof data.content === 'string' ? data.content.trim() : ''
-  const ttsText = typeof data.ttsText === 'string' ? stripZeroWidthChars(data.ttsText).trim() : ''
+  const speaker = typeof data.speaker === 'string' ? data.speaker.trim() : ''
+  const rawContent = typeof data.content === 'string' ? data.content.trim() : ''
+  const rawTtsText =
+    typeof data.ttsText === 'string' ? stripZeroWidthChars(data.ttsText).trim() : ''
+  const content = sanitizeMusicNotes(rawContent, speaker)
+  const ttsText = sanitizeMusicNotes(rawTtsText, speaker)
+  if (typeof data.content === 'string' && content !== data.content) data.content = content
+  if (typeof data.ttsText === 'string' && ttsText !== data.ttsText) data.ttsText = ttsText
   const emotion = typeof data.emotion === 'string' ? data.emotion.trim() : ''
   const { facials, motions } = extractSpeakerSignals(data)
   const facialJoined = facials.join(' ').toLowerCase()
@@ -379,6 +418,7 @@ function buildTalkSignalProfile(
   return {
     snippetIndex,
     data,
+    speaker,
     content,
     ttsText,
     emotion,

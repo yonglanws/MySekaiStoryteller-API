@@ -499,7 +499,12 @@ export default class VideoExportManager {
     ttsResults: Map<number, { durationMs: number; characterName: string; text: string }>,
     mode: string,
     options: VideoExportOptions,
-    ttsEnabled: boolean
+    ttsEnabled: boolean,
+    ttsOutcomes?: ReadonlyMap<
+      number,
+      { status?: 'ok' | 'unconfigured_voice' | 'non_verbal_skip' | 'error'; error?: string }
+    >,
+    configuredVoices?: ReadonlyArray<string>
   ): ExportResult {
     const story = this.app.storyManager?.storyData
     const diagnostics: ExportDiagnostics = buildExportDiagnostics({
@@ -532,6 +537,12 @@ export default class VideoExportManager {
       },
       provider: this.app.ttsManager?.getConfig().provider,
       ttsEnabled,
+      ...(ttsOutcomes ? { ttsOutcomes } : {}),
+      ...(configuredVoices
+        ? { configuredVoices }
+        : this.app.ttsManager?.getConfiguredCharacterNames
+          ? { configuredVoices: this.app.ttsManager.getConfiguredCharacterNames() }
+          : {}),
       storyCounts: story ? { models: story.models.length, images: story.images.length } : undefined,
       // 诊断沿用毫秒口径；内部计划用帧数（分段 frames_for 相加）。
       motionSettleMs: new Map(
@@ -2343,6 +2354,22 @@ export default class VideoExportManager {
           frameCount: finalFrameCount,
           timings
         }
+        const prepTtsOutcomes = new Map<
+          number,
+          { status?: 'ok' | 'unconfigured_voice' | 'non_verbal_skip' | 'error'; error?: string }
+        >()
+        if (ttsEnabled) {
+          for (let idx = 0; idx < snippets.length; idx++) {
+            if (snippets[idx].type !== 'Talk') continue
+            const outcome = concurrentPipeline.getTTSResult?.(idx)
+            if (outcome) {
+              prepTtsOutcomes.set(idx, {
+                ...(outcome.status ? { status: outcome.status } : {}),
+                ...(outcome.error ? { error: outcome.error } : {})
+              })
+            }
+          }
+        }
         this.attachDiagnostics(
           prepResult,
           snippets,
@@ -2351,7 +2378,8 @@ export default class VideoExportManager {
           ttsAudioResults,
           'fast',
           options,
-          ttsEnabled
+          ttsEnabled,
+          prepTtsOutcomes
         )
         prepResult.prepared = {
           totalFrames: finalFrameCount,
@@ -2517,6 +2545,22 @@ export default class VideoExportManager {
           `avgPumpFps=${pumpMs > 0 ? (frameIndex / (pumpMs / 1000)).toFixed(1) : '0'}`
       )
       this.logger.info('Fast export completed', result)
+      const fastTtsOutcomes = new Map<
+        number,
+        { status?: 'ok' | 'unconfigured_voice' | 'non_verbal_skip' | 'error'; error?: string }
+      >()
+      if (ttsEnabled) {
+        for (let idx = 0; idx < snippets.length; idx++) {
+          if (snippets[idx].type !== 'Talk') continue
+          const outcome = concurrentPipeline.getTTSResult?.(idx)
+          if (outcome) {
+            fastTtsOutcomes.set(idx, {
+              ...(outcome.status ? { status: outcome.status } : {}),
+              ...(outcome.error ? { error: outcome.error } : {})
+            })
+          }
+        }
+      }
       this.attachDiagnostics(
         result,
         snippets,
@@ -2525,7 +2569,8 @@ export default class VideoExportManager {
         ttsAudioResults,
         'fast',
         options,
-        ttsEnabled
+        ttsEnabled,
+        fastTtsOutcomes
       )
       return result
     } catch (error) {

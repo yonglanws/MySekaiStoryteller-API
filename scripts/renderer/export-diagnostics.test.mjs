@@ -557,3 +557,161 @@ test('punctuation-only Talk does not trigger missing Irodori ttsText or duration
     report.anomalies.join('\n')
   )
 })
+
+test('TTS diagnostics split unconfigured voices, non-verbal skips, and real Irodori failures', () => {
+  const { buildExportDiagnostics } = loadDiagnostics()
+  const snippets = [
+    {
+      type: 'Talk',
+      wait: true,
+      delay: 0,
+      data: {
+        speaker: '瑞希',
+        content: '今天也一起练吧。',
+        ttsText: '今日も一緒に練習しよう。',
+        modelId: 1
+      }
+    },
+    {
+      type: 'Talk',
+      wait: true,
+      delay: 0,
+      data: { speaker: '真冬', content: '……嗯。', ttsText: '还没有日文', modelId: 2 }
+    },
+    {
+      type: 'Talk',
+      wait: true,
+      delay: 0,
+      data: { speaker: '绘名', content: '……？', ttsText: '', modelId: 3 }
+    },
+    {
+      type: 'Talk',
+      wait: true,
+      delay: 0,
+      data: { speaker: '瑞希', content: '还没翻译。', ttsText: '还没翻译', modelId: 1 }
+    },
+    {
+      type: 'Talk',
+      wait: true,
+      delay: 0,
+      data: { speaker: '真冬', content: '……嗯。', ttsText: '……うん。', modelId: 2 }
+    }
+  ]
+  const timeline = snippets.map((_, index) => ({
+    snippetIndex: index,
+    snippetType: 'Talk',
+    startTimeMs: index * 1000,
+    durationMs: 1000,
+    endTimeMs: (index + 1) * 1000,
+    ttsDurationMs: index === 0 ? 2000 : 0,
+    hasTTS: index === 0,
+    durationSource: index === 0 ? 'tts_audio' : 'content_estimation'
+  }))
+  const report = buildExportDiagnostics({
+    snippets,
+    timeline,
+    timestamps: {
+      getRenderStartWallMs: () => 1000,
+      getSnippetTimestamp: (index) => ({
+        snippetIndex: index,
+        snippetType: 'Talk',
+        wallStartMs: 1000 + index * 1000,
+        wallEndMs: 1000 + (index + 1) * 1000,
+        wallDurationMs: 1000
+      })
+    },
+    ttsResults: new Map([
+      [0, { durationMs: 2000, characterName: '瑞希', text: '今日も一緒に練習しよう。' }]
+    ]),
+    ttsOutcomes: new Map([
+      [1, { status: 'unconfigured_voice' }],
+      [2, { status: 'non_verbal_skip' }],
+      [3, { status: 'error', error: 'HTTP 500' }]
+    ]),
+    configuredVoices: ['瑞希', '绘名'],
+    motion: [],
+    logs: [],
+    exportMeta: {
+      mode: 'fast',
+      width: 1280,
+      height: 720,
+      fps: 30,
+      frameCount: 30,
+      durationMs: 5000
+    },
+    provider: 'irodori',
+    storyCounts: { models: 3, images: 1 }
+  })
+  assert.deepEqual(
+    Array.from(report.tts, (line) => line.status),
+    ['ok', 'unconfigured_voice', 'skipped_non_verbal', 'error', 'unconfigured_voice']
+  )
+  assert.equal(report.tts[3].error, 'HTTP 500')
+  assert.equal(report.summary.ttsOkLines, 1)
+  assert.equal(report.summary.ttsUnconfiguredVoiceLines, 2)
+  assert.equal(report.summary.ttsSkippedNonVerbalLines, 1)
+  assert.equal(report.summary.ttsFailedLines, 1)
+  for (const index of [1, 2, 4]) {
+    assert.equal(
+      report.anomalies.some((line) => line.includes(`snippets[${index}]`) && /TTS 时长|日文 ttsText/.test(line)),
+      false,
+      `snippets[${index}] must not trigger false Irodori anomalies:\n${report.anomalies.join('\n')}`
+    )
+  }
+  assert.ok(
+    report.anomalies.some(
+      (line) => line.includes('snippets[3]') && line.includes('Irodori 合成可能失败')
+    ),
+    report.anomalies.join('\n')
+  )
+})
+
+test('motion interrupt stats exclude standing poses and finished clips, and name the previous motion', () => {
+  const { buildExportDiagnostics } = loadDiagnostics()
+  const data = input()
+  data.motion = [
+    {
+      seq: 0,
+      at: 1000,
+      modelId: 1,
+      channel: 0,
+      name: 'w-normal-glad01',
+      previous: 'w-normal-default01',
+      event: 'interrupted',
+      snippetIndex: 2,
+      playedMs: 200,
+      clipDurationMs: 2600,
+      standingPose: true
+    },
+    {
+      seq: 1,
+      at: 1001,
+      modelId: 1,
+      channel: 0,
+      name: 'w-normal-glad01',
+      previous: 'w-normal-nod01',
+      event: 'interrupted',
+      snippetIndex: 2,
+      playedMs: 3000,
+      clipDurationMs: 2600
+    },
+    {
+      seq: 2,
+      at: 1002,
+      modelId: 1,
+      channel: 0,
+      name: 'w-normal-glad01',
+      previous: 'w-normal-nod01',
+      event: 'interrupted',
+      snippetIndex: 2,
+      playedMs: 250,
+      clipDurationMs: 2600
+    }
+  ]
+  const report = buildExportDiagnostics(data)
+  assert.equal(report.summary.motionInterrupts, 1)
+  const shortInterrupts = report.anomalies.filter((line) => line.includes('就被打断'))
+  assert.equal(shortInterrupts.length, 1, report.anomalies.join('\n'))
+  assert.match(shortInterrupts[0], /动作 w-normal-nod01 播放 250ms 就被打断/)
+  assert.equal(shortInterrupts[0].includes('w-normal-glad01'), false)
+})

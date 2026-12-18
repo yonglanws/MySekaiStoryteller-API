@@ -1,6 +1,12 @@
 import { actingPersonaPrompt, inferUnitFromText, normalizePjskTerminology } from '../personas'
 import type { CatalogView } from '../prompt'
-import { normalizeDialogueLineBreaks } from '../validate'
+import {
+  mergeWaitDelayIntoData,
+  normalizeDialogueLineBreaks,
+  normalizeSnippetDelaySeconds,
+  normalizeWaitDurationMs,
+  WAIT_MAX_DURATION_MS
+} from '../validate'
 import {
   formatDialogueLineForPrompt,
   formatPairwiseAddressBlock,
@@ -163,7 +169,8 @@ export function buildDirectorReviewPrompt(
       '4. 舞台节奏（Wait 呼吸留白、独立 Motion 静默反应、原地单双人焦点淡入淡出切镜；日常/谈心保持 CameraZoom 与 CharacterShake 克制不滥用）',
       '5. 表情与动作自然度（重点排查：非打招呼/告别时误用 greeting/shakehand 大挥手、双人同时大挥手或同步大动作撞拍、生气时误用 blushed/fidget/armescape、疲惫/回房时误用 face_smile/plan、非哭泣拌嘴误用 face_cry；避免机械循环，也不要无故频繁乱动）',
       '6. 用户原始要求贴合度（情节点顺序、前情只作暗示不演成后续、知识边界/秘密没有被直白说破、不知情角色没有表现得像已知、称呼严格正确）',
-      '插入 ChangeBgm 时，停曲必须写 {"file":"","stop":true,"fadeMs":600}；严禁把 STOP 当文件名写进 file，也不要给日常场景硬加镜头推拉。',
+      '插入 ChangeBgm 时，停曲必须写 {"file":"","stop":true,"fadeMs":600}；严禁把 STOP 当文件名写进 file，也不要给日常场景硬加镜头推拉。停曲只用于不超过 2 句对白的短暂高潮静默，之后必须用 ChangeBgm 接回曲目。',
+      '插入或修改 Wait 时只写 data.duration（毫秒，最长 8000），snippet.delay 必须为 0；其它片段的 delay 单位为秒（<=10），严禁把毫秒数填进 delay。',
       '若发现具体薄弱处，请在 operations 中输出精准局部修补（最多 12 条）；若成稿已经精良，operations 可为空数组。严禁编造不在清单中的动作/表情/音效，严禁输出 markdown。',
       '若通过 update_talk 修改台词正文，多行换行统一使用 \\n，严禁用 / 或 " / " 表示换行。'
     ].join('\n'),
@@ -312,9 +319,12 @@ export function applyDirectorReviewPatches<T extends { snippets: Array<Record<st
 
   // 终审模型有时把停曲写成 ChangeBgm(file:"STOP")；插入前统一改成官方的 file:"" + stop:true，
   // 否则会被后续校验当成无效文件名丢弃，停曲指令直接消失。
+  // 同时拦截两类 delay 单位误写：Wait 的 snippet.delay 按秒计（500/600/700 会把停顿放大到
+  // 500~700 秒），以及非 Wait 片段把毫秒写进 delay；统一归一化到安全范围。
   const normalizeInsertedSnippet = (snippet: Record<string, unknown>): Record<string, unknown> => {
     const cloned = structuredClone(snippet)
-    if (str(cloned.type) === 'ChangeBgm' && isRecord(cloned.data)) {
+    const type = str(cloned.type)
+    if (type === 'ChangeBgm' && isRecord(cloned.data)) {
       const data = cloned.data
       const file = str(data.file).trim()
       if (
@@ -325,6 +335,19 @@ export function applyDirectorReviewPatches<T extends { snippets: Array<Record<st
         data.file = ''
         data.stop = true
       }
+    }
+    const rawDelay = num(cloned.delay, 0)
+    if (type === 'Wait') {
+      if (!isRecord(cloned.data)) cloned.data = {}
+      const data = cloned.data as Record<string, unknown>
+      const rawDuration = num(data.duration, 0)
+      if (rawDuration > 0) data.duration = normalizeWaitDurationMs(rawDuration)
+      if (rawDelay > 0) {
+        mergeWaitDelayIntoData(data, rawDelay, WAIT_MAX_DURATION_MS)
+      }
+      cloned.delay = 0
+    } else {
+      cloned.delay = normalizeSnippetDelaySeconds(rawDelay, 10)
     }
     return cloned
   }
@@ -349,14 +372,45 @@ export function applyDirectorReviewPatches<T extends { snippets: Array<Record<st
     if (op.op === 'insert_before' || op.op === 'insert_after') {
       if (!op.snippet || !safeInsertTypes.has(str(op.snippet.type))) continue
       const insertAt = op.op === 'insert_before' ? idx : idx + 1
-      snippets.splice(insertAt, 0, normalizeInsertedSnippet(op.snippet))
+      const inserted = normalizeInsertedSnippet(op.snippet)
+      // 禁止在带 delay 的 Motion 之后插入同 modelId 的 wait:false (Now) 并发 Motion：
+      // 后者会立即开播、250ms 后被延迟完成的旧 Motion 反向覆盖。改为顺序等待并留出间隔。
+      if (str(inserted.type) === 'Motion' && isRecord(inserted.data)) {
+        const insertedModelId = num(inserted.data.modelId, -1)
+        const isNow = inserted.wait === false || inserted.progressBehavior === 'Now'
+        if (isNow) {
+          const neighbor = snippets[insertAt - 1]
+          const neighborDelay = neighbor ? num(neighbor.delay, 0) : 0
+          if (
+            neighbor &&
+            str(neighbor.type) === 'Motion' &&
+            isRecord(neighbor.data) &&
+            num(neighbor.data.modelId, -1) === insertedModelId &&
+            neighborDelay > 0
+          ) {
+            inserted.wait = true
+            inserted.progressBehavior = 'WaitFinished'
+            inserted.delay = Math.max(num(inserted.delay, 0), 0.8)
+          }
+        }
+      }
+      snippets.splice(insertAt, 0, inserted)
       appliedCount += 1
       continue
     }
 
     const d = isRecord(target.data) ? target.data : {}
-    if (typeof op.delay === 'number' && Number.isFinite(op.delay) && op.delay >= 0) {
-      target.delay = op.delay
+    if (str(target.type) === 'Wait') {
+      // Wait 永远不允许正数 snippet.delay：已有的与本次 patch 写的都合并进 data.duration
+      if (num(target.delay, 0) > 0) {
+        mergeWaitDelayIntoData(d, num(target.delay, 0), WAIT_MAX_DURATION_MS)
+      }
+      target.delay = 0
+      if (typeof op.delay === 'number' && Number.isFinite(op.delay) && op.delay > 0) {
+        mergeWaitDelayIntoData(d, op.delay, WAIT_MAX_DURATION_MS)
+      }
+    } else if (typeof op.delay === 'number' && Number.isFinite(op.delay) && op.delay >= 0) {
+      target.delay = normalizeSnippetDelaySeconds(op.delay, 10)
     }
     if (op.op === 'update_talk' && str(target.type) === 'Talk') {
       if (typeof op.content === 'string' && op.content.trim()) {

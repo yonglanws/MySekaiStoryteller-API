@@ -1,4 +1,4 @@
-import { Application, Assets, Container, Sprite, Texture } from 'pixi.js'
+import { Application, Assets, ColorMatrixFilter, Container, Filter, Sprite, Texture } from 'pixi.js'
 import { UI_GAUSSIAN_BLUR_DEFAULT_DISTANCE, UIGaussianBlurFilter } from '../effects/OfficialFilters'
 import AnimationManager from '../managers/AnimationManager'
 import { backgroundStageRect } from '../../../common/official/backgroundStage'
@@ -10,6 +10,9 @@ export default class BackgroundLayer extends BaseLayer {
   private readonly blurFilter = new UIGaussianBlurFilter(UI_GAUSSIAN_BLUR_DEFAULT_DISTANCE)
   private blurGeneration = 0
   private changeGeneration = 0
+  private blurActive = false
+  private ambientFilter: ColorMatrixFilter | null = null
+  private ambientMode: 'normal' | 'evening' | 'night' = 'normal'
 
   constructor(app: Application) {
     super(app, -1)
@@ -31,6 +34,45 @@ export default class BackgroundLayer extends BaseLayer {
     return this.layerContainer
   }
 
+  /** 同步叠加背景滤镜（环境色 + 背景模糊），互不覆盖。 */
+  private applyLayerFilters(): void {
+    const filters: Filter[] = []
+    if (this.ambientFilter) filters.push(this.ambientFilter)
+    if (this.blurActive) filters.push(this.blurFilter)
+    this.layerContainer.filters = filters.length > 0 ? filters : null
+  }
+
+  /**
+   * 官方 AmbientColor 的背景联动：与人物层同步压暗/调色，避免出现人物压暗而背景高亮的撕裂。
+   * 白天默认观感不变；与既有 BackgroundBlur 滤镜叠加而不是互相覆盖。
+   */
+  public setAmbientColor(mode: 'normal' | 'evening' | 'night'): void {
+    this.ambientMode = mode
+    if (mode === 'normal') {
+      this.ambientFilter = null
+      this.applyLayerFilters()
+      return
+    }
+    const filter = this.ambientFilter ?? new ColorMatrixFilter()
+    const res = this.app?.renderer?.resolution
+    if (typeof res === 'number' && res > 0) {
+      filter.resolution = res
+    }
+    if (this.app?.screen) {
+      this.layerContainer.filterArea = this.app.screen
+    }
+    const [r, g, b] = mode === 'evening' ? [0.9, 0.8, 0.66] : [0.62, 0.68, 0.82]
+    filter.matrix = [r, 0, 0, 0, 0, 0, g, 0, 0, 0, 0, 0, b, 0, 0, 0, 0, 0, 1, 0]
+    this.ambientFilter = filter
+    this.applyLayerFilters()
+  }
+
+  public resetAmbientColor(): void {
+    if (this.ambientMode !== 'normal' || this.ambientFilter !== null) {
+      this.setAmbientColor('normal')
+    }
+  }
+
   public setBlur(enabled: boolean): void {
     void this.setBackgroundBlur(enabled, 1, 0)
   }
@@ -47,11 +89,9 @@ export default class BackgroundLayer extends BaseLayer {
         ? this.blurFilter.samplingDistance
         : 0
 
-    if (
-      active &&
-      (!this.layerContainer.filters || !this.layerContainer.filters.includes(this.blurFilter))
-    ) {
-      this.layerContainer.filters = [this.blurFilter]
+    if (active) {
+      this.blurActive = true
+      this.applyLayerFilters()
     }
 
     if (durationMs > 0) {
@@ -65,7 +105,8 @@ export default class BackgroundLayer extends BaseLayer {
     if (generation !== this.blurGeneration) return
     this.blurFilter.samplingDistance = targetDistance
     if (!active) {
-      this.layerContainer.filters = null
+      this.blurActive = false
+      this.applyLayerFilters()
     }
   }
 
@@ -235,6 +276,9 @@ export default class BackgroundLayer extends BaseLayer {
     this.blurGeneration++
     this.changeGeneration++
     this.layerContainer.filters = null
+    this.blurActive = false
+    this.ambientFilter?.destroy()
+    this.ambientFilter = null
     this.blurFilter.destroy()
   }
 }

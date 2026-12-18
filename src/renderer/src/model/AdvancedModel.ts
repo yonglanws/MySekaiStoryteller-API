@@ -232,6 +232,7 @@ export default class AdvancedModel extends Live2DModel {
   private currentFacialName: string | null = null
   private currentBodyStartedAt = 0
   private currentBodyClipDurationMs = 0
+  private currentBodyIsStandingPose = false
   private bodyFinishReported = true
 
   /** Aborted when this model is destroyed; suitable for a snippet action scope. */
@@ -1313,6 +1314,7 @@ export default class AdvancedModel extends Live2DModel {
         ? this.elapsedTime
         : null
     this.currentBodyStartedAt = now
+    this.currentBodyIsStandingPose = false
     this.deltaTime = 0
     // 同一 worker 连续导出时，眨眼/呼吸相位必须回到按模型 id 派生的确定性起点：
     // 同一 id 每次导出一致，不同角色彼此独立，不再全体同步眨眼/呼吸。
@@ -1853,7 +1855,8 @@ export default class AdvancedModel extends Live2DModel {
         includeMouthOpen: true,
         includeNonEyeOpenFacial: true
       }),
-      traceSnippetIndex
+      traceSnippetIndex,
+      { standingPose: true }
     )
   }
 
@@ -2048,7 +2051,7 @@ export default class AdvancedModel extends Live2DModel {
     canApply?: () => boolean,
     chainAfter = false,
     traceSnippetIndex?: number,
-    channelOptions?: { bodyForce?: boolean; facialForce?: boolean }
+    channelOptions?: { bodyForce?: boolean; facialForce?: boolean; standingPose?: boolean }
   ): Promise<void> {
     const generation = ++this.channelGeneration[channel]
     if (channel === 0) {
@@ -2171,17 +2174,28 @@ export default class AdvancedModel extends Live2DModel {
           !manager.isFinished()
         ) {
           if (loadedAt < this.currentBodyStartedAt) this.currentBodyStartedAt = loadedAt
-          motionTrace.record({
-            at: loadedAt,
-            modelId: this.metadata.id,
-            snippetIndex: traceSnippetIndex,
-            channel: 0,
-            name: this.currentBodyMotion,
-            event: 'interrupted',
-            playedMs: Math.max(0, loadedAt - this.currentBodyStartedAt),
-            clipDurationMs: this.currentBodyClipDurationMs,
-            previous: name
-          })
+          const playedMs = Math.max(0, loadedAt - this.currentBodyStartedAt)
+          const previousMotion = this.currentBodyMotion
+          const previousClipMs = this.currentBodyClipDurationMs
+          // 只有真实中途腰斩才记 interrupted：
+          // - LayoutAppear 静态兜底站姿（startStandingPose）不算表演动作被打断；
+          // - 已播完 clipDurationMs 的正常换动作不算腰斩。
+          const previousIsStandingPose = this.currentBodyIsStandingPose === true
+          const previousAlreadyFinished = previousClipMs > 0 && playedMs >= previousClipMs
+          if (!previousIsStandingPose && !previousAlreadyFinished) {
+            motionTrace.record({
+              at: loadedAt,
+              modelId: this.metadata.id,
+              snippetIndex: traceSnippetIndex,
+              channel: 0,
+              // name = 新动作，previous = 被打断的旧动作
+              name,
+              event: 'interrupted',
+              playedMs,
+              clipDurationMs: previousClipMs,
+              previous: previousMotion
+            })
+          }
         }
         // 官方 `ChangeMotionCore` 结尾无条件 `Sleep()`：任何身体动作切换都停住自动眨眼，
         // 只有非循环 clip 越过结尾时 `OnFinishMotion` 才 `WakeUp()`。
@@ -2252,6 +2266,7 @@ export default class AdvancedModel extends Live2DModel {
           this.currentBodySnippetIndex = traceSnippetIndex ?? -1
           this.currentBodyStartedAt = startedAt
           this.currentBodyClipDurationMs = clipDurationMs
+          this.currentBodyIsStandingPose = channelOptions?.standingPose === true
           this.bodyFinishReported = false
           this.firstBodyCue = false
           if (name !== this.defaultMotionName && this.recentBodyMotions.at(-1) !== name) {
@@ -2306,7 +2321,7 @@ export default class AdvancedModel extends Live2DModel {
     ignoreParams: boolean = false,
     extraIgnoreParamIds: string[] = [],
     traceSnippetIndex?: number,
-    options?: { bodyForce?: boolean }
+    options?: { bodyForce?: boolean; standingPose?: boolean }
   ): Promise<void> {
     const ignored = [
       ...new Set([...(ignoreParams ? this.eyeParameterIds() : []), ...extraIgnoreParamIds])
@@ -2319,7 +2334,12 @@ export default class AdvancedModel extends Live2DModel {
       undefined,
       false,
       traceSnippetIndex,
-      options?.bodyForce !== undefined ? { bodyForce: options.bodyForce } : undefined
+      options?.bodyForce !== undefined || options?.standingPose !== undefined
+        ? {
+            ...(options?.bodyForce !== undefined ? { bodyForce: options.bodyForce } : {}),
+            ...(options?.standingPose !== undefined ? { standingPose: options.standingPose } : {})
+          }
+        : undefined
     )
   }
 

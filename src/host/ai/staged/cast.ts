@@ -14,6 +14,8 @@ import {
 } from '../prompt'
 import { normalizeScenarioEffectName } from '../scenarioCues'
 import {
+  alignSceneAmbient,
+  ambientTimeHint,
   castMemberFor,
   extractPromptAddressRules,
   extractPromptStructure,
@@ -687,17 +689,30 @@ export function normalizeCastPlan(
     const scenePlaceInfo = oneLine(item.placeInfo ?? item.place, 40)
     const sceneTelop = oneLine(item.telop, 40)
     const sceneSummary = oneLine(item.summary ?? item.description, 160) || outline[index] || ''
-    const sceneBgHint = [scenePlaceInfo, sceneTelop, sceneSummary, planBgHint]
+    const rawAmbient = normalizeAmbient(item.ambient ?? item.timeOfDay)
+    const sceneBgHint = [
+      scenePlaceInfo,
+      sceneTelop,
+      ambientTimeHint(rawAmbient),
+      sceneSummary,
+      planBgHint
+    ]
       .filter(Boolean)
       .join(' ')
+    const sceneBackground =
+      backgroundLock && !isFlashback && !isSekai
+        ? backgroundLock
+        : normalizeBackground(view, item.background ?? item.image ?? defaultBg, sceneBgHint)
+    const sceneBgDetail = view.canonicalImageEntry(sceneBackground)
     scenes.push({
       id: str(item.id).trim() || `s${index + 1}`,
       summary: sceneSummary,
-      background:
-        backgroundLock && !isFlashback && !isSekai
-          ? backgroundLock
-          : normalizeBackground(view, item.background ?? item.image ?? defaultBg, sceneBgHint),
-      ambient: normalizeAmbient(item.ambient ?? item.timeOfDay),
+      background: sceneBackground,
+      ambient: alignSceneAmbient(rawAmbient, {
+        telop: sceneTelop,
+        backgroundEntry: sceneBgDetail,
+        isFlashback
+      }),
       ...(sceneTelop ? { telop: sceneTelop } : {}),
       ...(scenePlaceInfo ? { placeInfo: scenePlaceInfo } : {}),
       transitionIn,

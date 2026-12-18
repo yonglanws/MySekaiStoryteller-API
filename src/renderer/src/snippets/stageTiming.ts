@@ -156,6 +156,8 @@ export interface ExtendedBackgroundLayer {
   changeBackground?: (imageOrUrl: unknown, durationMs?: number) => Promise<void> | void
   setBlur?: (enabled: boolean) => void
   setBackgroundBlur?: (active: boolean, level?: number, durationMs?: number) => Promise<void> | void
+  setAmbientColor?: (mode: 'normal' | 'evening' | 'night') => void
+  resetAmbientColor?: () => void
 }
 
 export interface ExtendedEnvironmentLayer {

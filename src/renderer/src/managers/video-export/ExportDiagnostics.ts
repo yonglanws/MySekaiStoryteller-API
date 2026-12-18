@@ -3,7 +3,8 @@ import type { SnippetTimelineEntry } from '../TTSManager'
 import type { SnippetTimestampRecorder } from './SnippetTimestampRecorder'
 import type { MotionTraceEvent } from './MotionTraceCollector'
 import type { ExportLogRecord } from './ExportLogBus'
-import { isJapaneseSpeechText } from '../../../../common/tts/speechText'
+import { hasSpeakableSpeechText, isJapaneseSpeechText } from '../../../../common/tts/speechText'
+import { normalizeIrodoriSpeechText } from '../../../../common/tts/irodori'
 import { bakeStoryPlan } from '../../../../common/export/storyPlan'
 import {
   PLAYCORE_WARMUP_FRAMES,
@@ -13,6 +14,7 @@ import type {
   DiagnosticAction,
   DiagnosticSnippet,
   DiagnosticTtsLine,
+  DiagnosticTtsStatus,
   ExportDiagnostics
 } from '../../../../common/types/ExportDiagnostics'
 
@@ -20,6 +22,7 @@ export type {
   DiagnosticAction,
   DiagnosticSnippet,
   DiagnosticTtsLine,
+  DiagnosticTtsStatus,
   ExportDiagnostics
 } from '../../../../common/types/ExportDiagnostics'
 
@@ -37,6 +40,43 @@ export interface ExportDiagnosticsInput {
   motionSettleMs?: Map<number, number>
   /** 计划层确定性 gate：`modelId|motion` -> clip 帧数（优先于运行时 settle）。 */
   motionClipFrames?: ReadonlyMap<string, number>
+  /** 每句 TTS 结果分类（无音色 / 非语言跳过 / 真实失败），用于消除伪告警。 */
+  ttsOutcomes?: ReadonlyMap<
+    number,
+    {
+      status?: DiagnosticTtsStatus | 'ok' | 'non_verbal_skip'
+      error?: string
+    }
+  >
+  /** tts.characters 里配置了音色的角色名列表（用于判断无音色角色）。 */
+  configuredVoices?: ReadonlyArray<string>
+}
+
+const TTS_STATUS_LABELS: Record<DiagnosticTtsStatus, string> = {
+  ok: '已合成',
+  unconfigured_voice: '无配置音色（预期静默/按文案估算时长）',
+  skipped_non_verbal: '非语言/纯标点行（主动跳过）',
+  error: 'Irodori 合成失败',
+  disabled: 'TTS 未启用'
+}
+
+function speakerHasConfiguredVoice(
+  speaker: string,
+  configuredVoices: ReadonlyArray<string> | undefined
+): boolean | null {
+  if (!configuredVoices) return null
+  const name = speaker.trim()
+  if (!name) return false
+  return configuredVoices.some((configured) => {
+    const c = configured.trim()
+    if (!c) return false
+    return c === name || c.includes(name) || name.includes(c)
+  })
+}
+
+function isStandingPoseName(name: string | undefined): boolean {
+  if (!name) return false
+  return /(?:^|-)(?:default|stand)\d*$/i.test(name)
 }
 
 function snippetActions(snippet: SnippetData, durationMs: number): DiagnosticAction[] {
@@ -83,6 +123,10 @@ export function buildExportDiagnostics(input: ExportDiagnosticsInput): ExportDia
   let layoutAppears = 0
   let layoutClears = 0
   let previousDriftMs = 0
+  let ttsOkLines = 0
+  let ttsUnconfiguredVoiceLines = 0
+  let ttsSkippedNonVerbalLines = 0
+  let ttsFailedLines = 0
 
   input.snippets.forEach((snippet, index) => {
     const planned = timelineByIndex.get(index)
@@ -168,24 +212,73 @@ export function buildExportDiagnostics(input: ExportDiagnosticsInput): ExportDia
       ttsTotalMs += ttsDurationMs
       const ttsText = typeof data.ttsText === 'string' ? data.ttsText : ''
       const content = typeof data.content === 'string' ? data.content : ''
+      const speaker = typeof data.speaker === 'string' ? data.speaker : ''
       const hasSpokenContent = /[\p{L}\p{N}]/u.test(content || ttsText)
       const japanese = isJapaneseSpeechText(ttsText)
       const ttsActive = input.ttsEnabled !== false
-      if (ttsActive && input.provider === 'irodori' && hasSpokenContent && !japanese) {
+      const outcome = input.ttsOutcomes?.get(index)
+      let status: DiagnosticTtsStatus
+      if (!ttsActive) {
+        status = 'disabled'
+      } else if (ttsDurationMs > 0) {
+        status = 'ok'
+      } else if (outcome?.status) {
+        status =
+          outcome.status === 'ok'
+            ? 'ok'
+            : outcome.status === 'non_verbal_skip'
+              ? 'skipped_non_verbal'
+              : outcome.status
+      } else if (!hasSpeakableSpeechText(content) && !hasSpeakableSpeechText(ttsText)) {
+        status = 'skipped_non_verbal'
+      } else if (
+        input.provider === 'irodori' &&
+        normalizeIrodoriSpeechText(ttsText || content).skip === true
+      ) {
+        status = 'skipped_non_verbal'
+      } else if (input.provider === 'irodori') {
+        const voiceConfigured = speakerHasConfiguredVoice(speaker, input.configuredVoices)
+        status = voiceConfigured === false ? 'unconfigured_voice' : 'error'
+      } else {
+        status = 'error'
+      }
+
+      if (status === 'ok') ttsOkLines += 1
+      else if (status === 'unconfigured_voice') ttsUnconfiguredVoiceLines += 1
+      else if (status === 'skipped_non_verbal') ttsSkippedNonVerbalLines += 1
+      else if (status === 'error') ttsFailedLines += 1
+
+      if (
+        ttsActive &&
+        input.provider === 'irodori' &&
+        hasSpokenContent &&
+        !japanese &&
+        status !== 'unconfigured_voice' &&
+        status !== 'skipped_non_verbal'
+      ) {
         anomalies.push(`snippets[${index}] Talk 缺少日文 ttsText，Irodori 会拒绝合成`)
       }
-      if (ttsActive && input.provider === 'irodori' && hasSpokenContent && ttsDurationMs <= 0) {
+      if (
+        ttsActive &&
+        input.provider === 'irodori' &&
+        hasSpokenContent &&
+        ttsDurationMs <= 0 &&
+        status === 'error'
+      ) {
         anomalies.push(`snippets[${index}] Talk 没有 TTS 时长，Irodori 合成可能失败`)
       }
       tts.push({
         index,
-        speaker: typeof data.speaker === 'string' ? data.speaker : '',
+        speaker,
         contentChars: (data.content ?? '').length,
         ttsTextChars: ttsText.length,
         japanese,
         durationMs: ttsDurationMs,
         plannedDurationMs: plannedDuration,
-        synthesisText: (ttsText || data.content || '').slice(0, 120)
+        synthesisText: (ttsText || data.content || '').slice(0, 120),
+        status,
+        statusLabel: TTS_STATUS_LABELS[status],
+        ...(outcome?.error ? { error: outcome.error } : {})
       })
     }
 
@@ -244,7 +337,23 @@ export function buildExportDiagnostics(input: ExportDiagnosticsInput): ExportDia
   ]
 
   const motionStarts = input.motion.filter((event) => event.event === 'started').length
-  const motionInterrupts = input.motion.filter((event) => event.event === 'interrupted')
+  // 只有真实中途腰斩才计入 motionInterrupts：排除 LayoutAppear 静态兜底站姿
+  // （startStandingPose）以及已播完 clipDurationMs 的正常换动作。
+  const isRealMotionInterrupt = (event: (typeof input.motion)[number]): boolean => {
+    if (event.event !== 'interrupted') return false
+    if (event.standingPose === true) return false
+    if (isStandingPoseName(event.previous ?? event.name)) return false
+    if (
+      typeof event.playedMs === 'number' &&
+      typeof event.clipDurationMs === 'number' &&
+      event.clipDurationMs > 0 &&
+      event.playedMs >= event.clipDurationMs
+    ) {
+      return false
+    }
+    return true
+  }
+  const motionInterrupts = input.motion.filter(isRealMotionInterrupt)
   for (const event of motionInterrupts) {
     // 官方动作本来就是一整句一个 cue；短句/入场后第一句可能 500ms 就切换。
     // 只有 <400ms 才算“闪一下”（约 12 帧），值得写进 anomalies。
@@ -253,8 +362,9 @@ export function buildExportDiagnostics(input: ExportDiagnosticsInput): ExportDia
       event.snippetIndex > 0 ? input.snippets[event.snippetIndex - 1] : undefined
     if (previousSnippet?.type === 'LayoutAppear') continue
     if (event.playedMs !== undefined && event.playedMs < 400) {
+      const interruptedName = event.previous ?? event.name
       anomalies.push(
-        `snippets[${event.snippetIndex}] 动作 ${event.name} 播放 ${Math.round(event.playedMs)}ms 就被打断（<400ms）`
+        `snippets[${event.snippetIndex}] 动作 ${interruptedName} 播放 ${Math.round(event.playedMs)}ms 就被打断（<400ms）`
       )
     }
   }
@@ -269,6 +379,10 @@ export function buildExportDiagnostics(input: ExportDiagnosticsInput): ExportDia
     avgAbsDriftMs: driftCount > 0 ? Math.round(driftSum / driftCount) : 0,
     ttsLines: tts.length,
     ttsTotalMs: Math.round(ttsTotalMs),
+    ttsOkLines,
+    ttsUnconfiguredVoiceLines,
+    ttsSkippedNonVerbalLines,
+    ttsFailedLines,
     motionEvents: input.motion.length,
     motionStarts,
     motionInterrupts: motionInterrupts.length,

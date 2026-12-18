@@ -25,7 +25,7 @@ import {
   pickSpeakerSubtleFacial,
   shouldAvoidIncongruousSmile
 } from './actingHelpers'
-import { activeCast, cleanText, normalizeBackground, num } from './helpers'
+import { activeCast, ambientTimeHint, cleanText, normalizeBackground, num } from './helpers'
 import { fallbackStaging, pickOpeningBgmForScene } from './staging'
 import type {
   JsonRecord,
@@ -606,6 +606,7 @@ function emitOpeningScene(ctx: ComposerContext, scene0: StagedStagingScene): voi
   const scene0Hint = [
     scene0.placeInfo,
     scene0.telop,
+    ambientTimeHint(scene0.ambient),
     plan.event,
     plan.logline,
     ctx.cast.map((c) => c.name).join(' ')
@@ -704,6 +705,7 @@ function emitSceneTransition(
   const nextSceneHint = [
     nextScene.placeInfo,
     nextScene.telop,
+    ambientTimeHint(nextScene.ambient),
     ctx.plan.event,
     ctx.plan.logline,
     ctx.cast.map((c) => c.name).join(' ')
@@ -890,6 +892,20 @@ function actorSpeaksAgainInCurrentScene(
   return false
 }
 
+function nextSpeakDistanceInScene(
+  ctx: ComposerContext,
+  fromIndex: number,
+  modelId: number
+): number {
+  const name = ctx.cast.find((c) => c.modelId === modelId)?.name
+  if (!name) return Number.POSITIVE_INFINITY
+  for (let i = fromIndex + 1; i < ctx.dialogue.lines.length; i++) {
+    if (ctx.sceneByStart.has(i)) break
+    if (ctx.dialogue.lines[i].speaker === name) return i - fromIndex
+  }
+  return Number.POSITIVE_INFINITY
+}
+
 function ensureSpeakerOnStage(
   ctx: ComposerContext,
   index: number,
@@ -932,10 +948,21 @@ function ensureSpeakerOnStage(
   } else if (!onStage.has(member.modelId)) {
     if (plan.cast.length >= 3) {
       const currentIds = [...onStage.keys()]
-      const keepId =
-        ctx.lastSpeakerId !== null && currentIds.includes(ctx.lastSpeakerId)
-          ? ctx.lastSpeakerId
-          : currentIds[currentIds.length - 1]
+      // 多人轮换时优先留下「接下来最快会再开口」的在场角色，减少下一句立刻换回导致的
+      // 连续 LayoutClear/LayoutAppear 闪切；并列时保留上一句说话人。
+      let keepId = ctx.lastSpeakerId !== null && currentIds.includes(ctx.lastSpeakerId)
+        ? ctx.lastSpeakerId
+        : currentIds[currentIds.length - 1]
+      if (currentIds.length >= 2) {
+        let bestDistance = Number.POSITIVE_INFINITY
+        for (const id of currentIds) {
+          const distance = nextSpeakDistanceInScene(ctx, index, id)
+          if (distance < bestDistance) {
+            bestDistance = distance
+            keepId = id
+          }
+        }
+      }
       const nextIds =
         currentIds.length < 2 ? [...currentIds, member.modelId] : [keepId, member.modelId]
       appearActors(ctx, nextIds, index)
@@ -1760,7 +1787,14 @@ export function composeStory(
     return id
   }
   for (const scene of effectiveStaging.scenes) {
-    const sceneHint = [scene.placeInfo, scene.telop, plan.event, plan.logline, castHint]
+    const sceneHint = [
+      scene.placeInfo,
+      scene.telop,
+      ambientTimeHint(scene.ambient),
+      plan.event,
+      plan.logline,
+      castHint
+    ]
       .filter(Boolean)
       .join(' ')
     registerImage(scene.background, sceneHint)

@@ -66,6 +66,7 @@ import { sanitizeStorySekaiBgms } from './bgmGuard'
 import {
   lintDialogueFidelity,
   repairDialogueAddresses,
+  reduceEllipsisOverload,
   stripStorySpokenParentheticals,
   type DialogueLintIssue
 } from './dialogueLinter'
@@ -1363,6 +1364,15 @@ export class StoryWriter {
     })
     if (addressRepaired > 0) {
       this.logger.info(`[AI] 称呼兜底修正了 ${addressRepaired} 句`)
+    }
+
+    // 省略号过载确定性压降：LLM 精修后仍超过 40% 含省略号时，去掉普通陈述句里多余的「……」。
+    const ellipsisReduced = reduceEllipsisOverload(
+      dialogue,
+      (lintContext.understanding?.quotedLines ?? []).map((quote) => quote.trim()).filter(Boolean)
+    )
+    if (ellipsisReduced > 0) {
+      this.logger.info(`[AI] 省略号过载兜底压降了 ${ellipsisReduced} 句`)
     }
 
     // 硬约束：用户明确给出的必引台词必须逐字逐标点连续出现。

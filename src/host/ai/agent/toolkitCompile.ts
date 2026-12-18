@@ -1,6 +1,10 @@
 import type { StoryData } from '../../../common/types/Story'
 import type { CatalogModel } from '../../resources/resourceCatalog'
-import { lintDialogueFidelity, repairSpokenStageDirections } from '../dialogueLinter'
+import {
+  lintDialogueFidelity,
+  reduceEllipsisOverload,
+  repairSpokenStageDirections
+} from '../dialogueLinter'
 import { extractJson } from '../llm'
 import * as personasMod from '../personas'
 import {
@@ -374,6 +378,10 @@ export async function executeCompileDialogueWorkflow(
     }
     // 台词只留说出口的话：括号里的内心独白会被角色语音念出来，和舞台动作提示一样不能留在 content 里
     dialogue = stripSpokenInnerMonologue(dialogue)
+    reduceEllipsisOverload(
+      dialogue,
+      (plan.understanding?.quotedLines ?? []).map((quote) => quote.trim()).filter(Boolean)
+    )
 
     const resolvedWorkflowPersonas = resolveCastPersonas(personas, plan.cast, view, contextText)
     const dialogueLint = lintDialogueFidelity(dialogue, {
@@ -483,11 +491,19 @@ export async function executeCompileDialogueWorkflow(
       let prevTense = false
 
       const dirLines: StagedDirectionLine[] = dialogue.lines.map((line, idx) => {
-        const member =
-          plan.cast.find((c) => c.name === line.speaker || c.fullName === line.speaker) ??
-          plan.cast[0]
-        const model = view.modelById(member.modelId)
         const meta = explicitLineMeta.get(idx)
+        // 非 Cast 说话人绝不静默回落到 cast[0]（会把别人的台词和动作张冠李戴）。
+        const member = plan.cast.find(
+          (c) => c.name === line.speaker || c.fullName === line.speaker
+        )
+        if (!member) {
+          return {
+            id: line.id,
+            ...(meta?.motion ? { motion: meta.motion } : {}),
+            ...(meta?.facial ? { facial: meta.facial } : {})
+          }
+        }
+        const model = view.modelById(member.modelId)
         if (!model) {
           return {
             id: line.id,
