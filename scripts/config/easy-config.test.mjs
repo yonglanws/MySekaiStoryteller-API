@@ -99,6 +99,40 @@ test('MSS_CONFIG_PATH supports both absolute and repo-relative paths', (t) => {
   assert.equal(fallbackCfg.server.port, 9881)
 })
 
+test('tts.characters preserves per-voice cfgScale*/speakerKvScale overrides (one-shot recipes)', (t) => {
+  withIsolatedConfig(
+    t,
+    `tts:
+  provider: irodori
+  characters:
+    - characterName: 朝比奈真冬
+      refAudioPath: /refs/main.wav
+      caption: 落ち着いた、穏やかな口調で話している。
+      numSteps: 24
+      cfgScaleSpeaker: 7
+      cfgScaleCaption: 3
+      cfgScaleText: 3
+      speakerKvScale: 0
+      emotions:
+        - emotion: 开心
+          refAudioPath: /refs/main.wav
+          caption: 明るく楽しそうに、弾んだ声で話している。
+          cfgScaleSpeaker: 6.5
+          speakerKvScale: 0
+`
+  )
+  const cfg = loadHostConfig()
+  const char = cfg.tts.characters[0]
+  assert.equal(char.characterName, '朝比奈真冬')
+  assert.equal(char.numSteps, 24)
+  assert.equal(char.cfgScaleSpeaker, 7)
+  assert.equal(char.cfgScaleCaption, 3)
+  assert.equal(char.cfgScaleText, 3)
+  assert.equal(char.speakerKvScale, 0)
+  assert.equal(char.emotions[0].cfgScaleSpeaker, 6.5)
+  assert.equal(char.emotions[0].speakerKvScale, 0)
+})
+
 test('MSS_VIDEO_ENCODER acts as alias and MSS_FFMPEG_ENCODER takes precedence when both set', (t) => {
   withIsolatedConfig(t, 'video:\n  encoder: auto\n')
 

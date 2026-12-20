@@ -91,6 +91,10 @@ export interface ApiExportTtsConfig {
     caption?: string
     speed?: number
     numSteps?: number
+    cfgScaleSpeaker?: number
+    cfgScaleCaption?: number
+    cfgScaleText?: number
+    speakerKvScale?: number
     emotions?: Array<{
       emotion: string
       refAudioPath?: string
@@ -99,6 +103,10 @@ export interface ApiExportTtsConfig {
       caption?: string
       speed?: number
       numSteps?: number
+      cfgScaleSpeaker?: number
+      cfgScaleCaption?: number
+      cfgScaleText?: number
+      speakerKvScale?: number
     }>
   }>
 }
@@ -901,6 +909,10 @@ export class App {
             caption: char.caption || undefined,
             speed: char.speed,
             numSteps: char.numSteps,
+            cfgScaleSpeaker: char.cfgScaleSpeaker,
+            cfgScaleCaption: char.cfgScaleCaption,
+            cfgScaleText: char.cfgScaleText,
+            speakerKvScale: char.speakerKvScale,
             emotions: char.emotions,
             promptText: char.promptText || ttsConfig.defaultPromptText || '',
             promptLang: char.promptLang || ttsConfig.promptLang || 'ja',

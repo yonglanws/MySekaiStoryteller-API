@@ -22,7 +22,13 @@ const TtsEmotionSchema = z.object({
   caption: z.string().default(''),
   /** 情绪专用语速；不填沿用角色/全局语速 */
   speed: z.number().optional(),
-  numSteps: z.number().int().positive().optional()
+  numSteps: z.number().int().positive().optional(),
+  /** 情绪专用 Irodori CFG；不填沿用角色/全局 */
+  cfgScaleSpeaker: z.number().optional(),
+  cfgScaleCaption: z.number().optional(),
+  cfgScaleText: z.number().optional(),
+  /** 情绪专用说话人 K/V 缩放；0 关闭，不填沿用角色/全局 */
+  speakerKvScale: z.number().min(0).optional()
 })
 
 const TtsCharacterSchema = z.object({
@@ -41,6 +47,12 @@ const TtsCharacterSchema = z.object({
   /** Irodori：角色默认语速 */
   speed: z.number().optional(),
   numSteps: z.number().int().positive().optional(),
+  /** Irodori：角色级 CFG 覆盖（one-shot 配方常用 cfgScaleSpeaker=7 / cfgScaleCaption=3） */
+  cfgScaleSpeaker: z.number().optional(),
+  cfgScaleCaption: z.number().optional(),
+  cfgScaleText: z.number().optional(),
+  /** Irodori：角色级说话人 K/V 缩放覆盖；0 关闭（one-shot 无 LoRA 时可按配方关闭） */
+  speakerKvScale: z.number().min(0).optional(),
   /** Irodori：情绪标签 -> 参考音频/caption/speed */
   emotions: z.array(TtsEmotionSchema).default([])
 })

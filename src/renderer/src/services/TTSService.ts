@@ -475,7 +475,11 @@ export class TTSService {
       loraAdapter: charConfig?.loraAdapter || this.config.irodori.defaultLoraAdapter,
       caption: charConfig?.caption || charConfig?.promptText || this.config.irodori.defaultCaption,
       speed: charConfig?.speed,
-      numSteps: charConfig?.numSteps
+      numSteps: charConfig?.numSteps,
+      cfgScaleSpeaker: charConfig?.cfgScaleSpeaker,
+      cfgScaleCaption: charConfig?.cfgScaleCaption,
+      cfgScaleText: charConfig?.cfgScaleText,
+      speakerKvScale: charConfig?.speakerKvScale
     }
     const timbreLockMode = this.config.irodori.timbreLockMode ?? 'normal'
     const voice = resolveIrodoriVoice(base, charConfig?.emotions, emotion, {
@@ -511,11 +515,11 @@ export class TTSService {
       voice.caption ?? '',
       voice.speed ?? '',
       voice.numSteps ?? this.config.irodori.numSteps ?? '',
-      this.config.irodori.cfgScaleText ?? '',
-      this.config.irodori.cfgScaleCaption ?? '',
+      voice.cfgScaleSpeaker ?? this.config.irodori.cfgScaleSpeaker ?? '',
+      voice.cfgScaleCaption ?? this.config.irodori.cfgScaleCaption ?? '',
+      voice.cfgScaleText ?? this.config.irodori.cfgScaleText ?? '',
+      voice.speakerKvScale ?? this.config.irodori.speakerKvScale ?? '',
       this.config.irodori.specialSceneCfgScaleCaption ?? '',
-      this.config.irodori.cfgScaleSpeaker ?? '',
-      this.config.irodori.speakerKvScale ?? '',
       this.config.irodori.speakerKvMinT ?? '',
       text
     ].join(':')
@@ -558,7 +562,9 @@ export class TTSService {
     this.logger.info(
       `Irodori TTS [${characterName}/${emotion || 'default'}] ref=${String(
         irodoriMeta.ref_wav ?? (Array.isArray(irodoriMeta.ref_wavs) ? irodoriMeta.ref_wavs[0] : '')
-      )} cfg_cap=${String(irodoriMeta.cfg_scale_caption ?? '')} special=${
+      )} cfg_cap=${String(irodoriMeta.cfg_scale_caption ?? '')} cfg_spk=${String(
+        irodoriMeta.cfg_scale_speaker ?? ''
+      )} special=${
         lineOverride?.ttsSpecialScene ? 'true' : 'false'
       } caption="${String(irodoriMeta.caption ?? '')}" input="${String(payload.input ?? '').slice(0, 60)}"`
     )

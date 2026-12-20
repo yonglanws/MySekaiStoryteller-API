@@ -50,7 +50,11 @@ function buildTtsTelemetrySummary(
     loraAdapter: charConfig?.loraAdapter || ttsConfig.irodori.defaultLoraAdapter,
     caption: charConfig?.caption || charConfig?.promptText || ttsConfig.irodori.defaultCaption,
     speed: charConfig?.speed,
-    numSteps: charConfig?.numSteps
+    numSteps: charConfig?.numSteps,
+    cfgScaleSpeaker: charConfig?.cfgScaleSpeaker,
+    cfgScaleCaption: charConfig?.cfgScaleCaption,
+    cfgScaleText: charConfig?.cfgScaleText,
+    speakerKvScale: charConfig?.speakerKvScale
   }
   const timbreLockMode = ttsConfig.irodori.timbreLockMode ?? 'normal'
   const voice = resolveIrodoriVoice(base, charConfig?.emotions, talk.emotion, {

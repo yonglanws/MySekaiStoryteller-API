@@ -167,6 +167,12 @@ tts:
   #     refAudioPaths: []                 # 多参考音频；非空时优先于 refAudioPath
   #     speed: 1.0
   #     numSteps: 40
+  #     # 角色级 Irodori 推理参数覆盖（不填沿用上方 irodori 全局默认；one-shot 配方常用
+  #     # cfgScaleSpeaker: 7 / cfgScaleCaption: 3 / cfgScaleText: 3，speakerKvScale: 0 关闭早期 K/V 缩放）
+  #     cfgScaleSpeaker: 7
+  #     cfgScaleCaption: 3
+  #     cfgScaleText: 3
+  #     speakerKvScale: 0
   #     emotions:
   #       - emotion: 平静
   #         refAudioPath: /path/to/emotion_refs/calm.wav
@@ -174,6 +180,7 @@ tts:
   #         refAudioPath: /path/to/emotion_refs/happy.wav
   #         caption: 嬉しそうに話している。
   #         speed: 1.1
+  #         # 情绪条目同样支持 cfgScaleSpeaker / cfgScaleCaption / cfgScaleText / speakerKvScale
 
 # ---------------------------------------------------------------------------
 # 背景音乐

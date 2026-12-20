@@ -354,3 +354,46 @@ test('sanitizeIrodoriCaption strips positive/laugh root tokens on sad lines (inc
   )
   assert.equal(req.irodori.caption, '悲しげで、今にも泣きそうな声で話している。')
 })
+
+test('per-voice cfg and speaker_kv overrides win over global defaults and merge from emotion entries', () => {
+  const base = {
+    refAudioPath: '/models/mfy/main.wav',
+    caption: '落ち着いた、穏やかな口調で話している。',
+    numSteps: 24,
+    cfgScaleSpeaker: 7,
+    cfgScaleCaption: 3,
+    cfgScaleText: 3,
+    speakerKvScale: 0
+  }
+  const emotions = [
+    {
+      emotion: '开心',
+      refAudioPath: '/models/mfy/main.wav',
+      caption: '明るく楽しそうに、弾んだ声で話している。',
+      cfgScaleSpeaker: 6.5
+    }
+  ]
+  const cfg = {
+    ...defaults,
+    cfgScaleCaption: 3.5,
+    cfgScaleSpeaker: 5,
+    cfgScaleText: 3,
+    speakerKvScale: 1.15,
+    speakerKvMinT: 0.9,
+    speakerKvMaxLayers: 12
+  }
+
+  const basePayload = buildIrodoriSpeechRequest('こんにちは。', base, cfg)
+  assert.equal(basePayload.irodori.cfg_scale_speaker, 7)
+  assert.equal(basePayload.irodori.cfg_scale_caption, 3)
+  assert.equal('speaker_kv_scale' in basePayload.irodori, false)
+  assert.equal('speaker_kv_min_t' in basePayload.irodori, false)
+  assert.equal('speaker_kv_max_layers' in basePayload.irodori, false)
+
+  const voice = resolveIrodoriVoice(base, emotions, '开心', { timbreLockMode: 'off' })
+  assert.equal(voice.cfgScaleSpeaker, 6.5)
+  const happy = buildIrodoriSpeechRequest('やったー！', voice, cfg)
+  assert.equal(happy.irodori.cfg_scale_speaker, 6.5)
+  assert.equal(happy.irodori.cfg_scale_caption, 3)
+  assert.equal(happy.irodori.caption, '明るく楽しそうに、弾んだ声で話している。')
+})

@@ -43,6 +43,14 @@ export interface IrodoriVoiceConfig {
   caption?: string
   speed?: number
   numSteps?: number
+  /** 角色/情绪级覆盖：说话人 CFG 强度（不填沿用全局 cfgScaleSpeaker） */
+  cfgScaleSpeaker?: number
+  /** 角色/情绪级覆盖：caption CFG 强度（不填沿用全局 cfgScaleCaption） */
+  cfgScaleCaption?: number
+  /** 角色/情绪级覆盖：文本 CFG 强度（不填沿用全局 cfgScaleText） */
+  cfgScaleText?: number
+  /** 角色/情绪级覆盖：早期去噪说话人 K/V 缩放；0 表示关闭（不填沿用全局 speakerKvScale） */
+  speakerKvScale?: number
 }
 
 export interface IrodoriEmotionConfig extends IrodoriVoiceConfig {
@@ -510,6 +518,18 @@ export function resolveIrodoriVoice(
     if (text(hit.caption)) merged.caption = hit.caption
     if (typeof hit.speed === 'number' && Number.isFinite(hit.speed)) merged.speed = hit.speed
     if (typeof hit.numSteps === 'number' && hit.numSteps > 0) merged.numSteps = hit.numSteps
+    if (typeof hit.cfgScaleSpeaker === 'number' && Number.isFinite(hit.cfgScaleSpeaker)) {
+      merged.cfgScaleSpeaker = hit.cfgScaleSpeaker
+    }
+    if (typeof hit.cfgScaleCaption === 'number' && Number.isFinite(hit.cfgScaleCaption)) {
+      merged.cfgScaleCaption = hit.cfgScaleCaption
+    }
+    if (typeof hit.cfgScaleText === 'number' && Number.isFinite(hit.cfgScaleText)) {
+      merged.cfgScaleText = hit.cfgScaleText
+    }
+    if (typeof hit.speakerKvScale === 'number' && Number.isFinite(hit.speakerKvScale)) {
+      merged.speakerKvScale = hit.speakerKvScale
+    }
   }
 
   // 逐句 caption 覆盖（清洗身份冲突词与伤心句中的积极笑颜词根）
@@ -594,10 +614,12 @@ export function buildIrodoriSpeechRequest(
 
   const numSteps = voice.numSteps ?? defaults.numSteps
   if (Number.isFinite(numSteps) && numSteps > 0) irodori.num_steps = numSteps
-  if (Number.isFinite(defaults.cfgScaleText)) irodori.cfg_scale_text = defaults.cfgScaleText
+  const cfgScaleText = voice.cfgScaleText ?? defaults.cfgScaleText
+  if (Number.isFinite(cfgScaleText)) irodori.cfg_scale_text = cfgScaleText
 
   // 特殊场景提升 caption 引导，同时保护 speaker 引导底线 >= 4.5
-  let cfgScaleCaption = lineOverride?.cfgScaleCaption ?? defaults.cfgScaleCaption
+  let cfgScaleCaption =
+    lineOverride?.cfgScaleCaption ?? voice.cfgScaleCaption ?? defaults.cfgScaleCaption
   if (isSpecialScene && lineOverride?.cfgScaleCaption === undefined) {
     const specialTarget =
       typeof defaults.specialSceneCfgScaleCaption === 'number' &&
@@ -613,7 +635,7 @@ export function buildIrodoriSpeechRequest(
     irodori.cfg_scale_caption = cfgScaleCaption
   }
 
-  let cfgScaleSpeaker = defaults.cfgScaleSpeaker
+  let cfgScaleSpeaker = voice.cfgScaleSpeaker ?? defaults.cfgScaleSpeaker
   if (isSpecialScene && Number.isFinite(cfgScaleSpeaker)) {
     cfgScaleSpeaker = Math.max(SPECIAL_SPEAKER_CFG_MIN, cfgScaleSpeaker)
   }
@@ -628,15 +650,18 @@ export function buildIrodoriSpeechRequest(
   }
   if (Number.isInteger(defaults.seed) && defaults.seed >= 0) irodori.seed = defaults.seed
 
-  // 早期去噪步说话人 K/V 缩放（锁定音色底色）
-  if (
-    typeof defaults.speakerKvScale === 'number' &&
-    Number.isFinite(defaults.speakerKvScale) &&
-    defaults.speakerKvScale > 0
-  ) {
-    irodori.speaker_kv_scale = defaults.speakerKvScale
+  // 早期去噪步说话人 K/V 缩放（锁定音色底色）；角色级 speakerKvScale=0 可关闭
+  const speakerKvScale =
+    typeof voice.speakerKvScale === 'number' && Number.isFinite(voice.speakerKvScale)
+      ? voice.speakerKvScale
+      : defaults.speakerKvScale
+  const speakerKvActive =
+    typeof speakerKvScale === 'number' && Number.isFinite(speakerKvScale) && speakerKvScale > 0
+  if (speakerKvActive) {
+    irodori.speaker_kv_scale = speakerKvScale
   }
   if (
+    speakerKvActive &&
     typeof defaults.speakerKvMinT === 'number' &&
     Number.isFinite(defaults.speakerKvMinT) &&
     defaults.speakerKvMinT >= 0 &&
@@ -645,6 +670,7 @@ export function buildIrodoriSpeechRequest(
     irodori.speaker_kv_min_t = defaults.speakerKvMinT
   }
   if (
+    speakerKvActive &&
     typeof defaults.speakerKvMaxLayers === 'number' &&
     Number.isInteger(defaults.speakerKvMaxLayers) &&
     defaults.speakerKvMaxLayers > 0

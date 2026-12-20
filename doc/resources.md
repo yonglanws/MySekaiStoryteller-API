@@ -114,6 +114,10 @@ tts:
       caption: 明るく軽い口調で話している。
       speed: 1.0
       numSteps: 40
+      cfgScaleSpeaker: 7.0 # 可选：角色级覆盖（one-shot 配方）
+      cfgScaleCaption: 3.0
+      cfgScaleText: 3.0
+      speakerKvScale: 0 # 可选：0 = 关闭早期 K/V 缩放
       emotions:
         - emotion: 平静
           refAudioPath: /srv/irodori/mizuki/calm.wav
@@ -134,6 +138,7 @@ tts:
 - **说话人匹配**：先按模型名精确匹配 `characterName`（并自动补充未占用的 `shortName` 别名），没撞上再模糊互相包含匹配，还找不到就回退全局默认。
 - **`Talk.data.emotion` 仅管声音，不管 Live2D 表情**（Live2D 表情看 `facial`）。语速优先级：`emotions[].speed` → `characters[].speed` → 全局 `speedFactor`。
 - **`timbreLockMode: normal`**：为防止角色情绪一变音色就漂成另一个人，普通句子默认锁定基础参考音频，只有 AI 标为 `ttsSpecialScene`（哭喊、耳语、爆发等）的高潮句才放开切情绪参考音频和强化 `specialSceneCfgScaleCaption`；想每次都严格按 `emotion` 换参考音频可设为 `off`。
+- **角色级推理参数覆盖**：`characters[]` 与 `emotions[]` 都支持 `cfgScaleSpeaker` / `cfgScaleCaption` / `cfgScaleText` / `speakerKvScale`（不填沿用 `tts.irodori` 全局默认）。one-shot（无 LoRA、长参考 + caption）配方通常设 `cfgScaleSpeaker: 7`、`cfgScaleCaption: 3`、`cfgScaleText: 3`、`speakerKvScale: 0`（关闭早期说话人 K/V 缩放）。
 
 ---
 
