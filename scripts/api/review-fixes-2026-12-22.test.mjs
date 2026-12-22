@@ -537,7 +537,8 @@ test('称呼兜底不会把「小宁宁酱」替换成「小小宁宁」，并�
     lines: [
       { id: 'l1', speaker: '笑梦', content: '小宁宁酱，司君！' },
       { id: 'l2', speaker: '笑梦', content: '宁宁酱和天马司君！' },
-      { id: 'l3', speaker: '笑梦', content: '司桑，你看！' }
+      { id: 'l3', speaker: '笑梦', content: '司桑，你看！' },
+      { id: 'l4', speaker: '笑梦', content: '司——！找到你了！' }
     ]
   }
   const repaired = repairDialogueAddresses(dialogue, {
@@ -551,4 +552,5 @@ test('称呼兜底不会把「小宁宁酱」替换成「小小宁宁」，并�
   assert.equal(dialogue.lines[0].content, '小宁宁酱，司君！')
   assert.equal(dialogue.lines[1].content, '小宁宁和司君！')
   assert.equal(dialogue.lines[2].content, '司君，你看！')
+  assert.equal(dialogue.lines[3].content, '司君——！找到你了！')
 })

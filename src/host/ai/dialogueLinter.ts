@@ -1179,7 +1179,7 @@ export function repairDialogueAddresses(
         const escaped = escapeRe(wrong)
         replaced = replaced.replace(
           new RegExp(
-            `(^|[，,。！!？?…、；;：:\\s「『“"])${escaped}(?=[，,。！!？?…、；;：:\\s」』”"]|$)`,
+            `(^|[，,。！!？?…、；;：:\\s「『“"—–\\-～~])${escaped}(?=[，,。！!？?…、；;：:\\s」』”"—–\\-～~]|$)`,
             'g'
           ),
           `$1${placeholder}`
