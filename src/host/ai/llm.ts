@@ -67,6 +67,8 @@ export interface ChatResult {
 export interface ExtractJsonContext {
   finishReason?: string
   maxTokens?: number
+  /** 输出被 max_tokens 截断时，尝试回收最后一个完整值之前的内容并自动闭合括号 */
+  salvage?: boolean
 }
 
 export class LlmError extends Error {
@@ -157,12 +159,152 @@ export function extractJson(text: string, context?: ExtractJsonContext): unknown
         try {
           return JSON.parse(candidate)
         } catch (error) {
+          if (context?.salvage) {
+            const recovered = repairTruncatedJson(body)
+            if (recovered !== null) return recovered
+          }
           throw new Error(`invalid JSON in model response${lengthSuffix}: ${String(error)}`)
         }
       }
     }
   }
+  if (context?.salvage) {
+    const recovered = repairTruncatedJson(body)
+    if (recovered !== null) return recovered
+  }
   throw new Error(`unterminated JSON in model response${lengthSuffix}`)
+}
+
+function nextNonWhitespace(text: string, from: number): string {
+  for (let index = from; index < text.length; index++) {
+    const char = text[index]
+    if (char !== ' ' && char !== '\n' && char !== '\r' && char !== '\t') return char
+  }
+  return ''
+}
+
+/**
+ * 回收被 max_tokens 截断的 JSON：记录每个完整值（字符串/数字/对象/数组）结束的位置，
+ * 从最后一个「安全断点」截断并补上未闭合的 `}` / `]`。
+ *
+ * 例如 `{"lines":[{...},{...},{"id":"l3","emo` 会回收前两个完整对象：
+ * `{"lines":[{...},{...}]}`。无法回收时返回 null。
+ */
+export function repairTruncatedJson(text: string): unknown | null {
+  const cleaned = String(text ?? '')
+    .replace(/^\uFEFF/, '')
+    .trim()
+  if (!cleaned) return null
+  const fenced = /```(?:json|JSON)?\s*([\s\S]*?)```/.exec(cleaned)
+  const body = (fenced ? fenced[1] : cleaned).trim()
+  const startObject = body.indexOf('{')
+  const startArray = body.indexOf('[')
+  if (startObject === -1 && startArray === -1) return null
+  const start =
+    startObject === -1
+      ? startArray
+      : startArray === -1
+        ? startObject
+        : Math.min(startObject, startArray)
+
+  const stack: string[] = []
+  const safePoints: Array<{ cut: number; stack: string[] }> = []
+  const recordSafe = (cut: number): void => {
+    if (stack.length === 0) return
+    safePoints.push({ cut, stack: [...stack] })
+  }
+  // 数组元素对象里的半截字段（如 {"id":"l3"}）不能当安全断点，否则会产出缺字段的半成品对象；
+  // 对象属性值（如 {"dramaticArc":"..."}）和纯数组元素可以安全回收。
+  const canRecordPrimitiveSafePoint = (): boolean => {
+    if (stack.length === 0) return false
+    if (stack[stack.length - 1] === '[') return true
+    if (stack.length >= 2 && stack[stack.length - 2] === '[') return false
+    return true
+  }
+
+  let inString = false
+  let escaped = false
+  for (let index = start; index < body.length; index++) {
+    const char = body[index]
+    if (inString) {
+      if (escaped) escaped = false
+      else if (char === '\\') escaped = true
+      else if (char === '"') {
+        inString = false
+        const next = nextNonWhitespace(body, index + 1)
+        if (
+          canRecordPrimitiveSafePoint() &&
+          (next === '' || next === ',' || next === '}' || next === ']')
+        ) {
+          recordSafe(index + 1)
+        }
+      }
+      continue
+    }
+    if (char === '"') {
+      inString = true
+      continue
+    }
+    if (char === '{' || char === '[') {
+      stack.push(char)
+      continue
+    }
+    if (char === '}' || char === ']') {
+      const expected = char === '}' ? '{' : '['
+      if (stack[stack.length - 1] !== expected) return null
+      stack.pop()
+      const next = nextNonWhitespace(body, index + 1)
+      if (stack.length === 0) {
+        if (next === '' || next === ',' || next === '}' || next === ']') {
+          try {
+            return JSON.parse(body.slice(start, index + 1))
+          } catch {
+            // fall through to safe points
+          }
+        }
+      } else if (next === '' || next === ',' || next === '}' || next === ']') {
+        recordSafe(index + 1)
+      }
+      continue
+    }
+    if (
+      char === '-' ||
+      (char >= '0' && char <= '9') ||
+      char === 't' ||
+      char === 'f' ||
+      char === 'n'
+    ) {
+      let end = index
+      while (end < body.length && !/[\s,\]}]/.test(body[end])) end++
+      const token = body.slice(index, end)
+      if (/^(?:-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null)$/.test(token)) {
+        const next = nextNonWhitespace(body, end)
+        if (
+          canRecordPrimitiveSafePoint() &&
+          (next === '' || next === ',' || next === '}' || next === ']')
+        ) {
+          recordSafe(end)
+        }
+      }
+      index = end - 1
+    }
+  }
+
+  for (let index = safePoints.length - 1; index >= 0; index--) {
+    const point = safePoints[index]
+    const closers = point.stack
+      .slice()
+      .reverse()
+      .map((open) => (open === '{' ? '}' : ']'))
+      .join('')
+    try {
+      const parsed = JSON.parse(body.slice(start, point.cut) + closers)
+      if (parsed && typeof parsed === 'object') return parsed
+    } catch {
+      // try an earlier safe point
+    }
+  }
+  return null
 }
 
 interface ChatCompletionResponse {
@@ -220,6 +362,11 @@ export class LlmClient {
     if (!stage) return null
     const table = this.config.stageModels ?? {}
     return table[stage] ?? table['*'] ?? null
+  }
+
+  /** 该阶段实际生效的 max_tokens（用于诊断信息，避免把全局上限误报成阶段上限） */
+  maxTokensForStage(stage?: string): number {
+    return this.stageOverride(stage)?.maxTokens ?? this.config.maxTokens
   }
 
   /** 指定阶段的模型链：阶段模型优先，其后接全局 fallbackModels（阶段自带 fallbackModels 追加在最前） */
@@ -376,7 +523,7 @@ export class LlmClient {
       try {
         const hasTools = Boolean(options.tools && options.tools.length > 0)
         const stageOverride = this.stageOverride(options.stage)
-        const stageMaxTokens = stageOverride?.maxTokens ?? this.config.maxTokens
+        const stageMaxTokens = this.maxTokensForStage(options.stage)
         const maxTokens = options.maxTokens ?? stageMaxTokens
         const promptCache = this.config.promptCache ?? { style: 'off' }
         const serializedMessages = messages.map((message, index) => {
@@ -566,7 +713,7 @@ export class LlmClient {
     options: ChatOptions = {}
   ): Promise<{ data: T; result: ChatResult }> {
     const result = await this.chat(messages, { ...options, json: true })
-    const maxTokens = options.maxTokens ?? this.config.maxTokens
+    const maxTokens = options.maxTokens ?? this.maxTokensForStage(options.stage)
     let data: T
     try {
       data = extractJson(result.content, { finishReason: result.finishReason, maxTokens }) as T

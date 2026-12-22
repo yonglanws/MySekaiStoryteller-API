@@ -2,7 +2,14 @@ import { ILogObj, Logger } from 'tslog'
 import type { LlmSettings } from '../config'
 import type { CatalogModel, ResourceCatalog } from '../resources/resourceCatalog'
 import type { StoryData } from '../../common/types/Story'
-import { extractJson, LlmClient, type ChatMessage, type ChatResult, type ChatUsage } from './llm'
+import {
+  extractJson,
+  repairTruncatedJson,
+  LlmClient,
+  type ChatMessage,
+  type ChatResult,
+  type ChatUsage
+} from './llm'
 import {
   inferUnitFromText,
   loadPersonas,
@@ -56,6 +63,8 @@ import {
   normalizeStaging,
   resolveCastPersonas,
   estimateDialogueSeconds,
+  extractPromptAddressRules,
+  extractPromptStructure,
   extractQuotedLines,
   extractRequiredSpokenLines,
   isSingleLineRequest,
@@ -806,9 +815,13 @@ export class StoryWriter {
       }
     })
     const castNames = castMembers.map((member) => member.name)
-    const pairwiseAddress = mergePairwiseAddresses(personas, castNames, undefined, {
-      contextText: instruction
-    })
+    const instructionAddressRules = extractPromptStructure(instruction).addressRules
+    const pairwiseAddress = mergePairwiseAddresses(
+      personas,
+      castNames,
+      extractPromptAddressRules(instruction, castMembers),
+      { contextText: instruction }
+    )
     const resolvedCastPersonas = resolveCastPersonas(personas, castMembers, view, instruction)
     const dialogue: StagedDialogue = {
       title: '',
@@ -903,7 +916,10 @@ ${JSON.stringify(examplePatch, null, 2)}
     const parseStageJson = (result: ChatResult): unknown =>
       extractJson(result.content, {
         finishReason: result.finishReason,
-        maxTokens: this.settings.maxTokens
+        maxTokens:
+          typeof this.llm.maxTokensForStage === 'function'
+            ? this.llm.maxTokensForStage('script-revise')
+            : this.settings.maxTokens
       })
 
     let patch: RevisionPatch | null = null
@@ -1046,9 +1062,17 @@ ${JSON.stringify(examplePatch, null, 2)}
           if (replacement.speaker) {
             const modelId = findModelId(replacement.speaker)
             if (modelId !== null && patched.models.some((model) => model.id === modelId)) {
-              if (data.modelId !== modelId || data.speaker !== nameForModelId(modelId)) {
+              const stageSet = onStageAtTalk[index]
+              if (stageSet && !stageSet.has(modelId)) {
+                warnings.push(`忽略改说话人：${replacement.speaker} 在该位置不在场`)
+              } else if (data.modelId !== modelId || data.speaker !== nameForModelId(modelId)) {
                 data.modelId = modelId
                 data.speaker = nameForModelId(modelId)
+                if (Array.isArray(data.actions)) {
+                  data.actions = (data.actions as Array<Record<string, unknown>>).filter(
+                    (action) => isPlainRecord(action) && action.modelId === modelId
+                  ) as typeof data.actions
+                }
                 appliedChanges += 1
               }
             } else {
@@ -1109,7 +1133,10 @@ ${JSON.stringify(examplePatch, null, 2)}
         validated.story,
         options.signal,
         personas,
-        pairwiseAddress
+        pairwiseAddress,
+        null,
+        undefined,
+        instructionAddressRules
       )
     }
     const aligned = alignStoryTtsEmotionsAndCaptions(validated.story, {
@@ -1281,7 +1308,10 @@ ${JSON.stringify(examplePatch, null, 2)}
       try {
         parsed = extractJson(result.content, {
           finishReason: result.finishReason,
-          maxTokens: this.settings.maxTokens
+          maxTokens:
+            typeof this.llm.maxTokensForStage === 'function'
+              ? this.llm.maxTokensForStage(mode === 'chat' ? 'chat' : 'single')
+              : this.settings.maxTokens
         })
       } catch (error) {
         const message = errorMessage(error)
@@ -1308,7 +1338,23 @@ ${JSON.stringify(examplePatch, null, 2)}
         })
         let ttsTranslated = 0
         if (options.translateForTts ?? this.settings.translateForTts) {
-          ttsTranslated = await this.translateTtsText(validated.story, options.signal)
+          const singleCast = validated.story.models.flatMap((model) => {
+            const catalogModel =
+              view.modelById(model.id) ?? view.models.find((entry) => entry.path === model.model)
+            return catalogModel
+              ? [{ name: view.shortName(catalogModel), fullName: catalogModel.name }]
+              : []
+          })
+          const singlePairwise = extractPromptAddressRules(prompt, singleCast)
+          ttsTranslated = await this.translateTtsText(
+            validated.story,
+            options.signal,
+            personas,
+            singlePairwise.length > 0 ? singlePairwise : undefined,
+            singleRag,
+            undefined,
+            extractPromptStructure(prompt).addressRules
+          )
         }
         const alignedAfter = alignStoryTtsEmotionsAndCaptions(validated.story, {
           emotionLabels: this.emotionLabels
@@ -1458,11 +1504,40 @@ ${JSON.stringify(examplePatch, null, 2)}
       }
     }
 
-    const parseStageJson = (result: ChatResult): unknown =>
-      extractJson(result.content, {
-        finishReason: result.finishReason,
-        maxTokens: this.settings.maxTokens
-      })
+    // 被 max_tokens 截断时允许回收最后一个完整条目：这些阶段的 JSON 都是「摘要 + 数组」结构，
+    // 丢掉整段输出不如保留已经完整的条目继续用（其余缺口由后续 normalize/repair 补齐）。
+    const SALVAGE_STAGES = new Set([
+      'cast',
+      'dialogue-polish',
+      'dialogue-persona-critic',
+      'emotion',
+      'emotion-repair',
+      'staging',
+      'direction',
+      'direction-repair',
+      'direction-density',
+      'director-review'
+    ])
+    const parseStageJson = (result: ChatResult, stage: string): unknown => {
+      const maxTokens =
+        typeof this.llm.maxTokensForStage === 'function'
+          ? this.llm.maxTokensForStage(stage)
+          : this.settings.maxTokens
+      try {
+        return extractJson(result.content, {
+          finishReason: result.finishReason,
+          maxTokens
+        })
+      } catch (error) {
+        const truncated =
+          result.finishReason === 'length' || /unterminated JSON/.test(errorMessage(error))
+        if (!truncated || !SALVAGE_STAGES.has(stage)) throw error
+        const recovered = repairTruncatedJson(result.content)
+        if (recovered === null) throw error
+        this.logger.warn(`[AI] ${stage} 输出被截断，已回收截断 JSON 中的完整条目继续使用`)
+        return recovered
+      }
+    }
 
     // ---- 0.5 Pass A：选角前快速检索（仅在 Phase 1 未直接锁定规划时执行，<= 1500 字符） -------------------
     let preCastRag: RagRetrieveResult | null = null
@@ -1486,7 +1561,7 @@ ${JSON.stringify(examplePatch, null, 2)}
     if (!plan) {
       try {
         const result = await runStage('cast', buildCastPrompt(view, castPromptOptions))
-        plan = normalizeCastPlan(parseStageJson(result), view, castPromptOptions)
+        plan = normalizeCastPlan(parseStageJson(result, 'cast'), view, castPromptOptions)
         if (!plan) {
           markStageFailed('没有返回目录中的角色')
           warnings.push('选角结果没有可用角色，已按目录顺序回退')
@@ -1564,7 +1639,7 @@ ${JSON.stringify(examplePatch, null, 2)}
       const result = await runStage('dialogue', buildDialoguePrompt(view, plan, promptOptions))
       dialogueRaw = result.content
       dialogue = normalizeDialogue(
-        parseStageJson(result),
+        parseStageJson(result, 'dialogue'),
         plan,
         dialogueMaxLines,
         this.emotionLabels
@@ -1586,7 +1661,7 @@ ${JSON.stringify(examplePatch, null, 2)}
           buildDialogueRepairPrompt(view, plan, promptOptions, dialogueRaw)
         )
         dialogue = normalizeDialogue(
-          parseStageJson(repair),
+          parseStageJson(repair, 'dialogue-repair'),
           plan,
           dialogueMaxLines,
           this.emotionLabels
@@ -1625,7 +1700,7 @@ ${JSON.stringify(examplePatch, null, 2)}
             buildDialogueMissingCastPrompt(view, plan, promptOptions, dialogue, silentNames)
           )
           const repairedDialogue = normalizeDialogue(
-            parseStageJson(repair),
+            parseStageJson(repair, 'dialogue-cast-repair'),
             plan,
             dialogueMaxLines,
             this.emotionLabels
@@ -1684,7 +1759,7 @@ ${JSON.stringify(examplePatch, null, 2)}
           )
         )
         const expandedDialogue = normalizeDialogue(
-          parseStageJson(expanded),
+          parseStageJson(expanded, stage),
           plan,
           dialogueMaxLines,
           this.emotionLabels
@@ -1763,7 +1838,7 @@ ${JSON.stringify(examplePatch, null, 2)}
           buildDialogueQuoteRepairPrompt(view, plan, promptOptions, dialogue, missingBeforeRepair)
         )
         const repaired = normalizeDialogue(
-          parseStageJson(repair),
+          parseStageJson(repair, 'dialogue-repair'),
           plan,
           dialogueMaxLines,
           this.emotionLabels
@@ -1839,7 +1914,7 @@ ${JSON.stringify(examplePatch, null, 2)}
           )
           const polished = applyDialoguePolish(
             dialogue,
-            parseStageJson(polishResult),
+            parseStageJson(polishResult, 'dialogue-polish'),
             new Set(lintBefore.flaggedLineIds)
           )
           const lintAfter = lintDialogueFidelity(polished, lintContext)
@@ -1887,7 +1962,7 @@ ${JSON.stringify(examplePatch, null, 2)}
           )
           const criticized = applyDialoguePolish(
             dialogue,
-            parseStageJson(criticResult),
+            parseStageJson(criticResult, 'dialogue-persona-critic'),
             new Set(dialogue.lines.map((l) => l.id))
           )
           const lintAfterCritic = lintDialogueFidelity(criticized, lintContext)
@@ -1978,7 +2053,7 @@ ${JSON.stringify(examplePatch, null, 2)}
         )
         emotionRaw = result.content
         voicePlan = normalizeVoiceDirectionPlan(
-          parseStageJson(result),
+          parseStageJson(result, 'emotion'),
           dialogue,
           this.emotionLabels
         )
@@ -2015,7 +2090,7 @@ ${JSON.stringify(examplePatch, null, 2)}
               { temperature: 0.25 }
             )
             const repairedPlan = normalizeVoiceDirectionPlan(
-              parseStageJson(repaired),
+              parseStageJson(repaired, 'emotion-repair'),
               dialogue,
               this.emotionLabels
             )
@@ -2037,7 +2112,7 @@ ${JSON.stringify(examplePatch, null, 2)}
           'staging',
           buildStagingPrompt(view, plan, finalDialogue, promptOptions)
         )
-        return normalizeStaging(parseStageJson(result), view, plan, finalDialogue)
+        return normalizeStaging(parseStageJson(result, 'staging'), view, plan, finalDialogue)
       } catch (error) {
         if (options.signal?.aborted) throw error
         const message = errorMessage(error)
@@ -2063,7 +2138,8 @@ ${JSON.stringify(examplePatch, null, 2)}
             options.signal,
             plan.pairwiseAddress,
             postCastRag,
-            dialogueLookupOptions
+            dialogueLookupOptions,
+            plan.understanding?.addressRules
           )
         )
         .catch((error) => {
@@ -2107,7 +2183,7 @@ ${JSON.stringify(examplePatch, null, 2)}
         buildDirectionPrompt(view, plan, dialogue, promptOptions, staging)
       )
       directionRaw = result.content
-      direction = normalizeDirection(parseStageJson(result), view, plan, dialogue)
+      direction = normalizeDirection(parseStageJson(result, 'direction'), view, plan, dialogue)
       if (direction.lines.length === 0) {
         markStageFailed('没有返回可用的表演设计')
         warnings.push('表演设计为空，已请求重写一次')
@@ -2124,7 +2200,7 @@ ${JSON.stringify(examplePatch, null, 2)}
           'direction-repair',
           buildDirectionRepairPrompt(view, plan, dialogue, promptOptions, directionRaw, staging)
         )
-        direction = normalizeDirection(parseStageJson(repair), view, plan, dialogue)
+        direction = normalizeDirection(parseStageJson(repair, 'direction-repair'), view, plan, dialogue)
       } catch (error) {
         if (options.signal?.aborted) throw error
         details.push(`表演设计重写：${errorMessage(error)}`)
@@ -2175,7 +2251,7 @@ ${JSON.stringify(examplePatch, null, 2)}
         // 只补缺失行、确定性并回原方向：让模型整篇重写时会把已有动作丢掉（实测 34%→32%）
         const denser = applyDirectionDensityPatch(
           direction,
-          parseStageJson(densityRepair),
+          parseStageJson(densityRepair, 'direction-density'),
           view,
           plan,
           dialogue
@@ -2324,14 +2400,27 @@ ${JSON.stringify(examplePatch, null, 2)}
           ),
           { temperature: 0.3 }
         )
-        const parsedReview = normalizeDirectorReviewResult(parseStageJson(reviewResult))
+        const parsedReview = normalizeDirectorReviewResult(
+          parseStageJson(reviewResult, 'director-review')
+        )
         if (parsedReview) {
           let appliedCount = 0
           if (parsedReview.operations.length > 0) {
             const patched = applyDirectorReviewPatches(
               validated.story as unknown as { snippets: Array<Record<string, unknown>> },
-              parsedReview
+              parsedReview,
+              {
+                models: plan.cast.map((member) => ({
+                  id: member.modelId,
+                  name: member.name,
+                  fullName: member.fullName
+                })),
+                enforceStageVisibility: true
+              }
             )
+            if (patched.skippedCount > 0) {
+              this.logger.warn(`[AI] director-review 跳过 ${patched.skippedCount} 项越权/越界的舞台修补`)
+            }
             if (patched.appliedCount > 0) {
               try {
                 const revalidated = validateAndFixStory(patched.story, view, this.logger, {
@@ -2374,7 +2463,8 @@ ${JSON.stringify(examplePatch, null, 2)}
         translationPersonas,
         plan.pairwiseAddress,
         postCastRag,
-        dialogueLookupOptions
+        dialogueLookupOptions,
+        plan.understanding?.addressRules
       )
     }
     const alignedStaged = alignStoryTtsEmotionsAndCaptions(validated.story, {
@@ -2472,7 +2562,8 @@ ${JSON.stringify(examplePatch, null, 2)}
     signal?: AbortSignal,
     pairwiseAddress?: StagedPairwiseAddress[],
     ragContext?: RagRetrieveResult | null,
-    lookupOptions?: PersonaLookupOptions
+    lookupOptions?: PersonaLookupOptions,
+    addressRules?: string[]
   ): Promise<Map<string, string>> {
     if (signal?.aborted) {
       throw signal.reason instanceof Error ? signal.reason : new Error('Aborted')
@@ -2501,7 +2592,14 @@ ${JSON.stringify(examplePatch, null, 2)}
     const startedAt = Date.now()
     const { translated } = await ensureJapaneseTtsText(
       story,
-      this.ttsTranslator(signal, personas, pairwiseAddress, ragContext, lookupOptions),
+      this.ttsTranslator(
+        signal,
+        personas,
+        pairwiseAddress,
+        ragContext,
+        lookupOptions,
+        addressRules
+      ),
       this.logger,
       { chunkSize: TTS_TRANSLATE_CHUNK_SIZE, concurrency: TTS_TRANSLATE_CONCURRENCY }
     )
@@ -2537,11 +2635,16 @@ ${JSON.stringify(examplePatch, null, 2)}
     personas: PersonaEntry[] = this.getPersonas(),
     pairwiseAddress?: StagedPairwiseAddress[],
     ragContext?: RagRetrieveResult | null,
-    lookupOptions?: PersonaLookupOptions
+    lookupOptions?: PersonaLookupOptions,
+    addressRules?: string[]
   ): TtsBatchTranslator {
     const addressLines = (pairwiseAddress ?? [])
       .map((a) => `${a.from}→${a.to}: ${a.ja || a.zh}`)
       .slice(0, 10)
+    const userAddressRules = (addressRules ?? [])
+      .map((rule) => rule.trim())
+      .filter(Boolean)
+      .slice(0, 8)
     const jpSamples = [
       ...(ragContext?.sections?.dialogueVoice ?? []),
       ...(ragContext?.sections?.canonPlot ?? [])
@@ -2565,8 +2668,13 @@ ${JSON.stringify(examplePatch, null, 2)}
       ...(addressLines.length > 0
         ? [`6. 角色日文称呼表（务必遵守）：${addressLines.join('；')}`]
         : []),
+      ...(userAddressRules.length > 0
+        ? [
+            `7. 用户指定的称呼/自称/读音设定（最高优先级，翻译时必须遵守）：${userAddressRules.join('；')}`
+          ]
+        : []),
       ...(jpSamples.length > 0
-        ? [`7. 官方日文口吻参考（仅学语气与人称，严禁照抄）：\n${jpSamples.join('\n---\n')}`]
+        ? [`8. 官方日文口吻参考（仅学语气与人称，严禁照抄）：\n${jpSamples.join('\n---\n')}`]
         : [])
     ].join('\n')
 
@@ -2628,7 +2736,8 @@ ${JSON.stringify(examplePatch, null, 2)}
     personas: PersonaEntry[] = this.getPersonas(),
     pairwiseAddress?: StagedPairwiseAddress[],
     ragContext?: RagRetrieveResult | null,
-    lookupOptions?: PersonaLookupOptions
+    lookupOptions?: PersonaLookupOptions,
+    addressRules?: string[]
   ): Promise<number> {
     const inferredLookup =
       lookupOptions ??
@@ -2655,7 +2764,14 @@ ${JSON.stringify(examplePatch, null, 2)}
       })()
     const { translated } = await ensureJapaneseTtsText(
       story,
-      this.ttsTranslator(signal, personas, pairwiseAddress, ragContext, inferredLookup),
+      this.ttsTranslator(
+        signal,
+        personas,
+        pairwiseAddress,
+        ragContext,
+        inferredLookup,
+        addressRules
+      ),
       this.logger,
       { chunkSize: TTS_TRANSLATE_CHUNK_SIZE, concurrency: TTS_TRANSLATE_CONCURRENCY }
     )

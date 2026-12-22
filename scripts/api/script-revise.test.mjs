@@ -338,3 +338,37 @@ test('StoryWriter.revise applies replacements/insertions/background and re-trans
     request.messages.some((message) => String(message.content).includes('当前剧本台词稿'))
   ))
 })
+
+test('revise passes user address/pronoun/reading rules into the TTS translation prompt', async (t) => {
+  process.env.MSS_TEST_LLM_KEY = 'test-key'
+  const mock = await startMockLlm({
+    summary: '改问候',
+    replacements: [{ index: 0, content: '司君，早上好！' }]
+  })
+  t.after(() => mock.close())
+  const settings = makeSettings(mock.baseUrl)
+  const writer = new StoryWriter(
+    new LlmClient(settings, new Logger({ type: 'hidden' })),
+    settings,
+    catalog,
+    new Logger({ type: 'hidden' })
+  )
+  const result = await writer.revise({
+    story: baseStory(),
+    instruction:
+      '把第一句改成对司的问候。设定上笑梦称呼司为司君（司くん），要求司自称我（おれ）',
+    translateForTts: true
+  })
+  assert.equal(
+    result.story.snippets.filter((snippet) => snippet.type === 'Talk')[0].data.content,
+    '司君，早上好！'
+  )
+  const translationRequest = mock.requests.find((request) =>
+    (request.messages ?? []).some((message) => String(message.content).includes('中日翻译'))
+  )
+  assert.ok(translationRequest, '应发起日文翻译请求')
+  const system = translationRequest.messages.find((message) => message.role === 'system')?.content ?? ''
+  assert.ok(system.includes('用户指定的称呼/自称/读音设定'))
+  assert.ok(system.includes('司くん'))
+  assert.ok(system.includes('おれ'))
+})

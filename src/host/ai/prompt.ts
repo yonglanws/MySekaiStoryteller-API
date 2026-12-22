@@ -1136,30 +1136,53 @@ export class CatalogView {
     const details = this.bgmDetailsList()
     if (details.length === 0) return null
 
-    const exact = details.find((detail) => detail.file === raw || detail.id === raw)
-    if (exact) return exact.file
+    const tryMatch = (candidate: string): string | null => {
+      const trimmed = candidate.trim()
+      if (!trimmed) return null
+      const lower = trimmed.toLowerCase()
+      const stem = lower.replace(/\.[^.]+$/, '')
+      const exact = details.find((detail) => detail.file === trimmed || detail.id === trimmed)
+      if (exact) return exact.file
+      const byFile = details.find(
+        (detail) =>
+          detail.file.toLowerCase() === lower ||
+          detail.id?.toLowerCase() === lower ||
+          detail.id?.toLowerCase() === stem ||
+          (detail.file.toLowerCase().split('/').pop() ?? '').replace(/\.[^.]+$/, '') === stem
+      )
+      if (byFile) return byFile.file
 
-    const lower = raw.toLowerCase()
-    const stem = lower.replace(/\.[^.]+$/, '')
-    const byFile = details.find(
-      (detail) =>
-        detail.file.toLowerCase() === lower ||
-        detail.id?.toLowerCase() === lower ||
-        detail.id?.toLowerCase() === stem ||
-        (detail.file.toLowerCase().split('/').pop() ?? '').replace(/\.[^.]+$/, '') === stem
-    )
-    if (byFile) return byFile.file
+      const base = lower.split('/').pop() ?? lower
+      const byBase = details.find(
+        (detail) => (detail.file.toLowerCase().split('/').pop() ?? '') === base
+      )
+      if (byBase) return byBase.file
 
-    const base = lower.split('/').pop() ?? lower
-    const byBase = details.find(
-      (detail) => (detail.file.toLowerCase().split('/').pop() ?? '') === base
-    )
-    if (byBase) return byBase.file
+      const byName = details.filter(
+        (detail) =>
+          detail.name.trim().toLowerCase() === lower || detail.file.toLowerCase().includes(lower)
+      )
+      return byName.length === 1 ? byName[0].file : null
+    }
 
-    const byName = details.filter(
-      (detail) => detail.name.toLowerCase() === lower || detail.file.toLowerCase().includes(lower)
-    )
-    return byName.length === 1 ? byName[0].file : null
+    const direct = tryMatch(raw)
+    if (direct) return direct
+
+    // 模型常把提示词里的展示写法「曲名（bgm00006）」原样抄回来：拆出括号里的编号或外层曲名再匹配。
+    const parenthetical = /^(.*?)[（(]\s*([^（）()]+?)\s*[）)]\s*$/.exec(raw)
+    if (parenthetical) {
+      const byInner = tryMatch(parenthetical[2] ?? '')
+      if (byInner) return byInner
+      const byOuter = tryMatch(parenthetical[1] ?? '')
+      if (byOuter) return byOuter
+    }
+
+    const idMatch = /(?:^|[^a-z0-9_])((?:bgm)?\d{4,6})(?:[^a-z0-9_]|$)/i.exec(raw)
+    if (idMatch) {
+      const byId = tryMatch(idMatch[1] ?? '')
+      if (byId) return byId
+    }
+    return null
   }
 
   /**

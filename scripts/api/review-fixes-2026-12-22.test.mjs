@@ -7,9 +7,15 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { lintDialogueFidelity, reduceEllipsisOverload } from '../../out-host/host/ai/dialogueLinter.js'
+import {
+  lintDialogueFidelity,
+  reduceEllipsisOverload,
+  repairDialogueAddresses
+} from '../../out-host/host/ai/dialogueLinter.js'
+import { extractJson, repairTruncatedJson } from '../../out-host/host/ai/llm.js'
 import { CatalogView } from '../../out-host/host/ai/prompt.js'
 import {
+  applyDirectorReviewPatches,
   buildCastPrompt,
   buildDialoguePrompt,
   extractPromptAddressRules,
@@ -18,6 +24,7 @@ import {
   isSingleLineRequest,
   normalizeCastPlan,
   normalizeDialogue,
+  normalizeVoiceDirectionPlan,
   resolveStoryMinutes
 } from '../../out-host/host/ai/staged.js'
 
@@ -158,6 +165,10 @@ test('复杂称呼设定逐条落地：并列枚举继承主语、带日文读�
     '读音设定不能当成剧情事件'
   )
   assert.ok(structure.addressRules.some((rule) => rule.includes('要求司自称我（おれ）')))
+  assert.ok(
+    structure.addressRules.some((rule) => rule.includes('设定上笑梦读作えむ')),
+    '日文读音设定要进入 addressRules 供台词与翻译阶段遵守'
+  )
 
   const rules = extractPromptAddressRules(WS_ISLAND_FULL_PROMPT, cast)
   const byKey = new Map(rules.map((rule) => [`${rule.from}>${rule.to}`, rule]))
@@ -340,6 +351,18 @@ test('AI 大词、端水劝和、关系标签复读与 30% 省略号过载都会
   assert.ok(codes.includes('ai_slop_phrasing'), '总而言之要报 ai_slop_phrasing')
   assert.ok(codes.includes('phrase_repetition'), '我爱你反复出现要报 phrase_repetition')
 
+  const adjacent = lintDialogueFidelity({
+    title: '相邻复读',
+    lines: [
+      { id: 'l1', speaker: '笑梦', content: '朝比奈前辈，我爱你！' },
+      { id: 'l2', speaker: '真冬', content: '我爱你，凤同学。' }
+    ]
+  })
+  assert.ok(
+    adjacent.issues.some((issue) => issue.code === 'phrase_repetition'),
+    '相邻两句连续「我爱你」也要报 phrase_repetition'
+  )
+
   const lines = Array.from({ length: 10 }, (_, index) => ({
     id: `l${index + 1}`,
     speaker: index % 2 === 0 ? '司' : '咲希',
@@ -354,4 +377,178 @@ test('AI 大词、端水劝和、关系标签复读与 30% 省略号过载都会
   assert.ok(changed > 0)
   const remaining = lines.filter((line) => /…/.test(line.content)).length / lines.length
   assert.ok(remaining <= 0.3, `含省略号句应压到 30% 以下，实际 ${remaining}`)
+})
+
+test('被 max_tokens 截断的 JSON 能回收最后一个完整条目', () => {
+  const truncated =
+    '{"lines":[{"id":"l1","emotion":"开心","ttsCaption":"明るく"},' +
+    '{"id":"l2","emotion":"伤心","ttsCaption":"涙"},{"id":"l3","emotion":"平'
+  const repaired = repairTruncatedJson(truncated)
+  assert.deepEqual(repaired, {
+    lines: [
+      { id: 'l1', emotion: '开心', ttsCaption: '明るく' },
+      { id: 'l2', emotion: '伤心', ttsCaption: '涙' }
+    ]
+  })
+  assert.deepEqual(
+    extractJson(truncated, { finishReason: 'length', maxTokens: 16384, salvage: true }),
+    repaired
+  )
+  assert.throws(() =>
+    extractJson(truncated, { finishReason: 'length', maxTokens: 16384 })
+  )
+  const voicePlan = normalizeVoiceDirectionPlan(
+    repaired,
+    {
+      title: '截断回收',
+      lines: [
+        { id: 'l1', speaker: '司', content: '第一句。' },
+        { id: 'l2', speaker: '笑梦', content: '第二句。' }
+      ]
+    },
+    ['开心', '伤心']
+  )
+  assert.equal(voicePlan?.size, 2, '回收出的完整语音导演条目应继续生效')
+
+  const reviewTruncated =
+    '{"dramaticArc":"弧光","operations":[{"op":"update_talk","index":1,"content":"你'
+  assert.deepEqual(repairTruncatedJson(reviewTruncated), {
+    dramaticArc: '弧光'
+  })
+  assert.deepEqual(repairTruncatedJson('{"a":1,"b":[2,3]}'), { a: 1, b: [2, 3] })
+  assert.equal(repairTruncatedJson('not json'), null)
+})
+
+test('BGM 曲名（编号）写法能被 canonicalBgm 正确识别', () => {
+  const view = new CatalogView({
+    models: [],
+    images: [],
+    imageDetails: [],
+    voices: [],
+    bgm: ['cloud/bgm00006.mp3'],
+    bgmDetails: [
+      {
+        id: 'bgm00006',
+        file: 'cloud/bgm00006.mp3',
+        name: '微笑みの陽だまり',
+        description: '温暖治愈',
+        source: 'cloud'
+      }
+    ]
+  })
+  assert.equal(view.canonicalBgm('微笑みの陽だまり（bgm00006）'), 'cloud/bgm00006.mp3')
+  assert.equal(view.canonicalBgm('微笑みの陽だまり(bgm00006)'), 'cloud/bgm00006.mp3')
+  assert.equal(view.canonicalBgm('bgm00006（微笑みの陽だまり）'), 'cloud/bgm00006.mp3')
+  assert.equal(view.canonicalBgm('bgm00006'), 'cloud/bgm00006.mp3')
+})
+
+test('director-review 修补会跳过越权/不在场 Motion，保留其余有效修补', () => {
+  const story = {
+    snippets: [
+      { type: 'LayoutAppear', wait: true, delay: 0, data: { modelId: 1 } },
+      {
+        type: 'Talk',
+        wait: true,
+        delay: 0,
+        data: { speaker: '司', content: '第一句', modelId: 1 }
+      },
+      { type: 'LayoutClear', wait: true, delay: 0, data: { modelId: 1 } },
+      { type: 'LayoutAppear', wait: true, delay: 0, data: { modelId: 2 } },
+      {
+        type: 'Talk',
+        wait: true,
+        delay: 0,
+        data: { speaker: '笑梦', content: '第二句', modelId: 2 }
+      }
+    ]
+  }
+  const review = {
+    dramaticArc: '',
+    emotionalContinuityAndVoice: '',
+    audioAndSeDesign: '',
+    stageRhythm: '',
+    actingNaturalness: '',
+    concreteFixes: [],
+    operations: [
+      {
+        op: 'insert_after',
+        index: 4,
+        snippet: {
+          type: 'Motion',
+          wait: false,
+          delay: 0,
+          data: { modelId: '司', motion: 'w-normal-nod01' }
+        }
+      },
+      {
+        op: 'insert_after',
+        index: 1,
+        snippet: {
+          type: 'Motion',
+          wait: false,
+          delay: 0,
+          data: { motion: 'w-normal-nod01' }
+        }
+      },
+      {
+        op: 'insert_after',
+        index: 4,
+        snippet: {
+          type: 'Motion',
+          wait: false,
+          delay: 0,
+          data: { modelId: '2', motion: 'w-normal-glad01' }
+        }
+      },
+      {
+        op: 'insert_after',
+        index: 0,
+        snippet: {
+          type: 'Motion',
+          wait: false,
+          delay: 0,
+          data: { modelId: 99, motion: 'w-normal-nod01' }
+        }
+      }
+    ]
+  }
+  const patched = applyDirectorReviewPatches(story, review, {
+    models: [
+      { id: 1, name: '司', fullName: '天马司' },
+      { id: 2, name: '笑梦', fullName: '凤笑梦' }
+    ],
+    enforceStageVisibility: true
+  })
+  assert.equal(patched.appliedCount, 2)
+  assert.equal(patched.skippedCount, 2)
+  const motions = patched.story.snippets.filter((snippet) => snippet.type === 'Motion')
+  assert.equal(motions.length, 2)
+  assert.ok(motions.some((snippet) => snippet.data.modelId === 1))
+  assert.ok(motions.some((snippet) => snippet.data.modelId === 2))
+})
+
+test('称呼兜底不会把「小宁宁酱」替换成「小小宁宁」，并修正错误敬称', () => {
+  const cast = [
+    { modelId: 1013, name: '司', fullName: '天马司' },
+    { modelId: 1014, name: '笑梦', fullName: '凤笑梦' },
+    { modelId: 1015, name: '宁宁', fullName: '草薙宁宁' }
+  ]
+  const dialogue = {
+    lines: [
+      { id: 'l1', speaker: '笑梦', content: '小宁宁酱，司君！' },
+      { id: 'l2', speaker: '笑梦', content: '宁宁酱和天马司君！' },
+      { id: 'l3', speaker: '笑梦', content: '司桑，你看！' }
+    ]
+  }
+  const repaired = repairDialogueAddresses(dialogue, {
+    cast,
+    pairwiseAddress: [
+      { from: '笑梦', to: '宁宁', zh: '小宁宁' },
+      { from: '笑梦', to: '司', zh: '司君' }
+    ]
+  })
+  assert.ok(repaired >= 2, '按规则命中的修正次数应覆盖两句被改写的台词')
+  assert.equal(dialogue.lines[0].content, '小宁宁酱，司君！')
+  assert.equal(dialogue.lines[1].content, '小宁宁和司君！')
+  assert.equal(dialogue.lines[2].content, '司君，你看！')
 })

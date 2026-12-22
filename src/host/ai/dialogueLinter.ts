@@ -498,19 +498,42 @@ const REPEATED_RELATIONSHIP_PHRASES: Array<{ re: RegExp; label: string }> = [
   { re: /永远在一起/g, label: '永远在一起' }
 ]
 
-/** 关系标签/短句在非相邻句里反复出现（「我爱你」×4）：AI 复读，不是真人对话。 */
-function phraseRepetitionIssues(dialogue: StagedDialogue): DialogueLintIssue[] {
+/** 关系标签/短句在非相邻句里反复出现（「我爱你」×4）或相邻两句连续复读：AI 复读，不是真人对话。 */
+function phraseRepetitionIssues(
+  dialogue: StagedDialogue,
+  understanding?: DialogueLintContext['understanding']
+): DialogueLintIssue[] {
   const issues: DialogueLintIssue[] = []
+  const protectedQuotes = (understanding?.quotedLines ?? [])
+    .map((quote) => quote.trim())
+    .filter(Boolean)
+  const isProtected = (line: StagedDialogueLine): boolean =>
+    protectedQuotes.some((quote) => line.content.includes(quote))
   for (const { re, label } of REPEATED_RELATIONSHIP_PHRASES) {
     const hits = dialogue.lines.filter((line) => new RegExp(re.source).test(line.content))
-    if (hits.length < 3) continue
-    for (const line of hits.slice(1)) {
-      issues.push({
-        lineId: line.id,
-        code: 'phrase_repetition',
-        severity: 'medium',
-        message: `「${label}」在 ${hits.length} 句里反复出现，像 AI 在复读关系标签；保留一次，其余改成具体的小动作、习惯或称呼，或直接删掉`
-      })
+    if (hits.length >= 3) {
+      for (const line of hits.slice(1)) {
+        if (isProtected(line)) continue
+        issues.push({
+          lineId: line.id,
+          code: 'phrase_repetition',
+          severity: 'medium',
+          message: `「${label}」在 ${hits.length} 句里反复出现，像 AI 在复读关系标签；保留一次，其余改成具体的小动作、习惯或称呼，或直接删掉`
+        })
+      }
+      continue
+    }
+    if (hits.length === 2) {
+      const firstIndex = dialogue.lines.indexOf(hits[0])
+      const secondIndex = dialogue.lines.indexOf(hits[1])
+      if (secondIndex === firstIndex + 1 && !isProtected(hits[1])) {
+        issues.push({
+          lineId: hits[1].id,
+          code: 'phrase_repetition',
+          severity: 'medium',
+          message: `「${label}」在相邻两句里连续出现，像 AI 在复读关系标签；保留一次，另一句改成具体的小动作、习惯或回应`
+        })
+      }
     }
   }
   const byContent = new Map<string, StagedDialogueLine[]>()
@@ -1137,14 +1160,17 @@ export function repairDialogueAddresses(
       // 句子里包含用户必引原句时不改称呼，避免确定性兜底把原样引用改坏。
       if (protectedQuotes.some((quote) => line.content.includes(quote))) continue
       let next = line.content
-      // 1) 带敬称的错误形式：类桑 / 宁宁酱 / 司君（即使本句已经出现过正确称呼 zh 也要修）
-      for (const wrong of wrongForms) {
-        const escaped = escapeRe(wrong)
-        next = next.replace(
-          new RegExp(`${escaped}(?:${ADDRESS_HONORIFIC_SUFFIX})`, 'g'),
-          (match) => (match === zh ? match : zh)
-        )
-      }
+      // 1) 带敬称的错误形式：类桑 / 宁宁酱 / 司君（即使本句已经出现过正确称呼 zh 也要修）。
+      //    用「错误形式+敬称 | 正确称呼」的合并正则一次扫完：长错误形式优先，
+      //    避免 zh 含目标短名（如「小宁宁」包含「宁宁」）时把「小宁宁酱」二次替换成「小小宁宁」。
+      const honorificForms = wrongForms.map(
+        (wrong) => `${escapeRe(wrong)}(?:${ADDRESS_HONORIFIC_SUFFIX})`
+      )
+      const addressFormRe = new RegExp(
+        `(?:${honorificForms.join('|')}|${escapeRe(zh)})`,
+        'g'
+      )
+      next = next.replace(addressFormRe, (match) => (match === zh ? match : zh))
       // 2) 独立的错误称呼形式：先保护已存在的正确称呼，避免在 zh 内部二次替换
       const protectedNext = next.split(zh).join(placeholder)
       let replaced = protectedNext
@@ -1540,7 +1566,7 @@ export function lintDialogueFidelity(
   issues.push(...distributionIssues(dialogue))
   issues.push(...repetitiveOpenerIssues(dialogue))
   issues.push(...adjacentRepeatIssues(dialogue))
-  issues.push(...phraseRepetitionIssues(dialogue))
+  issues.push(...phraseRepetitionIssues(dialogue, understanding))
   issues.push(...ellipsisOverloadIssues(dialogue))
   issues.push(...antithesisTickIssues(dialogue))
   if (understanding) {

@@ -432,7 +432,8 @@ const WRITER_DIRECTIVE_RE = /^(?:请)?(?:不要|不能|不得|不许|禁止|避�
 const PROMPT_SETTING_CLAUSE_RE =
   /^(?:[（(]?\s*(?:设定上|设定|规则上|关系上|注意(?![到了])|备注)|要求|请务必|必须)/
 
-const PROMPT_ADDRESS_CLAUSE_RE = /(?:称呼|称作|称为|叫作|叫做|直呼|直接叫|直接称呼|自称|喊|叫)/
+const PROMPT_ADDRESS_CLAUSE_RE =
+  /(?:称呼|称作|称为|叫作|叫做|直呼|直接叫|直接称呼|自称|读作|读成|喊|叫)/
 
 const FILLER_PROMPT_CLAUSE_RE =
   /^(?:后续|然后|结果|于是|随后|其实|另外|而且|但是|不过|所以|同时|其中|设定上|设定|规则上|关系上)$/
@@ -446,7 +447,7 @@ export interface PromptStructure {
   knowledgeBoundaries: string[]
   /** 否定式硬约束（对应 avoidList） */
   constraints: string[]
-  /** 用户明确写出的称呼设定原文 */
+  /** 用户明确写出的称呼/自称/读音设定原文 */
   addressRules: string[]
   /** 对 AI 说的检索类元指令 */
   metaInstructions: string[]
@@ -1325,6 +1326,7 @@ export function buildSharedContextPrefix(
     formatDirectingAnchorBlock(plan).trim(),
     '【全局硬规则】',
     '- 只输出 JSON 对象本身，不要 markdown 代码块或解释文字。',
+    '- JSON 用紧凑写法（不要缩进或多余换行），避免长输出被 max_tokens 截断。',
     '- 台词稿逐字引用 id，禁止改写、增删台词。',
     '- 角色名与 modelId 必须来自上面的出场角色；动作/表情只能用对应角色的清单。',
     '- 行号只能引用台词稿里出现过的 id，越界 id 会被直接丢弃。'

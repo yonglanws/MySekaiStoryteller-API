@@ -272,18 +272,65 @@ export function normalizeDirectorReviewResult(raw: unknown): StagedDirectorRevie
   }
 }
 
+export interface DirectorReviewPatchOptions {
+  /** 角色名 -> 整数 id：把终审模型写的 "司" / "13" 归一化成合法 modelId */
+  models?: ReadonlyArray<{ id: number; name?: string; fullName?: string }>
+  /** 严格舞台模式：跳过目标角色不在场或 modelId 无法解析的插入片段，避免整份修补被校验打回 */
+  enforceStageVisibility?: boolean
+}
+
 /**
  * 将导演终审的局部外科修补应用到剧本副本（按原始下标降序执行，避免索引漂移；保留既有 ttsText 与 Irodori Emoji 不受破坏）。
  */
 export function applyDirectorReviewPatches<T extends { snippets: Array<Record<string, unknown>> }>(
   story: T,
-  review: StagedDirectorReviewResult
-): { story: T; appliedCount: number } {
+  review: StagedDirectorReviewResult,
+  options: DirectorReviewPatchOptions = {}
+): { story: T; appliedCount: number; skippedCount: number } {
   const cloned = structuredClone(story)
   const snippets = cloned.snippets
   const originalLen = snippets.length
   const deleted = new Set<number>()
   let appliedCount = 0
+  let skippedCount = 0
+
+  const modelIdByName = new Map<string, number>()
+  for (const model of options.models ?? []) {
+    if (!Number.isInteger(model.id)) continue
+    for (const key of [model.name, model.fullName]) {
+      const trimmed = String(key ?? '').trim()
+      if (trimmed) modelIdByName.set(trimmed, model.id)
+    }
+  }
+  const resolveModelId = (value: unknown): number | null => {
+    if (typeof value === 'number' && Number.isInteger(value)) return value
+    if (typeof value === 'string') {
+      const trimmed = value.trim()
+      if (!trimmed) return null
+      if (/^-?\d+$/.test(trimmed)) return Number(trimmed)
+      return modelIdByName.get(trimmed) ?? null
+    }
+    return null
+  }
+
+  // 预扫描每个原始下标前后在场角色；仅用于严格舞台模式下过滤「给不在场角色插入 Motion/Move」。
+  const visibleBefore: Array<Set<number>> = []
+  const visibleAfter: Array<Set<number>> = []
+  if (options.enforceStageVisibility) {
+    const visible = new Set<number>()
+    for (let index = 0; index < originalLen; index++) {
+      visibleBefore[index] = new Set(visible)
+      const snippet = snippets[index]
+      if (isRecord(snippet)) {
+        const kind = str(snippet.type)
+        const data = isRecord(snippet.data) ? snippet.data : {}
+        const modelId = resolveModelId(data.modelId)
+        if (kind === 'LayoutAppear' && modelId !== null) visible.add(modelId)
+        else if (kind === 'LayoutClear' && modelId !== null) visible.delete(modelId)
+      }
+      visibleAfter[index] = new Set(visible)
+    }
+  }
 
   const phaseOf = (op: StagedDirectorReviewPatch['op']): number => {
     if (op === 'insert_after') return 0
@@ -349,6 +396,10 @@ export function applyDirectorReviewPatches<T extends { snippets: Array<Record<st
     } else {
       cloned.delay = normalizeSnippetDelaySeconds(rawDelay, 10)
     }
+    if (isRecord(cloned.data) && 'modelId' in cloned.data) {
+      const normalized = resolveModelId(cloned.data.modelId)
+      if (normalized !== null) cloned.data.modelId = normalized
+    }
     return cloned
   }
 
@@ -373,6 +424,31 @@ export function applyDirectorReviewPatches<T extends { snippets: Array<Record<st
       if (!op.snippet || !safeInsertTypes.has(str(op.snippet.type))) continue
       const insertAt = op.op === 'insert_before' ? idx : idx + 1
       const inserted = normalizeInsertedSnippet(op.snippet)
+      const insertedType = str(inserted.type)
+      if (['Motion', 'Move', 'CharacterShake'].includes(insertedType)) {
+        if (!isRecord(inserted.data)) inserted.data = {}
+        const data = inserted.data as Record<string, unknown>
+        let modelId = resolveModelId(data.modelId)
+        if (modelId === null) {
+          // 模型漏写 modelId 时，退而使用紧邻前一个片段的角色（通常是刚说话的说话人）。
+          const previous = snippets[insertAt - 1]
+          if (isRecord(previous) && isRecord(previous.data)) {
+            modelId = resolveModelId(previous.data.modelId)
+          }
+        }
+        if (modelId === null) {
+          skippedCount += 1
+          continue
+        }
+        data.modelId = modelId
+        if (options.enforceStageVisibility) {
+          const visibleAt = op.op === 'insert_before' ? visibleBefore[idx] : visibleAfter[idx]
+          if (!visibleAt?.has(modelId)) {
+            skippedCount += 1
+            continue
+          }
+        }
+      }
       // 禁止在带 delay 的 Motion 之后插入同 modelId 的 wait:false (Now) 并发 Motion：
       // 后者会立即开播、250ms 后被延迟完成的旧 Motion 反向覆盖。改为顺序等待并留出间隔。
       if (str(inserted.type) === 'Motion' && isRecord(inserted.data)) {
@@ -466,5 +542,5 @@ export function applyDirectorReviewPatches<T extends { snippets: Array<Record<st
     target.data = d
   }
 
-  return { story: cloned, appliedCount }
+  return { story: cloned, appliedCount, skippedCount }
 }

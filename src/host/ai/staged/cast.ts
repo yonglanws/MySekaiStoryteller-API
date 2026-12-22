@@ -518,9 +518,9 @@ ${bgmList || '（可使用 keep 或 silence）'}
 - **多面检索查询（retrievalQueries）**：给出 2~3 条简短精准的检索短语（plot 剧情事件、voice 角色互动口吻、worldview 地点/设定），用于下一阶段检索官方参考语料。
 
 ## 输出 JSON
-${JSON.stringify(example, null, 2)}
+${JSON.stringify(example)}
 
-只输出 JSON 对象本身，不要 markdown 或解释。`
+只输出 JSON 对象本身（紧凑写法，不要缩进或 markdown），不要解释。`
   }
 }
 
