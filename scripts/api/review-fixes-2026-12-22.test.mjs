@@ -12,6 +12,8 @@ import { CatalogView } from '../../out-host/host/ai/prompt.js'
 import {
   buildCastPrompt,
   buildDialoguePrompt,
+  extractPromptAddressRules,
+  extractPromptStructure,
   extractRequiredSpokenLines,
   isSingleLineRequest,
   normalizeCastPlan,
@@ -104,6 +106,16 @@ const WS_ISLAND_PROMPT =
   '写篇ws四人在无人岛寻宝的时候走散，天马司一个人醒来看到自己变成可怕的诡异了，回想起来原来是把司吃掉了，然后披上他的皮。司被伙伴们发现，询问后才意识到这个司不对劲。' +
   '要求称呼上笑梦是称呼司为司君（司くん）、类为类君（類くん）、宁宁为小宁宁（寧々ちゃん）。类称呼司为司君（司くん）、宁宁为宁宁（寧々）、笑梦为笑梦君（えむくん）。要求司自称我（おれ）'
 
+const WS_ISLAND_FULL_PROMPT =
+  '写篇ws四人在无人岛寻宝的时候走散，天马司一个人醒来看到自己变成可怕的诡异了，回想起来原来是把司吃掉了，然后披上他的皮，司才反应过来对哦我才是那个刚才遇到的怪物。' +
+  '司被伙伴们发现，询问后才意识到这个司不对劲，被套出话的视角不对劲（是怪物的视角），因为队友的提醒司才反应过来视角不对（自己好像说错了应该演的更像司的），' +
+  '他们认为现在的司已经不是司了（设定上司没有人类的认知了，就好像当自己本来就是怪物一样，总会说一些奇怪的词）' +
+  '（虽然他本人不那么认为，他依旧认为自己还是司，所以当他意识到伙伴们因为什么回避自己时，也会说就把我当成司的话进行安慰。' +
+  '要求称呼上司是直接称呼队友的名字的，宁宁是直接称呼队友的名字的，' +
+  '笑梦是称呼司为司君（司くん）、类为类君（類くん）、宁宁为小宁宁（寧々ちゃん）。' +
+  '类称呼司为司君（司くん）、宁宁为宁宁（寧々）、笑梦为笑梦君（えむくん）。' +
+  '（设定上笑梦读作えむ，类会称呼为えむくん）。要求司自称我（おれ）'
+
 test('complex WS group prompt keeps all four named characters even if the model collapses to 司 alone', () => {
   const view = makeView()
   const plan = normalizeCastPlan(
@@ -126,6 +138,65 @@ test('complex WS group prompt keeps all four named characters even if the model 
     targetMinutes: 3
   })
   assert.ok(prompt.user.includes('必须全部入选'), 'cast 提示词要明确要求点名角色全部入选')
+})
+
+test('复杂称呼设定逐条落地：并列枚举继承主语、带日文读音、不把设定句当剧情', () => {
+  const view = makeView()
+  const cast = [
+    { name: '司', fullName: '天马司' },
+    { name: '笑梦', fullName: '凤笑梦' },
+    { name: '宁宁', fullName: '草薙宁宁' },
+    { name: '类', fullName: '神代类' }
+  ]
+  const structure = extractPromptStructure(WS_ISLAND_FULL_PROMPT)
+  assert.ok(
+    !structure.plotBeats.some((beat) => beat.includes('要求司自称我')),
+    '要求自称类设定不能当成剧情事件'
+  )
+  assert.ok(
+    !structure.plotBeats.some((beat) => beat.includes('设定上笑梦读作えむ')),
+    '读音设定不能当成剧情事件'
+  )
+  assert.ok(structure.addressRules.some((rule) => rule.includes('要求司自称我（おれ）')))
+
+  const rules = extractPromptAddressRules(WS_ISLAND_FULL_PROMPT, cast)
+  const byKey = new Map(rules.map((rule) => [`${rule.from}>${rule.to}`, rule]))
+  assert.equal(byKey.get('司>笑梦')?.zh, '笑梦')
+  assert.equal(byKey.get('司>宁宁')?.zh, '宁宁')
+  assert.equal(byKey.get('司>类')?.zh, '类')
+  assert.equal(byKey.get('宁宁>司')?.zh, '司')
+  assert.equal(byKey.get('宁宁>笑梦')?.zh, '笑梦')
+  assert.equal(byKey.get('宁宁>类')?.zh, '类')
+  assert.equal(byKey.get('笑梦>司')?.zh, '司君')
+  assert.equal(byKey.get('笑梦>司')?.ja, '司くん')
+  assert.equal(byKey.get('笑梦>类')?.zh, '类君')
+  assert.equal(byKey.get('笑梦>类')?.ja, '類くん')
+  assert.equal(byKey.get('笑梦>宁宁')?.zh, '小宁宁')
+  assert.equal(byKey.get('笑梦>宁宁')?.ja, '寧々ちゃん')
+  assert.equal(byKey.get('类>司')?.zh, '司君')
+  assert.equal(byKey.get('类>司')?.ja, '司くん')
+  assert.equal(byKey.get('类>宁宁')?.zh, '宁宁')
+  assert.equal(byKey.get('类>宁宁')?.ja, '寧々')
+  assert.equal(byKey.get('类>笑梦')?.zh, '笑梦君')
+  assert.equal(byKey.get('类>笑梦')?.ja, 'えむくん')
+
+  const plan = normalizeCastPlan(
+    {
+      title: '无人岛',
+      event: '司被怪物取代',
+      cast: [{ modelId: 1013, name: '司', role: '主角' }]
+    },
+    view,
+    { scene: WS_ISLAND_FULL_PROMPT, personas: [], targetMinutes: 3 }
+  )
+  const planMap = new Map(
+    (plan.pairwiseAddress ?? []).map((rule) => [`${rule.from}>${rule.to}`, rule])
+  )
+  assert.equal(planMap.get('笑梦>司')?.zh, '司君')
+  assert.equal(planMap.get('笑梦>司')?.ja, '司くん')
+  assert.equal(planMap.get('类>笑梦')?.zh, '笑梦君')
+  assert.equal(planMap.get('类>笑梦')?.ja, 'えむくん')
+  assert.ok(plan.understanding?.addressRules.includes('要求司自称我（おれ）'))
 })
 
 test('Ln 线群像提示词会把串到 WS 的选角纠回 Leo/need', () => {

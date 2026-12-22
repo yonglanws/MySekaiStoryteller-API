@@ -428,6 +428,12 @@ const SUSPICION_RE =
 /** 面向编剧的否定式硬约束（「不要 OOC」「禁止旁白」），不是剧情事实。 */
 const WRITER_DIRECTIVE_RE = /^(?:请)?(?:不要|不能|不得|不许|禁止|避免|别让|千万别|切忌|严禁)/
 
+/** 括号/设定说明与「要求…」类指令：属于设定/约束，不是要按顺序演出的剧情事件。 */
+const PROMPT_SETTING_CLAUSE_RE =
+  /^(?:[（(]?\s*(?:设定上|设定|规则上|关系上|注意(?![到了])|备注)|要求|请务必|必须)/
+
+const PROMPT_ADDRESS_CLAUSE_RE = /(?:称呼|称作|称为|叫作|叫做|直呼|直接叫|直接称呼|自称|喊|叫)/
+
 const FILLER_PROMPT_CLAUSE_RE =
   /^(?:后续|然后|结果|于是|随后|其实|另外|而且|但是|不过|所以|同时|其中|设定上|设定|规则上|关系上)$/
 
@@ -497,6 +503,11 @@ export function extractPromptStructure(text: string): PromptStructure {
       }
       if (PROMPT_META_INSTRUCTION_RE.test(clause) || isSingleLineRequest(clause)) {
         result.metaInstructions.push(clause)
+        continue
+      }
+      if (PROMPT_SETTING_CLAUSE_RE.test(clause)) {
+        if (PROMPT_ADDRESS_CLAUSE_RE.test(clause)) result.addressRules.push(clause)
+        else result.constraints.push(clause)
         continue
       }
       if (isWriterDirectiveText(clause)) {
@@ -612,6 +623,10 @@ function resolvePromptCastTargets(text: string, entries: PromptCastEntry[]): Pro
 function cleanPromptCallToken(raw: string): string {
   let value = String(raw ?? '')
     .trim()
+    // 去掉「司君（司くん）」里的日文读音/备注括号，只留中文称呼本身。
+    .replace(/[（(][^）)]*[）)]/g, '')
+    .replace(/[）)]+$/g, '')
+    .trim()
     .replace(/^[「『“"'（(]+|[」』”"'）)]+$/g, '')
     .replace(/^(?:为|作|做|成|是|叫做|叫|称呼)\s*/g, '')
     .replace(/[，。；、！？!?.\s]+$/g, '')
@@ -622,6 +637,14 @@ function cleanPromptCallToken(raw: string): string {
   if (/^(?:名字|其名|姓名|全名)$/.test(value)) return ''
   if (!/^[\u4e00-\u9fffA-Za-z·～ー]+$/.test(value)) return ''
   return value
+}
+
+/** 从「司君（司くん）」这类写法里提取括号中的日文读音/称呼，供日文配音使用。 */
+function extractPromptCallJa(raw: string): string {
+  const match = /[（(]([^）)]+)[）)]/.exec(String(raw ?? ''))
+  const inner = match?.[1]?.trim() ?? ''
+  // 「寧々」里的々是 U+3005 叠字符，不在平假名/片假名区段内。
+  return /[\u3040-\u30ff\u3005]/.test(inner) ? inner : ''
 }
 
 const OTHER_CAST_WORDS_RE = /(?:两人|二人|大家|全员|对方|彼此|他们|她们|两个人)/
@@ -660,12 +683,16 @@ export function extractPromptAddressRules(
   if (entries.length < 2) return []
   const clauses = extractPromptStructure(text).addressRules
   const rules = new Map<string, StagedPairwiseAddress>()
-  const pushRule = (from: PromptCastEntry, to: PromptCastEntry, zh: string): void => {
+  const pushRule = (from: PromptCastEntry, to: PromptCastEntry, zh: string, ja?: string): void => {
     if (!from || !to || from.shortName === to.shortName || !zh) return
-    rules.set(`${from.shortName}::${to.shortName}`, {
+    const key = `${from.shortName}::${to.shortName}`
+    const prev = rules.get(key)
+    const resolvedJa = ja || prev?.ja
+    rules.set(key, {
       from: from.shortName,
       to: to.shortName,
-      zh
+      zh,
+      ...(resolvedJa ? { ja: resolvedJa } : {})
     })
   }
 
@@ -683,9 +710,21 @@ export function extractPromptAddressRules(
     recentMentioned.splice(0, recentMentioned.length, ...merged.slice(-6))
   }
 
+  const subjectEntriesFor = (subjectText: string): PromptCastEntry[] => {
+    const cleaned = subjectText
+      .replace(/^(?:会|则|就|都|也|均|平时|一直|向来|是|直接)+/g, '')
+      .replace(/(?:会|则是|则|是|都|也|均|平时|一直|向来|直接)+$/g, '')
+      .trim()
+    if (!cleaned) return []
+    return entries.filter((entry) => entryMentionedInText(cleaned, entry))
+  }
+
   for (const rawClause of clauses) {
     const clause = rawClause
-      .replace(/^(?:设定上|设定|规则上|关系上|其中|另外|而且|并且|同时|还有|注意)[，,\s]*/g, '')
+      .replace(
+        /^(?:(?:设定上|设定|规则上|关系上|其中|另外|而且|并且|同时|还有|注意|要求|请务必|请|必须|务必|称呼上)[，,\s]*)+/g,
+        ''
+      )
       .trim()
     if (!clause) continue
     noteClauseMentions(clause)
@@ -695,10 +734,7 @@ export function extractPromptAddressRules(
       clause
     )
     if (nameCall) {
-      const subjectText = (nameCall[1] ?? '')
-        .replace(/(?:则是|则|是|都|也|均|平时|一直|向来|直接)+$/g, '')
-        .trim()
-      const subjectEntries = entries.filter((entry) => entryMentionedInText(subjectText, entry))
+      const subjectEntries = subjectEntriesFor(nameCall[1] ?? '')
       const rest = (nameCall[2] ?? '').trim()
       if (subjectEntries.length > 0) {
         for (const subject of subjectEntries) {
@@ -717,37 +753,60 @@ export function extractPromptAddressRules(
       }
     }
 
-    // 2) 「A称呼B为X」「A叫B作X」「A称B为X」
-    const direct = /^(.+?)(?:称呼|称作|称为|叫作|叫做|叫|称|喊)(.+?)(?:为|作|做|成)(.+)$/.exec(
-      clause
-    )
-    // 3) 「A对B称呼为X」「A管B叫X」
-    const via =
-      /^(.+?)(?:对|管)(.+?)(?:称呼|称作|称为|叫作|叫做|叫|称|喊)(?:为|作|做|成)?(.+)$/.exec(clause)
-    // 4) 「A叫B「X」」
-    const quoted =
-      /^(.+?)(?:称呼|称作|称为|叫作|叫做|叫|称|喊)(.+?)[「『“"']([^」』”"']{1,12})[」』”"']$/.exec(
-        clause
+    // 2) 「A称呼B为X」「A叫B作X」「A称B为X」及其并列枚举：
+    //    「笑梦是称呼司为司君（司くん）、类为类君（類くん）、宁宁为小宁宁（寧々ちゃん）」
+    //    后续「B为X」继承前一段的主语 A。
+    const segments = clause
+      .split('、')
+      .map((segment) => segment.trim())
+      .filter(Boolean)
+    let inheritedSubjects: PromptCastEntry[] = []
+    for (const segment of segments) {
+      const direct = /^(.+?)(?:称呼|称作|称为|叫作|叫做|叫|称|喊)(.+?)(?:为|作|做|成)(.+)$/.exec(
+        segment
       )
-    const parsed = direct ?? via ?? quoted
-    if (!parsed) continue
-    const subjectText = (parsed[1] ?? '').trim()
-    const objectText = (parsed[2] ?? '').trim()
-    const callText = (parsed[3] ?? '').trim()
-    const subjectEntries = entries.filter((entry) => entryMentionedInText(subjectText, entry))
-    if (subjectEntries.length === 0) continue
-    const explicitTargets = resolvePromptCastTargets(objectText, entries)
-    const call = cleanPromptCallToken(callText)
-    for (const subject of subjectEntries) {
-      const targets =
-        explicitTargets.length > 0
-          ? explicitTargets
-          : OTHER_CAST_WORDS_RE.test(objectText)
-            ? resolveCollectiveTargets(subject, objectText, entries, recentMentioned)
-            : []
-      for (const target of targets) {
-        const zh = call || target.shortName
-        pushRule(subject, target, zh)
+      // 3) 「A对B称呼为X」「A管B叫X」
+      const via =
+        /^(.+?)(?:对|管)(.+?)(?:称呼|称作|称为|叫作|叫做|叫|称|喊)(?:为|作|做|成)?(.+)$/.exec(
+          segment
+        )
+      // 4) 「A叫B「X」」
+      const quoted =
+        /^(.+?)(?:称呼|称作|称为|叫作|叫做|叫|称|喊)(.+?)[「『“"']([^」』”"']{1,12})[」』”"']$/.exec(
+          segment
+        )
+      const parsed = direct ?? via ?? quoted
+      let subjectEntries: PromptCastEntry[] = []
+      let objectText = ''
+      let callText = ''
+      if (parsed) {
+        subjectEntries = subjectEntriesFor(parsed[1] ?? '')
+        objectText = (parsed[2] ?? '').trim()
+        callText = (parsed[3] ?? '').trim()
+      } else {
+        // 并列枚举的后续项：「类为类君」「宁宁为小宁宁」
+        const continuation = /^(.+?)(?:为|作|做|成|叫|称呼)(.+)$/.exec(segment)
+        if (!continuation || inheritedSubjects.length === 0) continue
+        subjectEntries = inheritedSubjects
+        objectText = (continuation[1] ?? '').trim()
+        callText = (continuation[2] ?? '').trim()
+      }
+      if (subjectEntries.length === 0) continue
+      if (parsed) inheritedSubjects = subjectEntries
+      const explicitTargets = resolvePromptCastTargets(objectText, entries)
+      const call = cleanPromptCallToken(callText)
+      const ja = extractPromptCallJa(callText)
+      for (const subject of subjectEntries) {
+        const targets =
+          explicitTargets.length > 0
+            ? explicitTargets
+            : OTHER_CAST_WORDS_RE.test(objectText)
+              ? resolveCollectiveTargets(subject, objectText, entries, recentMentioned)
+              : []
+        for (const target of targets) {
+          const zh = call || target.shortName
+          pushRule(subject, target, zh, ja || undefined)
+        }
       }
     }
   }
