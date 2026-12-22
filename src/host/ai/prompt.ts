@@ -1182,7 +1182,24 @@ export class CatalogView {
         detail.id?.toLowerCase() === stem ||
         (detail.file.toLowerCase().split('/').pop() ?? '').replace(/\.[^.]+$/, '') === stem
     )
-    if (exactId) return exactId
+    if (exactId) {
+      // 模型有时会选成另一所学校的校门/教室（例如「宫女学校门口」选成神山高校校门）：
+      // 场景里明确写了学校名且与精确命中的学校冲突时，不直接接受精确 ID，继续走语义匹配纠偏。
+      const scopedSchool = (entry: CatalogImage): '神山高校' | '宫益坂女子学园' | null => {
+        const hay =
+          `${entry.name} ${(entry.aliases ?? []).join(' ')} ${(entry.tags ?? []).join(' ')}`.toLowerCase()
+        if (/神山高校|神山高中/.test(hay)) return '神山高校'
+        if (/宫益坂女子学园|宫益坂女子高校|宮益坂|宫女/.test(hay)) return '宫益坂女子学园'
+        return null
+      }
+      const contextHints = extractSemanticBgHints(
+        [raw, contextHint.trim()].filter(Boolean).join(' ')
+      )
+      const exactSchool = scopedSchool(exactId)
+      if (!contextHints.schoolHint || !exactSchool || exactSchool === contextHints.schoolHint) {
+        return exactId
+      }
+    }
 
     const combinedQuery = [raw, contextHint.trim()].filter(Boolean).join(' ')
     const hints = extractSemanticBgHints(combinedQuery)
@@ -2617,9 +2634,14 @@ const SINGLE_MODE_FIDELITY_RULES = `
 
 ## 官方质感与反 AI 套话（Show, Don't Tell）
 - 用具体物件、转移话题、打断与迟疑停顿（……、——）侧面流露情绪；禁止心理咨询式独白与直白情绪总结（「其实我一直想说」「谢谢你总是这么温柔」「今天的经历让我明白」「内心深处」「温柔地包容」）。
+- 严禁 AI 大词与舞台腔（提线木偶、伪善辞令、令人作呕、粉身碎骨、窒息的地狱、自我感动、自导自演、罪魁祸首、大逆不道、居心叵测、一具空壳、冠冕堂皇、无声风暴、终极对决、救赎、羁绊、心意相通、共同成长、真正的意义）。
+- 严禁 AI 劝和/总结陈词（总而言之、总的来说、换位思考、各有各的道理、我们可以先冷静一下、作为…我建议、首先…其次）；不要反复说「我爱你」「我们是伙伴」这类关系标签，用具体的小动作、习惯和称呼体现。
 - 结尾最后 1~2 句不要升华说教或大团圆总结，收在安静的日常余韵、小约定、轻描淡写的吐槽或未说完的半句话里。
 - 允许抢话、听错、答非所问、各说各的再重新对上；不要每句都接得严丝合缝像在念对白稿。
 - 若下方提供了官方参考，只用于核对事实、关系与口吻，严禁照抄原句或复述原事件。`
+
+const SINGLE_LINE_REQUEST_HINT_RE =
+  /(?:只需要|只要|只需|仅需|仅要|只写|只说|只演|只讲|就)(?:这)?一句|一句话就行|一句就够|只来一句/
 
 /**
  * 结构化官方参考块：独立分节 + 显式防照抄声明，避免参考语料被当成可复述的正文。
@@ -2660,12 +2682,16 @@ export function buildStoryPrompt(
     isSekai: /sekai|世界/i.test(options.scene),
     isFlashback: /回忆|闪回/.test(options.scene)
   })}`
+  const singleLineHint = SINGLE_LINE_REQUEST_HINT_RE.test(options.scene)
+    ? `\n\n## 用户明确要求只演一句/短句\n只输出 1~3 句台词（必须包含用户指定的原句），不要扩写前因后果、不要加无关角色台词、不要为凑时长补写。`
+    : ''
   return {
     system: options.systemPrompt?.trim() || STORY_SYSTEM_PROMPT,
     user:
       user +
       canonGroundingBlock(options.ragContext) +
       SINGLE_MODE_FIDELITY_RULES +
+      singleLineHint +
       guidelines +
       emotionInstruction(options.emotionLabels)
   }

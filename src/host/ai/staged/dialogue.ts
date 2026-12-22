@@ -27,6 +27,7 @@ import {
   formatPairwiseAddressBlock,
   formatPromptAdherenceBlock,
   isRecord,
+  isSingleLineRequest,
   lineBudget,
   mergePairwiseAddresses,
   num,
@@ -48,12 +49,24 @@ import type {
   StagedPromptOptions
 } from './types'
 
+export const NATURAL_DIALOGUE_ANCHOR = [
+  '## 自然口语锚点（最高优先级，压过模型默认文风）',
+  '- 这是 PJSK 官方视觉小说里的真人对话，不是舞台剧、散文、辩论赛或 AI 范文。',
+  '- 严禁 AI 大词与网文腔：提线木偶、伪善辞令、令人作呕、粉身碎骨、窒息的地狱、自我感动、自导自演、罪魁祸首、大逆不道、居心叵测、一具空壳、冠冕堂皇、无声风暴、终极对决、救赎、羁绊、温柔地包容、心里暖暖的、心意相通、敞开心扉、共同成长、真正的意义。',
+  '- 严禁 AI 劝和/总结陈词：不要替双方做心理咨询，不要每段都收束成道理，不要说「总而言之/总的来说/换位思考/各有各的道理/我们可以先冷静一下/作为…我建议/首先…其次」。冲突就让话卡住、岔开、嘴硬或留白。',
+  '- 不要让人物替观众解说气氛或主题（「超有氛围」「这就是青春啊」「这就是我们的羁绊」）。',
+  '- 不要动不动每句都用「……」或「——」开头，不要复读对方刚说的词加问号，不要连续三句以上同句式、同长度。',
+  '- 每个人按自己的目的说话：会抢话、答非所问、改口、说错话、用具体小事回应，不是轮流汇报心情。',
+  '- 官方角色不会把关系标签挂在嘴边：恋人、伙伴、家人等关系用具体的小动作、习惯和称呼体现，不要反复说「我爱你」「我们是伙伴」这类空话。'
+].join('\n')
+
 export function buildDialoguePrompt(
   view: CatalogView,
   plan: StagedCastPlan,
   options: StagedPromptOptions
 ): StagedMessages {
-  const budget = lineBudget(options.targetMinutes)
+  const singleLine = Boolean(plan.understanding?.singleLineRequest) || isSingleLineRequest(options.scene)
+  const budget = singleLine ? 2 : lineBudget(options.targetMinutes)
   const dialogueContextText = [
     options.scene,
     plan.event,
@@ -179,15 +192,19 @@ export function buildDialoguePrompt(
     ]
   }
 
-  const minLines = Math.max(10, Math.round(budget * 0.92))
-  const maxLines = Math.max(14, Math.round(budget * 1.2))
+  const minLines = singleLine ? 1 : Math.max(10, Math.round(budget * 0.92))
+  const maxLines = singleLine ? 3 : Math.max(14, Math.round(budget * 1.2))
   const adherenceBlock = formatPromptAdherenceBlock(plan, budget)
+  const singleLineRule = singleLine
+    ? '- **用户明确要求只演这一句/短句**：只输出 1~3 句台词（必须包含用户指定的原句），不要扩写前因后果，不要加其他角色台词，不要为了凑时长补写。'
+    : ''
 
   return {
     system: [
       '你是 Project SEKAI 视觉小说编剧。这是五阶段创作的第二轮：只写台词稿（禁止写动作/表情/镜头/旁白括号）。',
       '以「出场角色完整重写人设」作为第一真相源——角色的性格、重要记忆、关系边界、语言与风格、会说与绝不会说、称呼规范压倒一切通用猜测。只输出一个 JSON 对象。',
       '用户原始要求与提示词贴合清单是最高优先级：原文里的情节点、前情背景、知识边界、称呼设定与禁忌逐字核对；前情只作背景/暗示不按顺序重演，秘密靠回避/改口/转移话题/沉默演出来不得直白说破，原文指定称呼严格照用；冲突时以用户原文为准。',
+      NATURAL_DIALOGUE_ANCHOR,
       options.systemPrompt?.trim() ?? ''
     ]
       .filter(Boolean)
@@ -204,9 +221,9 @@ ${scenesSummary ? `\n分幕：\n${scenesSummary}` : ''}
 ${outline}
 ${researchBriefBlock}${groundingBrief}${
       fewShotExcerpts ? `\n## 官方对白节奏样例（只学断句停顿，严禁照抄）\n${fewShotExcerpts}\n` : ''
-    }## 写作与格式规范（目标约 ${budget} 句，范围 ${minLines}~${maxLines} 句 / ${options.targetMinutes} 分钟）
+    }## 写作与格式规范（目标约 ${singleLine ? '1~2' : budget} 句，范围 ${minLines}~${maxLines} 句 / ${singleLine ? '短句' : `${options.targetMinutes} 分钟`}）
 - 中文输出，用 \`turns\`（\`speaker\` + \`lines\`；每条可以是字符串，或 \`{ "content": "说出口的话", "inner": "没说出口的心理" }\`，可带 \`scene\`/\`pauseBefore\` 1.0|1.5/\`closeWindowAfter\`）。
-- **台词只写说出口的话**：每一句 content 都会被该角色的语音原样念出来。**不要**在 content 里写括号内心独白、心理描写、动作、神态或旁白（\`（……好安静）\`、\`（心里一紧）\`、\`*叹气*\`、\`他转过身\` 一律禁止）。心理活动放进该行的 \`inner\`（不超过 30 字，只给配音与表演阶段当潜台词，不会显示也不会念出来）；说不出口的时刻用改口、抢话、反问来演，或用纯 \`……\` 的无声反应句（全片最多 2 句）。
+${singleLineRule}${singleLineRule ? '\n' : ''}- **台词只写说出口的话**：每一句 content 都会被该角色的语音原样念出来。**不要**在 content 里写括号内心独白、心理描写、动作、神态或旁白（\`（……好安静）\`、\`（心里一紧）\`、\`*叹气*\`、\`他转过身\` 一律禁止）。心理活动放进该行的 \`inner\`（不超过 30 字，只给配音与表演阶段当潜台词，不会显示也不会念出来）；说不出口的时刻用改口、抢话、反问来演，或用纯 \`……\` 的无声反应句（全片最多 2 句）。
 - **每个人听起来都必须是不同的真人**：句长、标点、口头禅按人设拉开差距——直球的角色用感叹号、连珠炮和招牌口头禅，毒舌的角色用反问和吐槽，温和的角色才用省略号。省略号只留给真正的停顿与欲言又止，**不要动不动就以「……」开口**；日常对话里没有人整天欲言又止。
 - 贴近官方连说节奏：1/3 单句短反应（>=${Math.max(4, Math.round(budget * 0.25))} 个），1/2 为 2~3 句自然连说，情绪最重处可用 5~6 条（最多 1 处）；平均 18~21 字，每行 <=30 字宽、最多 3 行。
 - 像真人对话，不是轮流汇报心情：角色带着各自的目的说话，会误解、抢话、岔开话题、嘴硬、开玩笑、说一半才吐真话；情绪靠具体的话和细节透出来，不要让角色把自己的心理总结给观众听，也不要用台词交代剧情。
@@ -227,14 +244,18 @@ ${JSON.stringify(example, null, 2)}
 function resolveDialogueSpeaker(plan: StagedCastPlan, value: unknown): StagedCastMember | null {
   const text = str(value).trim()
   if (!text) return null
-  const lower = text.toLowerCase()
+  const lower = text.toLowerCase().replace(/\s+/g, '')
   return (
-    plan.cast.find(
-      (member) =>
-        member.name.toLowerCase() === lower ||
-        member.fullName.toLowerCase() === lower ||
-        String(member.modelId) === text
-    ) ?? null
+    plan.cast.find((member) => {
+      const name = member.name.toLowerCase().replace(/\s+/g, '')
+      const full = member.fullName.toLowerCase().replace(/\s+/g, '')
+      if (name === lower || full === lower || String(member.modelId) === text) return true
+      // 模型偶尔写全名/短名/带称呼的变体（「凤笑梦」「天马司君」）：长名互相包含也算命中，
+      // 单字短名只做精确匹配，避免「司」误吞「司仪」之类的词。
+      if (name.length >= 2 && (lower.includes(name) || name.includes(lower))) return true
+      if (full.length >= 2 && (lower.includes(full) || full.includes(lower))) return true
+      return false
+    }) ?? null
   )
 }
 
@@ -361,8 +382,36 @@ export function normalizeDialogue(
   }
 
   if (lines.length > maxLines) lines.length = maxLines
-  if (lines.length < 2) return null
+  const allowSingleLine = Boolean(plan.understanding?.singleLineRequest)
+  if (lines.length < (allowSingleLine ? 1 : 2)) return null
   return { title: titleOrDefault(doc.title, plan.title), lines }
+}
+
+/**
+ * 台词稿漏掉出场角色时的定点修复：用户点名的角色一句都没说，不能把他们的戏
+ * 并进另一个人的独白里；要求模型基于上一轮稿重写完整 turns，让缺失角色各自开口。
+ */
+export function buildDialogueMissingCastPrompt(
+  view: CatalogView,
+  plan: StagedCastPlan,
+  options: StagedPromptOptions,
+  previous: StagedDialogue,
+  missing: readonly string[]
+): StagedMessages {
+  const base = buildDialoguePrompt(view, plan, options)
+  const missingList = missing.map((name) => name.trim()).filter(Boolean)
+  const previousJson = JSON.stringify(previous, null, 2)
+  return {
+    system: base.system.replace('第二轮：只写台词稿', 'dialogue-cast-repair 阶段：补齐缺失角色的台词'),
+    user: `${base.user}\n\n## 上一轮台词稿的问题
+出场角色 ${missingList.join('、')} 一句台词都没有。用户明确要求/剧情需要这些角色参与，不能把他们的戏并进别人的独白里，也不能让在场角色对着空气说话。
+请基于上一轮台词稿重写完整台词稿：保留已有剧情走向、用户指定台词与说话人顺序，让 ${missingList.join('、')} 各自开口（每人至少 1~2 句），并把原本由别人代说的内容改回本人说。
+
+上一轮台词稿：
+${previousJson.slice(0, 8000)}
+
+只输出完整的 turns JSON 对象。`
+  }
 }
 
 export function buildDialogueRepairPrompt(
@@ -630,7 +679,7 @@ ${lineBlocks}
 ## 改写要求
 - 仅输出 \`replacements\` 数组，每项含 \`id\` 与改写后的 \`content\`。
 - 去掉 AI 心理咨询套话、动作旁白与说教总结，改用具体细节、停顿（……、——）或侧面回应表达。
-- 省略号只留给真正的欲言又止：若问题是省略号过载，必须把普通陈述句里的「……」删掉或改成句号/逗号，把含省略号句占比压到 40% 以下。
+- 省略号只留给真正的欲言又止：若问题是省略号过载，必须把普通陈述句里的「……」删掉或改成句号/逗号，把含省略号句占比压到 25% 以下。
 - 保持该说话者的语感（口头禅、句尾习惯、称呼方式）；不要把所有人都改成同一种温和口吻。
 - 若问题写着「用户明确要求」或「官方钩子」，就把缺失的人/物/事自然带进这一句（用具体名词，不要另起一段解释）。
 - 若问题是结尾说教，就用开场意象或日常小约定轻巧回扣，不作总结陈词。
@@ -704,7 +753,7 @@ ${linesBlock}
 2. 核对称呼是否严格符合「角色两两称呼表」，不得把姓氏/网名/正式称呼混用。
 3. 将直白说教或平淡应付的台词改写为更有潜台词、动作留白或真实记忆呼应的对白（禁止夹带括号动作描写；每行 <=30 字宽、最多 3 行）。
 4. 贴合用户原始需求：每个情节点都要真的演出来（不是被角色一句话复述），顺序与因果不走样，风格基调贯穿到底，用户给出的台词原样出现；用户点名的扮演/剧中剧分配（含黑衣人、旁白等小角色）必须由角色亲口说出来；前情只作背景/暗示，不按顺序演成后续情节；知识边界/秘密必须靠回避、改口、转移话题或沉默演出来，不能由角色直白说破，也不能让不知情角色表现得像已知；用户指定称呼严格照用；走样处按用户的版本改回。
-5. 台词只留说出口的话：内心独白不能留在 content 里（会被语音念出来）——改成说出口的话，或改成纯「……」的无声反应并把心理写进该行的 \`inner\`。省略号只留给真正的停顿，Linter 点名「以省略号开头」的句子去掉开头的「……」，改回这个角色平时的语气；全场含省略号句超过 40% 时把普通陈述句的省略号删掉/改句号，切实压低比例。
+5. 台词只留说出口的话：内心独白不能留在 content 里（会被语音念出来）——改成说出口的话，或改成纯「……」的无声反应并把心理写进该行的 \`inner\`。省略号只留给真正的停顿，Linter 点名「以省略号开头」的句子去掉开头的「……」，改回这个角色平时的语气；全场含省略号句超过 30% 时把普通陈述句的省略号删掉/改句号，切实压低比例。
 6. 多行台词的换行统一使用 \`\\n\`，严禁用 \`/\` 或 \` / \` 表示换行。
 7. 去掉 AI 升华腔：「不是A，是B」式解释句（「不是想占有，是怕失去」「那不是你的错，只是……」）全片至多 1 次，多出来的改成具体细节、举例或答非所问；也不要让人物替观众解说气氛或主题。
 8. 场景质感与私人小习惯有没有真的长进台词里；重要情绪是不是一步到位（应该先掩饰、再漏出一半、最后才承认或爆发），有没有「话到嘴边又咽回去」的拍子。

@@ -46,6 +46,8 @@ export {
   resolveCastPersonas,
   formatCanonGroundingBrief,
   formatLineSubtext,
+  formatDialogueLineForPrompt,
+  mergePairwiseAddresses,
   formatPromptAdherenceBlock,
   formatPromptConstraintsBrief,
   buildSharedContextPrefix,
@@ -54,8 +56,11 @@ export {
   extractPromptStructure,
   extractPromptAddressRules,
   extractQuotedLines,
+  extractExplicitSpokenLines,
+  extractRequiredSpokenLines,
   extractRoleAssignments,
   isKnowledgeBoundaryText,
+  isSingleLineRequest,
   splitPromptBeats,
   type PromptStructure
 } from './staged/helpers'
@@ -66,10 +71,12 @@ export {
   fallbackCastPlan
 } from './staged/cast'
 export {
+  NATURAL_DIALOGUE_ANCHOR,
   buildDialoguePrompt,
   normalizeDialogue,
   buildDialogueRepairPrompt,
   buildDialogueQuoteRepairPrompt,
+  buildDialogueMissingCastPrompt,
   buildDialogueLengthPrompt,
   countDialogueChars,
   condenseDialogue,

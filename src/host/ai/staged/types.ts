@@ -100,6 +100,8 @@ export interface StagedPromptUnderstanding {
   roleAssignments?: string[]
   /** 一句话的题材与基调（恐怖 / 悬疑 / 喜剧 / 催泪……），台词与表演都按它定调 */
   styleAnchor?: string
+  /** 用户明确要求只演一句/短句（「只需要这一句」）：禁止为凑时长扩写 */
+  singleLineRequest?: boolean
   canonHooks: string[]
   avoidList: string[]
 }

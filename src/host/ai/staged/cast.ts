@@ -20,11 +20,13 @@ import {
   extractPromptAddressRules,
   extractPromptStructure,
   extractQuotedLines,
+  extractRequiredSpokenLines,
   extractRoleAssignments,
   formatCanonGroundingBrief,
   isBackstoryText,
   isKnowledgeBoundaryText,
   isRecord,
+  isSingleLineRequest,
   isWriterDirectiveText,
   lineBudget,
   matchBgm,
@@ -57,7 +59,7 @@ import type {
 } from './types'
 
 const EXPLICIT_GROUP_INTENT_RE =
-  /大家|全员|全体|全团|全队|众人|成员们|其他成员|其余成员|队友们|三人|四人|五人|聚会|团建|live|演唱会|文化祭/i
+  /大家|全员|全体|全团|全队|众人|成员们|其他成员|其余成员|队友们|三人|四人|五人|聚会|团建|live|演唱会|文化祭|ln线/i
 
 const META_EVENT_STYLE_RE = /活动风格|活动剧情|活动卡面|活动向|20\d\d\s*年活动/g
 
@@ -438,16 +440,25 @@ export function buildCastPrompt(view: CatalogView, options: StagedPromptOptions)
   const mentionedLabels = mentionedModels
     .map((m) => `${view.shortName(m)}(modelId=${m.id})`)
     .join('、')
+  const singleLine = isSingleLineRequest(options.scene)
   const castRule =
     view.models.length <= 2
       ? '从角色池选 1~2 名角色（默认 2 人；仅明确要求独白时选 1 人）。'
-      : mentionedModels.length >= 2 && !asksForGroup
-        ? `用户已明确点名出场角色（${mentionedLabels}），且未要求其他成员或群像加入：**本次严格只选这 ${mentionedModels.length} 名角色**，严禁擅自加入未点名的同组合队友或其他无关角色。`
-        : mentionedModels.length === 1 && !asksForGroup
-          ? `用户已明确点名「${mentionedLabels}」：若描述为单人独白则只选这 1 人；若需要对手戏且剧情隐含另一位搭档，最多再配 1 名最相关角色（共 1~2 人），切勿无故拉入未提及的多余队友。`
-          : groupStyle
-            ? '本场偏向团体/活动场景：建议选 **3~5 名角色** 参演，用 scenes 或 stageGroup 安排每幕 1~2 人在场（官方 Normal 模式每次最多 2 人同台，通过 2 人交叠淡出淡入轮换上场）。'
-            : '按场景需要选 **2~5 名角色**（双人对话选 2 人，日常同框为主、内心独白或思索时也允许切单人 Center 留白；团体/活动场景选 3~5 人并按场景或对话轮换保持每次最多 2 人在场；仅明确独白选 1 人），严禁擅自加入未提及的多余角色。'
+      : singleLine
+        ? `用户明确要求只演一句/短句：只选用户点名的角色（${mentionedLabels || '1 人'}），不要加入额外角色，不要扩写剧情。`
+        : mentionedModels.length >= 2
+          ? `用户已明确点名出场角色（${mentionedLabels}），**这些角色必须全部入选，一个都不能漏**${
+              asksForGroup
+                ? `；用户同时要求团体/群像，建议选 **3~5 名角色** 参演（可在 5 人上限内补充 1~2 名同团体角色，但不得挤掉点名角色）。`
+                : `，且未要求其他成员或群像加入：本次严格只选这 ${mentionedModels.length} 名角色，严禁擅自加入未点名的同组合队友或其他无关角色。`
+            }`
+          : mentionedModels.length === 1 && !asksForGroup
+            ? `用户已明确点名「${mentionedLabels}」：若描述为单人独白则只选这 1 人；若需要对手戏且剧情隐含另一位搭档，最多再配 1 名最相关角色（共 1~2 人），切勿无故拉入未提及的多余队友。`
+            : groupStyle
+              ? `本场偏向团体/活动场景：建议选 **3~5 名角色** 参演${
+                  sceneUnitHint ? `，优先从「${sceneUnitHint}」组合里选人，不要串到其他团` : ''
+                }，用 scenes 或 stageGroup 安排每幕 1~2 人在场（官方 Normal 模式每次最多 2 人同台，通过 2 人交叠淡出淡入轮换上场）。`
+              : '按场景需要选 **2~5 名角色**（双人对话选 2 人，日常同框为主、内心独白或思索时也允许切单人 Center 留白；团体/活动场景选 3~5 人并按场景或对话轮换保持每次最多 2 人在场；仅明确独白选 1 人），严禁擅自加入未提及的多余角色。'
 
   return {
     system: [
@@ -461,7 +472,11 @@ ${options.scene}
 
 - 语言：中文（台词 content 用中文，日文 ttsText 由宿主另行翻译）
 - 目标时长：约 ${options.targetMinutes} 分钟，约 ${budget} 句台词（按 PJSK 配音与停顿约 7 秒/句换算，凝练紧凑，切勿注水拉长）
-- 只演完一个核心事件或情绪弧光，禁止塞入多条无关支线${preCastRagBlock}
+- 只演完一个核心事件或情绪弧光，禁止塞入多条无关支线${
+    singleLine
+      ? '\n- 用户明确要求只演一句/短句：目标时长与句数不是扩写理由，只保留用户指定的那一句/短句，禁止加戏。'
+      : ''
+  }${preCastRagBlock}
 
 ## 可选角色（modelId — 显示名；含重写人设记忆与关系；若角色有 [服装: ...=ID]，按场合直接选对应 modelId）
 ${models || '（资源目录为空）'}${subModelsBlock}${candidateAddressBlock}${researchBriefBlock}
@@ -629,15 +644,66 @@ export function normalizeCastPlan(
   if (cast.length === 0) return null
 
   // 用户点名的角色必须真的进 cast。模型偶发会把「瑞希和绘名」写成同组合其他成员，
-  // 提示词已经明确要求严格只选点名角色，这里再做一次确定性兜底：点名 >=2 且不是
-  // 群像请求时，以点名角色为准，保留模型给这些角色写的 role，丢掉未点名的加戏角色。
+  // 或把「WS 四人」这类群像请求缩成一个人；这里做确定性兜底：
+  // - 点名 >=1 的角色全部保留；
+  // - 群像请求时在 5 人上限内补充同团/模型选出的其他角色（点名角色绝不被挤掉）；
+  // - 非群像点名 >=2 时严格只留点名角色。
   const mentionedModels = findMentionedPrimaryModels(options.scene, view.primaryModels())
   const asksForGroup = EXPLICIT_GROUP_INTENT_RE.test(options.scene.replace(META_EVENT_STYLE_RE, ''))
-  if (!asksForGroup && mentionedModels.length >= 2) {
+  const sceneUnitHint = inferUnitFromText(options.scene)
+  const singleLineScene = isSingleLineRequest(options.scene)
+  if (singleLineScene && mentionedModels.length >= 1) {
+    const model = mentionedModels[0]
+    const existing = cast.find((member) => member.modelId === model.id)
+    cast.splice(0, cast.length, existing ?? castMemberFor(view, model, ''))
+  } else if (mentionedModels.length >= 1) {
     const required = mentionedModels.slice(0, 5)
     const byId = new Map(cast.map((member) => [member.modelId, member]))
-    const enforced = required.map((model) => byId.get(model.id) ?? castMemberFor(view, model, ''))
-    cast.splice(0, cast.length, ...enforced)
+    const requiredMembers = required.map(
+      (model) => byId.get(model.id) ?? castMemberFor(view, model, '')
+    )
+    if (asksForGroup) {
+      const extras = cast.filter(
+        (member) =>
+          !requiredMembers.some((req) => req.modelId === member.modelId) &&
+          (!sceneUnitHint ||
+            normalizeUnit(view.modelById(member.modelId)?.unit) === sceneUnitHint)
+      )
+      const merged = [...requiredMembers, ...extras]
+      if (sceneUnitHint && merged.length < 4) {
+        const unitModels = view
+          .primaryModels()
+          .filter(
+            (model) =>
+              !model.isSubCharacter &&
+              normalizeUnit(model.unit) === sceneUnitHint &&
+              !merged.some((member) => member.modelId === model.id)
+          )
+        for (const model of unitModels) {
+          if (merged.length >= 4) break
+          merged.push(castMemberFor(view, model, ''))
+        }
+      }
+      cast.splice(0, cast.length, ...merged.slice(0, 5))
+    } else if (mentionedModels.length >= 2) {
+      cast.splice(0, cast.length, ...requiredMembers)
+    } else if (!cast.some((member) => member.modelId === requiredMembers[0].modelId)) {
+      cast.unshift(requiredMembers[0])
+    }
+  } else if (asksForGroup && sceneUnitHint) {
+    // 用户只写了「Ln线 / 25时团建」这类组合名，没逐一点名：模型若串到别的团，按组合名纠回。
+    const unitModels = view
+      .primaryModels()
+      .filter((model) => !model.isSubCharacter && normalizeUnit(model.unit) === sceneUnitHint)
+    if (unitModels.length >= 2) {
+      const byId = new Map(cast.map((member) => [member.modelId, member]))
+      const inUnit = cast.filter(
+        (member) => normalizeUnit(view.modelById(member.modelId)?.unit) === sceneUnitHint
+      )
+      if (inUnit.length === 0) {
+        cast.splice(0, cast.length, ...unitModels.slice(0, 4).map((m) => byId.get(m.id) ?? castMemberFor(view, m, '')))
+      }
+    }
   }
 
   const outline = Array.isArray(doc.outline)
@@ -754,8 +820,9 @@ export function normalizeCastPlan(
   // 模型偶尔会改写或补写引号内容；只接受在用户提示词原文中逐字出现的台词引用，
   // 标题/术语/曲名等普通引号短语已在 extractQuotedLines 里排除，不能混进硬校验。
   // 重复条目只保留一次。
-  const sourceQuotes = extractQuotedLines(options.scene)
+  const sourceQuotes = extractRequiredSpokenLines(options.scene)
   const sourceQuoteSet = new Set(sourceQuotes)
+  const singleLine = isSingleLineRequest(options.scene)
   const parseQuotedLines = (val: unknown): string[] => {
     const out: string[] = []
     if (!Array.isArray(val)) return out
@@ -817,6 +884,7 @@ export function normalizeCastPlan(
         8
       ),
       styleAnchor: oneLine(u.styleAnchor ?? u.style, 80),
+      ...(singleLine ? { singleLineRequest: true } : {}),
       canonHooks: parseStringList(u.canonHooks),
       avoidList: parseStringList(u.avoidList)
     }
@@ -904,6 +972,7 @@ export function normalizeCastPlan(
       parsed.quotedLines.length > 0 ||
       parsed.roleAssignments.length > 0 ||
       Boolean(parsed.styleAnchor) ||
+      Boolean(parsed.singleLineRequest) ||
       parsed.canonHooks.length > 0 ||
       parsed.avoidList.length > 0
     ) {
@@ -916,20 +985,22 @@ export function normalizeCastPlan(
       options.scene,
       cast.map((member) => member.name)
     )
-    const quotedLines = extractQuotedLines(options.scene)
+    const quotedLines = extractRequiredSpokenLines(options.scene)
     const fallbackBeats = promptStructure.plotBeats.length >= 2 ? promptStructure.plotBeats : []
     const hasStructure =
       fallbackBeats.length > 0 ||
       promptStructure.backstory.length > 0 ||
       promptStructure.knowledgeBoundaries.length > 0 ||
       promptStructure.addressRules.length > 0 ||
-      promptStructure.constraints.length > 0
+      promptStructure.constraints.length > 0 ||
+      singleLine
     if (roles.length > 0 || quotedLines.length > 0 || hasStructure) {
       understanding = {
         explicitRequests: [],
         implicitSubtext: '',
         relationshipDynamic: '',
         emotionalArc: '',
+        ...(singleLine ? { singleLineRequest: true } : {}),
         ...(fallbackBeats.length > 0 ? { plotBeats: fallbackBeats } : {}),
         ...(promptStructure.backstory.length > 0 ? { backstory: promptStructure.backstory } : {}),
         ...(promptStructure.knowledgeBoundaries.length > 0
@@ -1026,15 +1097,28 @@ export function fallbackCastPlan(view: CatalogView, options: StagedPromptOptions
     pool.push(model)
   }
   const mentioned = findMentionedPrimaryModels(options.scene, pool)
-  const models =
-    mentioned.length >= 2 ? mentioned.slice(0, 5) : pool.slice(0, Math.min(2, pool.length))
+  const singleLine = isSingleLineRequest(options.scene)
+  const fallbackUnitHint = inferUnitFromText(options.scene)
+  const mentionedModels = singleLine
+    ? mentioned.slice(0, 1)
+    : mentioned.length >= 2
+      ? mentioned.slice(0, 5)
+      : mentioned.length === 1 && EXPLICIT_GROUP_INTENT_RE.test(options.scene)
+        ? (() => {
+            const unitModels = pool.filter(
+              (model) =>
+                model.id !== mentioned[0].id && normalizeUnit(model.unit) === fallbackUnitHint
+            )
+            return [mentioned[0], ...unitModels].slice(0, 4)
+          })()
+        : pool.slice(0, Math.min(2, pool.length))
+  const models = mentionedModels.length > 0 ? mentionedModels : pool.slice(0, Math.min(2, pool.length))
   const cast = models.map((model) => castMemberFor(view, model))
   const backgroundLock = view.explicitBackgroundLock(options.scene)
   const bg =
     backgroundLock ||
     view.pickScenicFallbackImage(`${options.scene} ${cast.map((c) => c.name).join(' ')}`) ||
     view.defaultImage()
-  const fallbackUnitHint = inferUnitFromText(options.scene)
   const promptStructure = extractPromptStructure(options.scene)
   const promptAddressRules = extractPromptAddressRules(options.scene, cast)
   const pairwiseAddress = mergePairwiseAddresses(
@@ -1046,7 +1130,7 @@ export function fallbackCastPlan(view: CatalogView, options: StagedPromptOptions
       ...(options.scene ? { contextText: options.scene } : {})
     }
   )
-  const quotedLines = extractQuotedLines(options.scene)
+  const quotedLines = extractRequiredSpokenLines(options.scene)
   const roles = extractRoleAssignments(
     options.scene,
     cast.map((member) => member.name)
@@ -1059,7 +1143,8 @@ export function fallbackCastPlan(view: CatalogView, options: StagedPromptOptions
     promptStructure.backstory.length > 0 ||
     promptStructure.knowledgeBoundaries.length > 0 ||
     promptStructure.addressRules.length > 0 ||
-    promptStructure.constraints.length > 0
+    promptStructure.constraints.length > 0 ||
+    singleLine
   return {
     title: options.title ?? '',
     event: oneLine(options.scene, 300),
@@ -1075,6 +1160,7 @@ export function fallbackCastPlan(view: CatalogView, options: StagedPromptOptions
             implicitSubtext: '',
             relationshipDynamic: '',
             emotionalArc: '',
+            ...(singleLine ? { singleLineRequest: true } : {}),
             ...(fallbackBeats.length > 0 ? { plotBeats: fallbackBeats } : {}),
             ...(promptStructure.backstory.length > 0
               ? { backstory: promptStructure.backstory }

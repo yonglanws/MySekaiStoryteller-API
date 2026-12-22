@@ -6,12 +6,18 @@ import { extractJson, LlmClient, type ChatMessage, type ChatResult, type ChatUsa
 import {
   inferUnitFromText,
   loadPersonas,
+  normalizePjskTerminology,
   normalizeUnit,
   resolvePersonaByName,
   type PersonaEntry,
   type PersonaLookupOptions
 } from './personas'
-import { buildChatPrompt, buildStoryPrompt, CatalogView } from './prompt'
+import {
+  buildChatPrompt,
+  buildStoryPrompt,
+  CatalogView,
+  formatImagePromptLine
+} from './prompt'
 import {
   applyDialoguePolish,
   applyDirectorReviewPatches,
@@ -21,7 +27,9 @@ import {
   buildDialoguePolishPrompt,
   buildDialogueRepairPrompt,
   buildDialogueQuoteRepairPrompt,
+  buildDialogueMissingCastPrompt,
   buildDialogueLengthPrompt,
+  NATURAL_DIALOGUE_ANCHOR,
   applyDirectionDensityPatch,
   buildDirectionDensityPrompt,
   buildDirectionPrompt,
@@ -49,8 +57,12 @@ import {
   resolveCastPersonas,
   estimateDialogueSeconds,
   extractQuotedLines,
+  extractRequiredSpokenLines,
+  isSingleLineRequest,
   resolveStoryMinutes,
   stripSpokenInnerMonologue,
+  formatDialogueLineForPrompt,
+  mergePairwiseAddresses,
   type LlmPipeline,
   type StagedCastPlan,
   type StagedDialogue,
@@ -59,9 +71,10 @@ import {
   type StagedPairwiseAddress,
   type StagedPromptOptions,
   type StagedStaging,
-  type StagedVoiceDirectionLine
+  type StagedVoiceDirectionLine,
+  type StagedCastMember
 } from './staged'
-import { validateAndFixStory, type ValidationResult } from './validate'
+import { validateAndFixStory, normalizeDialogueLineBreaks, type ValidationResult } from './validate'
 import { sanitizeStorySekaiBgms } from './bgmGuard'
 import {
   lintDialogueFidelity,
@@ -123,7 +136,7 @@ function assertSingleStoryRequiredQuotes(
   view: CatalogView,
   prompt: string
 ): void {
-  const quotedLines = extractQuotedLines(prompt)
+  const quotedLines = extractRequiredSpokenLines(prompt)
   if (quotedLines.length === 0) return
   const lines: StagedDialogue['lines'] = []
   for (const snippet of story.snippets) {
@@ -230,11 +243,44 @@ export interface GenerateStoryMeta {
   agentSteps?: number
   /** 导演终审评估与修补摘要（agent 或 staged 启用导演终审时产出） */
   directorReview?: DirectorReviewRecord
+  /** 按任务编号修改润色时的一句话改动摘要 */
+  revisionSummary?: string
 }
 
 export interface GenerateStoryResult {
   story: StoryData
   meta: GenerateStoryMeta
+}
+
+export interface ReviseStoryOptions {
+  story: StoryData
+  /** 用户的修改/润色要求（最高优先级） */
+  instruction: string
+  translateForTts?: boolean
+  signal?: AbortSignal
+}
+
+export interface ReviseStoryResult {
+  story: StoryData
+  meta: GenerateStoryMeta
+}
+
+interface RevisionPatch {
+  summary: string
+  replacements: Array<{
+    index: number
+    speaker?: string
+    content?: string
+    emotion?: string
+  }>
+  deletions: number[]
+  insertions: Array<{
+    after: number
+    speaker: string
+    content: string
+    emotion?: string
+  }>
+  background?: string
 }
 
 export class StoryGenerationError extends Error {
@@ -247,6 +293,76 @@ export class StoryGenerationError extends Error {
     this.details = details
     this.raw = raw
   }
+}
+
+const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+function normalizeRevisionContent(value: unknown): string {
+  if (typeof value !== 'string') return ''
+  return normalizeDialogueLineBreaks(normalizePjskTerminology(value)).trim()
+}
+
+/** 把模型返回的修改补丁归一化成安全可应用的操作（越界/空内容一律丢弃）。 */
+export function normalizeRevisionPatch(raw: unknown, talkCount: number): RevisionPatch | null {
+  if (!isPlainRecord(raw)) return null
+  const doc = isPlainRecord(raw.patch) ? raw.patch : raw
+  const inRange = (value: unknown): value is number =>
+    typeof value === 'number' && Number.isInteger(value) && value >= 0 && value < talkCount
+  const replacements: RevisionPatch['replacements'] = []
+  if (Array.isArray(doc.replacements)) {
+    for (const item of doc.replacements.slice(0, 80)) {
+      if (!isPlainRecord(item) || !inRange(item.index)) continue
+      const content = normalizeRevisionContent(item.content)
+      const speaker = typeof item.speaker === 'string' ? item.speaker.trim() : ''
+      const emotion = typeof item.emotion === 'string' ? item.emotion.trim() : ''
+      if (!content && !speaker && !emotion) continue
+      replacements.push({
+        index: item.index,
+        ...(speaker ? { speaker } : {}),
+        ...(content ? { content } : {}),
+        ...(emotion ? { emotion } : {})
+      })
+    }
+  }
+  const deletions: number[] = []
+  if (Array.isArray(doc.deletions)) {
+    for (const item of doc.deletions.slice(0, 40)) {
+      if (inRange(item) && !deletions.includes(item)) deletions.push(item)
+    }
+  }
+  const insertions: RevisionPatch['insertions'] = []
+  if (Array.isArray(doc.insertions)) {
+    for (const item of doc.insertions.slice(0, 40)) {
+      if (!isPlainRecord(item)) continue
+      const after = item.after
+      if (
+        typeof after !== 'number' ||
+        !Number.isInteger(after) ||
+        after < -1 ||
+        after >= talkCount
+      ) {
+        continue
+      }
+      const speaker = typeof item.speaker === 'string' ? item.speaker.trim() : ''
+      const content = normalizeRevisionContent(item.content)
+      if (!speaker || !content) continue
+      const emotion = typeof item.emotion === 'string' ? item.emotion.trim() : ''
+      insertions.push({
+        after,
+        speaker,
+        content,
+        ...(emotion ? { emotion } : {})
+      })
+    }
+  }
+  const background =
+    typeof doc.background === 'string' && doc.background.trim() ? doc.background.trim() : undefined
+  const summary = typeof doc.summary === 'string' ? doc.summary.trim().slice(0, 200) : ''
+  if (replacements.length === 0 && deletions.length === 0 && insertions.length === 0 && !background) {
+    return null
+  }
+  return { summary, replacements, deletions, insertions, ...(background ? { background } : {}) }
 }
 
 const REPAIR_HINT = `上一次输出无法使用：{error}
@@ -396,7 +512,9 @@ export function isPromptAdherenceGap(issue: Pick<DialogueLintIssue, 'code'>): bo
     issue.code === 'prompt_plot_order' ||
     issue.code === 'prompt_avoid_violation' ||
     issue.code === 'prompt_quote_missing' ||
-    issue.code === 'prompt_secret_leak'
+    issue.code === 'prompt_secret_leak' ||
+    issue.code === 'prompt_length_violation' ||
+    issue.code === 'cast_silent'
   )
 }
 
@@ -634,6 +752,410 @@ export class StoryWriter {
     return result
   }
 
+  /**
+   * 按用户要求修改/润色已有剧本：只做外科手术式补丁（替换/删除/插入台词、可选换背景），
+   * 保留原有舞台调度与动作设计；被修改的句子重新翻译日文 ttsText 并重新校验。
+   */
+  async revise(options: ReviseStoryOptions): Promise<ReviseStoryResult> {
+    const startedAt = Date.now()
+    const instruction = options.instruction?.trim()
+    if (!instruction) throw new StoryGenerationError('修改要求不能为空', [])
+    const story = options.story
+    if (
+      !story ||
+      !Array.isArray(story.snippets) ||
+      !Array.isArray(story.models) ||
+      !Array.isArray(story.images)
+    ) {
+      throw new StoryGenerationError('story 必须是合法剧本对象', [])
+    }
+    const view = new CatalogView(this.catalog.get())
+    const personas = this.getPersonas()
+    type TalkSnippet = Extract<StoryData['snippets'][number], { type: 'Talk' }>
+    const talkEntries = story.snippets.filter((snippet): snippet is TalkSnippet => snippet.type === 'Talk')
+    if (talkEntries.length === 0) {
+      throw new StoryGenerationError('剧本里没有可修改的台词', [])
+    }
+
+    const modelNames = new Map<number, string>()
+    for (const model of story.models) {
+      const catalogModel =
+        view.modelById(model.id) ?? view.models.find((entry) => entry.path === model.model)
+      const talk = talkEntries.find((snippet) => snippet.data.modelId === model.id)
+      const name =
+        talk?.data.speaker?.trim() ||
+        (catalogModel ? view.shortName(catalogModel) : '') ||
+        `角色${model.id}`
+      modelNames.set(model.id, name)
+    }
+    for (const talk of talkEntries) {
+      if (!modelNames.has(talk.data.modelId) && talk.data.speaker) {
+        modelNames.set(talk.data.modelId, talk.data.speaker)
+      }
+    }
+    const castMembers: StagedCastMember[] = story.models.map((model) => {
+      const catalogModel =
+        view.modelById(model.id) ?? view.models.find((entry) => entry.path === model.model)
+      const name = modelNames.get(model.id) || `角色${model.id}`
+      return {
+        modelId: model.id,
+        name,
+        fullName: catalogModel?.name || name,
+        path: model.model,
+        role: ''
+      }
+    })
+    const castNames = castMembers.map((member) => member.name)
+    const pairwiseAddress = mergePairwiseAddresses(personas, castNames, undefined, {
+      contextText: instruction
+    })
+    const resolvedCastPersonas = resolveCastPersonas(personas, castMembers, view, instruction)
+    const dialogue: StagedDialogue = {
+      title: '',
+      lines: talkEntries.map((talk, index) => ({
+        id: `l${index + 1}`,
+        speaker: talk.data.speaker,
+        content: talk.data.content,
+        ...(talk.data.emotion ? { emotion: talk.data.emotion } : {}),
+        ...(talk.data.ttsText ? { ttsText: talk.data.ttsText } : {})
+      }))
+    }
+    const lintReport = lintDialogueFidelity(dialogue, {
+      cast: castMembers,
+      personas: resolvedCastPersonas,
+      pairwiseAddress
+    })
+    const lintMessages = Array.from(
+      new Set(
+        lintReport.issues
+          .filter((issue) => issue.code !== 'cast_silent')
+          .map((issue) => `${issue.lineId}：${issue.message}`)
+      )
+    ).slice(0, 16)
+
+    const transcript = dialogue.lines
+      .map(
+        (line, index) =>
+          `[${index}] ${line.speaker}${line.emotion ? `（${line.emotion}）` : ''}：${formatDialogueLineForPrompt(line.content)}`
+      )
+      .join('\n')
+    const castBlockText = castMembers
+      .map((member) => `- ${member.name}（modelId=${member.modelId}）`)
+      .join('\n')
+    const backgroundChoices = view
+      .imagePromptChoices(24, instruction)
+      .map((detail) => formatImagePromptLine(detail))
+      .join('\n')
+    const examplePatch = {
+      summary: '一句话说明改了什么',
+      replacements: [{ index: 0, content: '改写后的台词（可带 speaker / emotion）' }],
+      deletions: [],
+      insertions: [
+        {
+          after: 0,
+          speaker: castNames[1] ?? castNames[0] ?? '角色名',
+          content: '新增的一句台词',
+          emotion: '平静'
+        }
+      ],
+      background: ''
+    }
+    const system = [
+      '你是 Project SEKAI 官方剧情剧本的精修编辑（script-revise）。',
+      '基于用户提供的现有剧本做外科手术式修改/润色：只改用户要求或自动质检点名的句子，保留其余台词、说话人顺序、舞台调度与动作设计。只输出一个 JSON 对象。',
+      NATURAL_DIALOGUE_ANCHOR,
+      this.settings.systemPrompt?.trim() ?? ''
+    ]
+      .filter(Boolean)
+      .join('\n')
+    const user = `## 用户修改/润色要求（最高优先级）
+${instruction}
+
+## 当前剧本台词稿（共 ${dialogue.lines.length} 句，编号从 0 开始）
+${transcript}
+
+## 当前出场角色（只能由这些角色说话）
+${castBlockText}
+
+## 自动质检发现的问题（若用户要求润色/去 AI 味，优先修复这些）
+${lintMessages.length > 0 ? lintMessages.map((message) => `- ${message}`).join('\n') : '- （无）'}
+
+## 修改规则
+- 只输出 JSON：{"summary": "...", "replacements": [{"index": 0, "speaker": "可选", "content": "新台词", "emotion": "可选"}], "deletions": [2], "insertions": [{"after": 0, "speaker": "角色名", "content": "新增台词", "emotion": "可选"}], "background": "可选"}。
+- index 是上面台词稿的编号；replacements 只替换需要改的句子，不要整场重写；deletions 删除句子；insertions 在 after 句之后插入（after=-1 表示最前面）。
+- 用户明确要求保留/指定的台词、称呼、情节点必须保留；用户要求润色/去 AI 味时，保持原意与角色口吻，去掉 AI 大词、说教总结、端水劝和、过度省略号，不要把所有角色改成同一种语气。
+- 不能新增未在「当前出场角色」里的说话人；insertions 的 speaker 必须是该位置在场的角色（优先紧邻前后说话人）。
+- 台词只写说出口的话，不写动作/心理括号；每行 <=30 字宽、最多 3 行；不要为凑时长注水。
+- 若用户要求更换场景背景，填写 background 为下方可用背景名或 id；否则留空。
+- 不要输出 ttsText（宿主会重新翻译被修改的句子）。
+
+## 可用背景（仅当用户要求换场景时使用）
+${backgroundChoices}
+
+## 输出 JSON
+${JSON.stringify(examplePatch, null, 2)}
+
+只输出 JSON 对象本身。`
+    const baseMessages: ChatMessage[] = [
+      { role: 'system', content: system },
+      { role: 'user', content: user }
+    ]
+    const parseStageJson = (result: ChatResult): unknown =>
+      extractJson(result.content, {
+        finishReason: result.finishReason,
+        maxTokens: this.settings.maxTokens
+      })
+
+    let patch: RevisionPatch | null = null
+    let raw = ''
+    let lastResult: ChatResult | null = null
+    let rounds = 0
+    for (let attempt = 0; attempt < 2 && !patch; attempt++) {
+      const messages: ChatMessage[] = [...baseMessages]
+      if (attempt > 0 && raw) {
+        messages.push({ role: 'assistant', content: raw.slice(0, 6000) })
+        messages.push({
+          role: 'user',
+          content:
+            '上一次输出没有可应用的修改（或 JSON 无法解析）。请只输出合法 JSON patch，至少包含一处 replacements/deletions/insertions 或 background。'
+        })
+      }
+      const result = await this.llm.chat(messages, {
+        json: true,
+        signal: options.signal,
+        temperature: 0.4,
+        stage: 'script-revise'
+      })
+      rounds += 1
+      lastResult = result
+      raw = result.content
+      try {
+        patch = normalizeRevisionPatch(parseStageJson(result), talkEntries.length)
+      } catch (error) {
+        if (options.signal?.aborted) throw error
+        patch = null
+      }
+    }
+    if (!patch || !lastResult) {
+      throw new StoryGenerationError('AI 没有返回可应用的剧本修改', [], raw || null)
+    }
+
+    const patched = JSON.parse(JSON.stringify(story)) as StoryData
+    const warnings: string[] = []
+    const findModelId = (name: string): number | null => {
+      const clean = name.trim()
+      if (!clean) return null
+      const direct = castMembers.find(
+        (member) =>
+          member.name === clean ||
+          member.fullName === clean ||
+          String(member.modelId) === clean
+      )
+      if (direct) return direct.modelId
+      const fuzzy = castMembers.find(
+        (member) =>
+          (member.name.length >= 2 && (clean.includes(member.name) || member.name.includes(clean))) ||
+          (member.fullName.length >= 2 &&
+            (clean.includes(member.fullName) || member.fullName.includes(clean)))
+      )
+      return fuzzy ? fuzzy.modelId : null
+    }
+    const nameForModelId = (id: number): string =>
+      castMembers.find((member) => member.modelId === id)?.name ??
+      modelNames.get(id) ??
+      `角色${id}`
+
+    const onStageAtTalk: Array<Set<number>> = []
+    const onStage = new Set<number>()
+    for (const snippet of patched.snippets) {
+      if (snippet.type === 'LayoutAppear') onStage.add(snippet.data.modelId)
+      else if (snippet.type === 'LayoutClear') onStage.delete(snippet.data.modelId)
+      else if (snippet.type === 'Talk') onStageAtTalk.push(new Set(onStage))
+    }
+    const insertionByAfter = new Map<number, RevisionPatch['insertions']>()
+    for (const insertion of patch.insertions) {
+      const modelId = findModelId(insertion.speaker)
+      if (modelId === null || !patched.models.some((model) => model.id === modelId)) {
+        warnings.push(`忽略新增台词：角色「${insertion.speaker}」不在当前出场角色中`)
+        continue
+      }
+      const stageSet =
+        insertion.after === -1
+          ? (onStageAtTalk[0] ?? new Set<number>())
+          : (onStageAtTalk[insertion.after] ?? new Set<number>())
+      if (!stageSet.has(modelId)) {
+        warnings.push(`忽略新增台词：${insertion.speaker} 在该位置不在场`)
+        continue
+      }
+      const list = insertionByAfter.get(insertion.after) ?? []
+      list.push(insertion)
+      insertionByAfter.set(insertion.after, list)
+    }
+    const replacementByIndex = new Map<number, RevisionPatch['replacements'][number]>()
+    for (const replacement of patch.replacements) replacementByIndex.set(replacement.index, replacement)
+    const deletionSet = new Set(patch.deletions)
+
+    let appliedChanges = 0
+    const makeTalk = (
+      insertion: RevisionPatch['insertions'][number],
+      modelId: number
+    ): StoryData['snippets'][number] =>
+      ({
+        type: 'Talk',
+        wait: true,
+        progressBehavior: 'WaitFinished',
+        delay: 0,
+        data: {
+          speaker: nameForModelId(modelId),
+          content: insertion.content,
+          modelId,
+          voice: '',
+          ttsText: '',
+          emotion: insertion.emotion ?? '',
+          ttsCaption: '',
+          motion: '',
+          facial: '',
+          actions: []
+        }
+      }) as StoryData['snippets'][number]
+
+    const newSnippets: StoryData['snippets'] = []
+    let talkIndex = -1
+    for (const snippet of patched.snippets) {
+      if (snippet.type !== 'Talk') {
+        newSnippets.push(snippet)
+        continue
+      }
+      talkIndex += 1
+      const index = talkIndex
+      if (index === 0 && insertionByAfter.has(-1)) {
+        for (const insertion of insertionByAfter.get(-1)!) {
+          const modelId = findModelId(insertion.speaker)
+          if (modelId === null) continue
+          newSnippets.push(makeTalk(insertion, modelId))
+          appliedChanges += 1
+        }
+      }
+      const deleted = deletionSet.has(index)
+      const replacement = replacementByIndex.get(index)
+      if (deleted) {
+        appliedChanges += 1
+      } else {
+        if (replacement) {
+          const data = snippet.data as TalkSnippet['data'] & Record<string, unknown>
+          if (replacement.speaker) {
+            const modelId = findModelId(replacement.speaker)
+            if (modelId !== null && patched.models.some((model) => model.id === modelId)) {
+              if (data.modelId !== modelId || data.speaker !== nameForModelId(modelId)) {
+                data.modelId = modelId
+                data.speaker = nameForModelId(modelId)
+                appliedChanges += 1
+              }
+            } else {
+              warnings.push(`忽略改说话人：角色「${replacement.speaker}」不在当前出场角色中`)
+            }
+          }
+          if (replacement.content && replacement.content !== data.content) {
+            data.content = replacement.content
+            data.ttsText = ''
+            data.ttsCaption = ''
+            delete (data as Record<string, unknown>).typingText
+            appliedChanges += 1
+          }
+          if (replacement.emotion && replacement.emotion !== data.emotion) {
+            data.emotion = replacement.emotion
+            appliedChanges += 1
+          }
+        }
+        newSnippets.push(snippet)
+      }
+      if (insertionByAfter.has(index)) {
+        for (const insertion of insertionByAfter.get(index)!) {
+          const modelId = findModelId(insertion.speaker)
+          if (modelId === null) continue
+          newSnippets.push(makeTalk(insertion, modelId))
+          appliedChanges += 1
+        }
+      }
+    }
+    patched.snippets = newSnippets
+
+    if (patch.background) {
+      const entry = view.canonicalImageEntry(patch.background, instruction)
+      if (entry) {
+        if (patched.images.length > 0) patched.images[0].image = entry.file
+        else patched.images.push({ id: 1, image: entry.file })
+        warnings.push(`背景已切换为「${entry.name || entry.file}」`)
+        appliedChanges += 1
+      } else {
+        warnings.push(`未识别的背景「${patch.background}」，已忽略`)
+      }
+    }
+    if (appliedChanges === 0) {
+      throw new StoryGenerationError('修改没有产生可应用的变化', warnings, raw)
+    }
+
+    let validated = validateAndFixStory(patched, view, this.logger, {
+      emotionLabels: this.emotionLabels
+    })
+    const bgGuard = sanitizeStorySekaiBgms(validated.story, view, {
+      promptText: instruction,
+      logger: this.logger
+    })
+    warnings.push(...bgGuard.warnings)
+    let ttsTranslated = 0
+    if (options.translateForTts !== false) {
+      ttsTranslated = await this.translateTtsText(
+        validated.story,
+        options.signal,
+        personas,
+        pairwiseAddress
+      )
+    }
+    const aligned = alignStoryTtsEmotionsAndCaptions(validated.story, {
+      emotionLabels: this.emotionLabels
+    })
+    if (aligned.updatedEmotions > 0) {
+      validated = validateAndFixStory(validated.story, view, this.logger, {
+        emotionLabels: this.emotionLabels
+      })
+      alignStoryTtsEmotionsAndCaptions(validated.story, {
+        emotionLabels: this.emotionLabels
+      })
+    }
+
+    const activeIds = new Set(validated.story.models.map((entry) => entry.id))
+    const cast = view.models.filter((entry) => activeIds.has(entry.id)).map((entry) => entry.name)
+    this.logger.info(
+      `[AI] script-revise 应用 ${appliedChanges} 处修改${patch.summary ? `：${patch.summary}` : ''}`
+    )
+    return {
+      story: validated.story,
+      meta: {
+        mode: 'story',
+        pipeline: 'staged',
+        model: lastResult.model,
+        rounds,
+        warnings: [...warnings, ...validated.warnings],
+        usage: lastResult.usage,
+        latencyMs: lastResult.latencyMs,
+        durationMs: Date.now() - startedAt,
+        ttsTranslated,
+        cast,
+        stages: [
+          {
+            stage: 'script-revise',
+            model: lastResult.model,
+            latencyMs: lastResult.latencyMs,
+            usage: lastResult.usage,
+            ok: true
+          }
+        ],
+        ...(patch.summary ? { revisionSummary: patch.summary } : {})
+      }
+    }
+  }
+
   private async generateWithContext(
     options: GenerateStoryOptions,
     prompt: string,
@@ -642,11 +1164,12 @@ export class StoryWriter {
     personas: PersonaEntry[]
   ): Promise<GenerateStoryResult> {
     let view = initialView
+    const singleLine = isSingleLineRequest(prompt)
     // 复杂提示词（情节点多、篇幅长、带指定台词）按复杂度把成片时长上浮，否则每个情节点只能分到一两句。
-    const targetMinutes = resolveStoryMinutes(
-      options.targetMinutes ?? this.settings.targetMinutes,
-      prompt
-    )
+    // 用户明确要求只演一句/短句时不上浮，避免把一句台词扩成三分钟短剧。
+    const targetMinutes = singleLine
+      ? 0.5
+      : resolveStoryMinutes(options.targetMinutes ?? this.settings.targetMinutes, prompt)
     const pipeline: LlmPipeline =
       mode === 'chat'
         ? 'single'
@@ -989,6 +1512,9 @@ export class StoryWriter {
       personas,
       targetMinutes
     })
+    const singleLine =
+      Boolean(plan.understanding?.singleLineRequest) || isSingleLineRequest(prompt)
+    const dialogueMaxLines = singleLine ? 4 : Math.max(12, Math.round(targetMinutes * 18))
     this.logger.info(
       `[AI] 共享上下文前缀 ${sharedPrefix.length} 字符（${plan.cast.length} 名角色）`
     )
@@ -1040,7 +1566,7 @@ export class StoryWriter {
       dialogue = normalizeDialogue(
         parseStageJson(result),
         plan,
-        Math.max(12, Math.round(targetMinutes * 18)),
+        dialogueMaxLines,
         this.emotionLabels
       )
       if (!dialogue) {
@@ -1062,7 +1588,7 @@ export class StoryWriter {
         dialogue = normalizeDialogue(
           parseStageJson(repair),
           plan,
-          Math.max(12, Math.round(targetMinutes * 18)),
+          dialogueMaxLines,
           this.emotionLabels
         )
         if (!dialogue) markStageFailed('重写后仍没有至少 2 条可用台词')
@@ -1079,10 +1605,56 @@ export class StoryWriter {
       )
     }
 
+    // 出场角色被并进单人独白（例如用户点名的「WS 四人」只写了一个人说话）：
+    // 定点请求 dialogue-cast-repair 补回缺失角色，不能把别人的台词并进一个人的独白。
+    if (!singleLine && plan.cast.length >= 2) {
+      const speakers = new Set(dialogue.lines.map((line) => line.speaker))
+      const silentMembers = plan.cast.filter(
+        (member) => !speakers.has(member.name) && !speakers.has(member.fullName)
+      )
+      if (silentMembers.length > 0) {
+        const silentBefore = silentMembers.length
+        const silentNames = silentMembers.map((member) => member.name)
+        this.logger.warn(
+          `[AI] 台词稿缺少出场角色 ${silentNames.join('、')}，请求 dialogue-cast-repair 补回`
+        )
+        warnings.push(`台词稿缺少出场角色 ${silentNames.join('、')}，已请求补回`)
+        try {
+          const repair = await runStage(
+            'dialogue-cast-repair',
+            buildDialogueMissingCastPrompt(view, plan, promptOptions, dialogue, silentNames)
+          )
+          const repairedDialogue = normalizeDialogue(
+            parseStageJson(repair),
+            plan,
+            dialogueMaxLines,
+            this.emotionLabels
+          )
+          if (repairedDialogue) {
+            const speakersAfter = new Set(repairedDialogue.lines.map((line) => line.speaker))
+            const silentAfter = plan.cast.filter(
+              (member) => !speakersAfter.has(member.name) && !speakersAfter.has(member.fullName)
+            ).length
+            if (silentAfter < silentBefore) {
+              dialogue = repairedDialogue
+              this.logger.info(
+                `[AI] dialogue-cast-repair 补回角色：缺失 ${silentBefore} -> ${silentAfter}`
+              )
+            }
+          }
+        } catch (error) {
+          if (options.signal?.aborted) throw error
+          details.push(`补回缺失角色：${errorMessage(error)}`)
+          this.logger.warn(`[AI] dialogue-cast-repair 失败，保留原稿：${errorMessage(error)}`)
+        }
+      }
+    }
+
     // 台词明显撑不起目标时长（估算不足八成）才补写。
     // 句数够、只是字数略少的稿子多半是短促的斗嘴，按字数门槛重写只会注水，还白花一轮时间。
     // 测试/调试用极短 targetMinutes 时不启用，避免和合成用例互相干扰。
-    const enforceDialogueLength = targetMinutes >= 0.5
+    // 用户明确要求只演一句/短句时也不补写，尊重用户原文。
+    const enforceDialogueLength = targetMinutes >= 0.5 && !singleLine
     const targetSeconds = targetMinutes * 60
     const estimatedSeconds = estimateDialogueSeconds(
       dialogue.lines.length,
@@ -1114,7 +1686,7 @@ export class StoryWriter {
         const expandedDialogue = normalizeDialogue(
           parseStageJson(expanded),
           plan,
-          Math.max(12, Math.round(targetMinutes * 18)),
+          dialogueMaxLines,
           this.emotionLabels
         )
         if (
@@ -1193,7 +1765,7 @@ export class StoryWriter {
         const repaired = normalizeDialogue(
           parseStageJson(repair),
           plan,
-          Math.max(12, Math.round(targetMinutes * 18)),
+          dialogueMaxLines,
           this.emotionLabels
         )
         const missingAfterRepair = repaired ? missingRequiredQuotes(repaired) : missingBeforeRepair

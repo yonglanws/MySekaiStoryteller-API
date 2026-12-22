@@ -1,5 +1,5 @@
 import { resolvePersonaByName, type PersonaEntry } from './personas'
-import type { StagedCastPlan, StagedDialogue } from './staged'
+import type { StagedCastPlan, StagedDialogue, StagedDialogueLine } from './staged'
 import { hasZeroWidthChars, stripZeroWidthChars } from './ttsText'
 import { CHARACTERS } from '../assets/names'
 
@@ -27,6 +27,9 @@ export type DialogueLintCode =
   | 'zero_width_char'
   | 'adjacent_repeat'
   | 'non_cast_character'
+  | 'cast_silent'
+  | 'phrase_repetition'
+  | 'prompt_length_violation'
 
 export interface DialogueLintIssue {
   lineId: string
@@ -68,7 +71,12 @@ const THERAPY_CLICHE_PATTERNS: Array<{ re: RegExp; label: string }> = [
   { re: /这正是我们的/, label: '升华总结「这正是我们的……」' },
   { re: /脸上露出了笑容/, label: '旁白式表情描写「脸上露出了笑容」' },
   { re: /敞开心扉|不再迷茫|共同成长/, label: 'AI 心理成长套话' },
-  { re: /治愈了我的心|我们之间的羁绊|今后也要携手|心意相通/, label: 'AI 鸡汤抒情套话' }
+  { re: /治愈了我的心|我们之间的羁绊|今后也要携手|心意相通/, label: 'AI 鸡汤抒情套话' },
+  { re: /提线木偶|伪善辞令|令人作呕|粉身碎骨|窒息的地狱/, label: '网文/AI 大词' },
+  { re: /自导自演|自我感动|罪魁祸首|大逆不道|居心叵测|一具空壳|冠冕堂皇/, label: '舞台腔/AI 大词' },
+  { re: /无声风暴|终极对决|救赎|羁绊/, label: '网文/AI 抒情大词' },
+  { re: /我们(?:都|不妨|可以)?(?:先)?冷静(?:一下)?|换位思考|各有各的道理|各有道理/, label: 'AI 劝和/端水套话' },
+  { re: /让我们(?:好好)?(?:谈谈|沟通|聊聊)|或许我们可以|作为(?:一个|一名)?(?:朋友|旁观者|局外人)[，,]?我(?:建议|觉得)/, label: 'AI 调解/建议腔' }
 ]
 
 /** 重写人设「用词语感与反AI约束 / 会说与绝不会说」中明确禁用的 AI 客服/公众号/元叙述腔。 */
@@ -86,7 +94,9 @@ const AI_SLOP_PATTERNS: Array<{ re: RegExp; label: string }> = [
   },
   { re: /每个人的经历都是宝贵的|人生总有低谷|学会接纳(?:真实|自己)的情绪/, label: 'AI 心灵鸡汤腔' },
   { re: /在数字世界陪伴你|身处不同的次元/, label: 'AI 破壁元叙事模板' },
-  { re: /从心理学角度来看|这背后反映出/, label: 'AI 论文分析腔' }
+  { re: /从心理学角度来看|这背后反映出/, label: 'AI 论文分析腔' },
+  { re: /首先[，,].{0,24}其次/, label: 'AI 分点排比腔' },
+  { re: /这并不是你的错|那不是你的错|你不需要一直坚强/, label: 'AI 心理咨询模板' }
 ]
 
 const STAGE_ACTION_CORE_RE =
@@ -380,7 +390,7 @@ function promptQuoteIssues(
   return issues
 }
 
-/** 省略号开头占比超过三成、或含省略号的句子超过四成时，把超出常量的那部分句子逐条点名。 */
+/** 省略号开头占比超过三成、或含省略号的句子超过三成时，把超出常量的那部分句子逐条点名。 */
 function ellipsisOverloadIssues(dialogue: StagedDialogue): DialogueLintIssue[] {
   const lines = dialogue.lines
   if (lines.length < 6) return []
@@ -388,8 +398,9 @@ function ellipsisOverloadIssues(dialogue: StagedDialogue): DialogueLintIssue[] {
   const anyLines = lines.filter((line) => /…/.test(line.content))
   const leadingShare = leading.length / lines.length
   const anyShare = anyLines.length / lines.length
-  if (leadingShare <= 0.3 && anyShare <= 0.4) return []
+  if (leadingShare <= 0.3 && anyShare <= 0.3) return []
   const tolerated = Math.ceil(lines.length * 0.2)
+  const toleratedAny = Math.floor(lines.length * 0.25)
   const issues: DialogueLintIssue[] = []
   const seen = new Set<string>()
   const push = (line: (typeof lines)[number]): void => {
@@ -399,18 +410,18 @@ function ellipsisOverloadIssues(dialogue: StagedDialogue): DialogueLintIssue[] {
       lineId: line.id,
       code: 'ellipsis_overload',
       severity: 'medium',
-      message: `全场 ${Math.round(leadingShare * 100)}% 的台词以省略号开头（${Math.round(anyShare * 100)}% 含省略号，超过 40% 阈值），所有人都像在同一种欲言又止的腔调里；请去掉多余的「……」，把普通陈述句改回句号/逗号或这个角色平时的语气`
+      message: `全场 ${Math.round(leadingShare * 100)}% 的台词以省略号开头（${Math.round(anyShare * 100)}% 含省略号，超过 30% 阈值），所有人都像在同一种欲言又止的腔调里；请去掉多余的「……」，把普通陈述句改回句号/逗号或这个角色平时的语气`
     })
   }
   for (const line of leading.slice(tolerated, tolerated + 10)) push(line)
-  if (anyShare > 0.4) {
-    for (const line of anyLines.slice(tolerated, tolerated + 12)) push(line)
+  if (anyShare > 0.3) {
+    for (const line of anyLines.slice(toleratedAny, toleratedAny + 12)) push(line)
   }
   return issues
 }
 
 /**
- * 确定性压降省略号过载（不删台词正文）：超过 20% 的开头省略号与超过 40% 的含省略号句子
+ * 确定性压降省略号过载（不删台词正文）：超过 20% 的开头省略号与超过 25% 的含省略号句子
  * 逐句去掉多余的「……」，给 LLM 精修后仍原样通过的情况兜底。返回改写的句数。
  */
 export function reduceEllipsisOverload(
@@ -441,8 +452,8 @@ export function reduceEllipsisOverload(
     }
   }
   const anyLines = lines.filter((line) => /…/.test(line.content))
-  if (anyLines.length / lines.length > 0.4) {
-    const toleratedAny = Math.floor(lines.length * 0.4)
+  if (anyLines.length / lines.length > 0.3) {
+    const toleratedAny = Math.floor(lines.length * 0.25)
     let excess = anyLines.length - toleratedAny
     for (let i = anyLines.length - 1; i >= 0 && excess > 0; i--) {
       const line = anyLines[i]
@@ -475,6 +486,90 @@ function antithesisTickIssues(dialogue: StagedDialogue): DialogueLintIssue[] {
     severity: 'medium' as const,
     message: `全场「不是A，是B」式解释句出现 ${hits.length} 次，像同一种 AI 升华腔；这一句改成具体细节、举例、答非所问，或干脆删掉对比`
   }))
+}
+
+const REPEATED_RELATIONSHIP_PHRASES: Array<{ re: RegExp; label: string }> = [
+  { re: /我(?:也)?爱你/g, label: '我爱你' },
+  { re: /我(?:也)?喜欢你/g, label: '我喜欢你' },
+  { re: /最喜欢你/g, label: '最喜欢你' },
+  { re: /只属于你/g, label: '只属于你' },
+  { re: /我会一直陪着你/g, label: '我会一直陪着你' },
+  { re: /我们是伙伴/g, label: '我们是伙伴' },
+  { re: /永远在一起/g, label: '永远在一起' }
+]
+
+/** 关系标签/短句在非相邻句里反复出现（「我爱你」×4）：AI 复读，不是真人对话。 */
+function phraseRepetitionIssues(dialogue: StagedDialogue): DialogueLintIssue[] {
+  const issues: DialogueLintIssue[] = []
+  for (const { re, label } of REPEATED_RELATIONSHIP_PHRASES) {
+    const hits = dialogue.lines.filter((line) => new RegExp(re.source).test(line.content))
+    if (hits.length < 3) continue
+    for (const line of hits.slice(1)) {
+      issues.push({
+        lineId: line.id,
+        code: 'phrase_repetition',
+        severity: 'medium',
+        message: `「${label}」在 ${hits.length} 句里反复出现，像 AI 在复读关系标签；保留一次，其余改成具体的小动作、习惯或称呼，或直接删掉`
+      })
+    }
+  }
+  const byContent = new Map<string, StagedDialogueLine[]>()
+  for (const line of dialogue.lines) {
+    const key = line.content.replace(/[\s，。！？!?、,.…—~～「」『』“”"']/g, '')
+    if (key.length < 4) continue
+    const list = byContent.get(key) ?? []
+    list.push(line)
+    byContent.set(key, list)
+  }
+  for (const lines of byContent.values()) {
+    if (lines.length < 3) continue
+    for (const line of lines.slice(1)) {
+      issues.push({
+        lineId: line.id,
+        code: 'phrase_repetition',
+        severity: 'medium',
+        message: `同一句台词重复出现 ${lines.length} 次，请删去重复或换成推进剧情的新内容`
+      })
+    }
+  }
+  return issues
+}
+
+/** 出场角色一句话都没说：不能把别人的台词并进一个人的独白，也不能对着空气说话。 */
+function castSilentIssues(
+  dialogue: StagedDialogue,
+  plan?: DialogueLintContext
+): DialogueLintIssue[] {
+  const cast = plan?.cast ?? []
+  if (cast.length < 2) return []
+  if (plan?.understanding?.singleLineRequest) return []
+  const speakers = new Set(dialogue.lines.map((line) => line.speaker))
+  const silent = cast.filter(
+    (member) => !speakers.has(member.name) && !speakers.has(member.fullName)
+  )
+  const anchorId = dialogue.lines[0]?.id ?? 'l1'
+  return silent.map((member) => ({
+    lineId: anchorId,
+    code: 'cast_silent' as const,
+    severity: 'high' as const,
+    message: `出场角色「${member.name}」一句台词都没有；用户/剧情需要他参与时不能把戏并进别人的独白，请补回他的台词`
+  }))
+}
+
+function promptLengthViolationIssues(
+  dialogue: StagedDialogue,
+  understanding: NonNullable<StagedCastPlan['understanding']>
+): DialogueLintIssue[] {
+  if (!understanding.singleLineRequest) return []
+  if (dialogue.lines.length <= 3) return []
+  return [
+    {
+      lineId: dialogue.lines[0]?.id ?? 'l1',
+      code: 'prompt_length_violation',
+      severity: 'high',
+      message: `用户明确要求只演一句/短句，当前有 ${dialogue.lines.length} 句；请压缩回 1~3 句并保留用户指定的原句`
+    }
+  ]
 }
 
 function promptCoverageIssues(
@@ -1437,12 +1532,15 @@ export function lintDialogueFidelity(
     issues.push(...promptQuoteIssues(dialogue, understanding))
     issues.push(...promptPlotOrderIssues(dialogue, understanding, castNames))
     issues.push(...promptSecretLeakIssues(dialogue, understanding, castNames))
+    issues.push(...promptLengthViolationIssues(dialogue, understanding))
   }
 
+  issues.push(...castSilentIssues(dialogue, plan))
   issues.push(...nonCastCharacterIssues(dialogue, plan))
   issues.push(...distributionIssues(dialogue))
   issues.push(...repetitiveOpenerIssues(dialogue))
   issues.push(...adjacentRepeatIssues(dialogue))
+  issues.push(...phraseRepetitionIssues(dialogue))
   issues.push(...ellipsisOverloadIssues(dialogue))
   issues.push(...antithesisTickIssues(dialogue))
   if (understanding) {

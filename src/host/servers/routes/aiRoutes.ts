@@ -47,6 +47,14 @@ interface GenerateRequestBody {
   agentMaxSteps?: unknown
 }
 
+interface ReviseRequestBody {
+  story?: unknown
+  instruction?: unknown
+  prompt?: unknown
+  translateForTts?: unknown
+  timeout?: unknown
+}
+
 interface AiSlotWaiter {
   resolve: (acquired: boolean) => void
   signal: AbortSignal
@@ -220,6 +228,31 @@ export function registerAiRoutes(
     })
   }
 
+  const runRevise = async (
+    body: ReviseRequestBody,
+    signal: AbortSignal
+  ): Promise<GenerateStoryResult> => {
+    if (!llmClient.enabled) {
+      throw new StoryGenerationError('宿主未启用 LLM（llm.enabled=false）', [])
+    }
+    if (useCloudCatalog && !cloudCatalog.get()) {
+      await cloudCatalog.waitReady({ coldTimeoutMs: 180_000, staleTimeoutMs: 2_000, signal })
+    }
+    if (!body.story || typeof body.story !== 'object' || Array.isArray(body.story)) {
+      throw new StoryGenerationError('story 必须是剧本对象', [])
+    }
+    const instructionRaw = body.instruction ?? body.prompt
+    if (typeof instructionRaw !== 'string' || !instructionRaw.trim()) {
+      throw new StoryGenerationError('instruction 必须是非空字符串', [])
+    }
+    return storyWriter.revise({
+      story: body.story as StoryData,
+      instruction: instructionRaw,
+      translateForTts: typeof body.translateForTts === 'boolean' ? body.translateForTts : undefined,
+      signal
+    })
+  }
+
   const errorResponse = (res: express.Response, error: unknown): void => {
     if (error instanceof StoryGenerationError) {
       res.status(422).json({
@@ -363,6 +396,64 @@ export function registerAiRoutes(
           })
         } else {
           res.status(504).json({ success: false, message: 'AI script generation timed out' })
+        }
+      } else {
+        errorResponse(res, error)
+      }
+    } finally {
+      clearTimeout(timer)
+      res.off('close', onClose)
+      activeControllers.delete(controller)
+      releaseSlotOnce()
+    }
+  })
+
+  app.post('/api/v1/script/revise', async (req, res) => {
+    if (rejectIfDraining(res)) return
+    if (!server.enforceRateLimit(req, res)) return
+    const body = (req.body ?? {}) as ReviseRequestBody
+    const timeoutMs =
+      typeof body.timeout === 'number' && Number.isFinite(body.timeout)
+        ? Math.min(Math.max(1, body.timeout), 1_800_000)
+        : 600_000
+    const controller = new AbortController()
+    activeControllers.add(controller)
+    const timer = setTimeout(
+      () => controller.abort(new Error(`AI timeout after ${timeoutMs}ms`)),
+      timeoutMs
+    )
+    const onClose = (): void => {
+      if (!res.writableEnded) controller.abort(new Error('client disconnected'))
+    }
+    res.on('close', onClose)
+    let slotHeld = false
+    const releaseSlotOnce = (): void => {
+      if (!slotHeld) return
+      slotHeld = false
+      releaseAiSlot()
+    }
+    try {
+      slotHeld = await acquireAiSlot(controller.signal, res)
+      if (!slotHeld) {
+        if (!res.headersSent && !res.writableEnded) {
+          if (server.isDraining()) {
+            res.status(503).json({ success: false, message: 'Server is shutting down' })
+          } else {
+            res.status(504).json({ success: false, message: 'AI script revision timed out' })
+          }
+        }
+        return
+      }
+      const result = await runRevise(body, controller.signal)
+      releaseSlotOnce()
+      const scriptPath = await writeScript(result.story)
+      res.json({ success: true, story: result.story, meta: result.meta, scriptPath })
+    } catch (error) {
+      if (controller.signal.aborted && !res.writableEnded) {
+        if (server.isDraining()) {
+          res.status(503).json({ success: false, message: 'Server is shutting down' })
+        } else {
+          res.status(504).json({ success: false, message: 'AI script revision timed out' })
         }
       } else {
         errorResponse(res, error)

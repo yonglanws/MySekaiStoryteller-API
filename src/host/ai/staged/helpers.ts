@@ -400,6 +400,14 @@ export function lineBudget(targetMinutes: number): number {
 const PROMPT_META_INSTRUCTION_RE =
   /搜索|检索|查找|查一下|参考.{0,6}(?:人设|官方|关系)|请确保|务必保证/i
 
+/** 用户明确要求只演一句/短句（「只需要这一句」「只说这一句」「一句话就行」）。 */
+const SINGLE_LINE_REQUEST_RE =
+  /(?:只需要|只要|只需|仅需|仅要|只写|只说|只演|只讲|就)(?:这)?一句|一句话就行|一句就够|只来一句/
+
+export function isSingleLineRequest(text: string): boolean {
+  return SINGLE_LINE_REQUEST_RE.test(String(text ?? ''))
+}
+
 /** 明确发生在当前场景之前的前情句（不是「想起小时候」这类本场演出内容）。 */
 const STRONG_BACKSTORY_RE =
   /^(?:其实)?(?:在那之前|在此之前|此前|之前|以前|曾经|先前|早先|上次|前情|背景是|故事开始前|在那以前)/
@@ -487,7 +495,7 @@ export function extractPromptStructure(text: string): PromptStructure {
         result.knowledgeBoundaries.push(clause)
         continue
       }
-      if (PROMPT_META_INSTRUCTION_RE.test(clause)) {
+      if (PROMPT_META_INSTRUCTION_RE.test(clause) || isSingleLineRequest(clause)) {
         result.metaInstructions.push(clause)
         continue
       }
@@ -772,6 +780,28 @@ export function extractQuotedLines(text: string): string[] {
   return out
 }
 
+/** 没加引号但用户明确要求原样说出的台词，如「宁宁说了一句老子才是老大」。 */
+const EXPLICIT_SPOKEN_LINE_RE =
+  /(?:说|喊|讲|念|回|答|问)了?一句[：:，,\s]*[“"「『]?([^，。！？；;,.!?\n“”"「」『』]{2,40})[”"」』]?/g
+
+export function extractExplicitSpokenLines(text: string): string[] {
+  const out: string[] = []
+  for (const match of String(text ?? '').matchAll(EXPLICIT_SPOKEN_LINE_RE)) {
+    const line = (match[1] ?? '').trim().replace(/[，,、\s]+$/g, '')
+    if (line && !out.includes(line)) out.push(line)
+  }
+  return out
+}
+
+/** 提示词要求原样出现的台词：引号台词 + 「说了一句 X」这类明确指定。 */
+export function extractRequiredSpokenLines(text: string): string[] {
+  const out = [...extractQuotedLines(text)]
+  for (const line of extractExplicitSpokenLines(text)) {
+    if (!out.includes(line)) out.push(line)
+  }
+  return out
+}
+
 /**
  * 从用户提示词里兜底提取「谁演谁」的扮演分配（模型漏填 roleAssignments 时用）。
  *
@@ -808,12 +838,14 @@ export function resolveStoryMinutes(targetMinutes: number, prompt: string): numb
   if (!(targetMinutes >= 0.5)) return targetMinutes
   const text = (prompt ?? '').trim()
   if (!text) return targetMinutes
+  // 用户明确要求只演一句/短句：尊重原文，不按复杂度上浮时长
+  if (isSingleLineRequest(text)) return targetMinutes
   // 复杂度按分句数算：中文的长句常用逗号串起一串情节，只按句号切会低估
   const clauses = String(text)
     .split(/[。！？；;，,\n]/)
     .filter((clause) => Array.from(clause.trim()).length >= 4).length
   const chars = Array.from(text).length
-  const quotes = extractQuotedLines(text).length
+  const quotes = extractRequiredSpokenLines(text).length
   const factor = Math.min(
     1.5,
     1 + Math.max(0, clauses - 3) * 0.05 + Math.max(0, chars - 80) * 0.0015 + quotes * 0.05
@@ -1054,8 +1086,19 @@ export function formatPromptAdherenceBlock(plan: StagedCastPlan, budget: number)
   const u = plan.understanding
   if (!u) return ''
   const parts: string[] = []
+  if (u.singleLineRequest) {
+    parts.push(
+      '- 用户明确要求只演这一句/短句：只保留 1~3 句台词，必须包含用户指定的原句；禁止扩写前因后果、禁止加无关角色的台词、禁止为凑时长补写。'
+    )
+  }
   if (u.styleAnchor) {
     parts.push(`- 风格基调：${u.styleAnchor}（从第一句贯穿到最后一句，用词、节奏与情绪都按它定调）`)
+  }
+  const castNames = plan.cast.map((member) => member.name).filter(Boolean)
+  if (castNames.length >= 2 && !u.singleLineRequest) {
+    parts.push(
+      `- 全员开口：出场角色 ${castNames.join('、')} 每个人都必须有台词（除非用户明确要求某人沉默或单人独白）；不能把别人的台词并进一个人的独白里，也不能让角色对着不在场的空气说话。`
+    )
   }
   const requests = (u.explicitRequests ?? [])
     .map((item) => oneLine(item, 80))
