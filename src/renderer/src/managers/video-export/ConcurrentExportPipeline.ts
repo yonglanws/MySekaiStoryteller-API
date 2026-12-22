@@ -80,6 +80,9 @@ function buildTtsTelemetrySummary(
     meta.ref_wav ?? (Array.isArray(meta.ref_wavs) ? meta.ref_wavs[0] : '') ?? ''
   )
   const shortRef = formatShortRefPath(rawRef) || 'none'
+  const unit = ttsManager.unitForModelId?.(talk.modelId) ?? ''
+  const packMatch = /\/PJSK_Extra\/([^/]+)\//.exec(rawRef)
+  const packPart = packMatch ? `, pack=${packMatch[1]}` : ''
   const cfgCap = meta.cfg_scale_caption ?? ''
   const cfgSpk = meta.cfg_scale_speaker ?? ''
   const special = talk.ttsSpecialScene ? 'true' : 'false'
@@ -87,7 +90,7 @@ function buildTtsTelemetrySummary(
     .replace(/\s+/g, ' ')
     .trim()
   const captionShort = caption.length > 48 ? `${caption.slice(0, 48)}…` : caption
-  return `, emo=${emotionLabel}, ref=${shortRef}, cfg_cap=${String(cfgCap)}, cfg_spk=${String(cfgSpk)}, special=${special}${captionShort ? `, caption="${captionShort}"` : ''}`
+  return `, emo=${emotionLabel}, ref=${shortRef}, unit=${unit || '-'}${packPart}, cfg_cap=${String(cfgCap)}, cfg_spk=${String(cfgSpk)}, special=${special}${captionShort ? `, caption="${captionShort}"` : ''}`
 }
 
 export interface ConcurrentPipelineConfig {
