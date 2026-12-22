@@ -8,6 +8,8 @@ import http from 'node:http'
 import { test } from 'node:test'
 import { Logger } from 'tslog'
 import { LlmClient } from '../../out-host/host/ai/llm.js'
+import { CatalogView } from '../../out-host/host/ai/prompt.js'
+import { resolveModel } from '../../out-host/host/ai/staged.js'
 import { StoryWriter, normalizeRevisionPatch } from '../../out-host/host/ai/storyWriter.js'
 
 const catalog = {
@@ -34,6 +36,36 @@ const catalog = {
         path: 'cloud/18mafuyu_normal/18mafuyu_normal_3.0_f_t05/18mafuyu_normal_3.0_f_t05.model3.json',
         motions: ['w-normal-nod01'],
         facials: ['face_normal_01', 'face_smile_01'],
+        defaultMotion: 'w-normal-nod01',
+        defaultFacial: 'face_normal_01'
+      },
+      {
+        id: 1026,
+        name: 'KAITO',
+        shortName: 'KAITO',
+        unit: '虚拟歌手',
+        cloudId: '26kaito_normal',
+        path: 'cloud/26kaito_normal/26kaito_normal_3.0_f_t02/26kaito_normal_3.0_f_t02.model3.json',
+        characterId: 26,
+        isDefault: true,
+        outfitLabel: '日常常服',
+        motions: ['w-normal-nod01'],
+        facials: ['face_normal_01'],
+        defaultMotion: 'w-normal-nod01',
+        defaultFacial: 'face_normal_01'
+      },
+      {
+        id: 2398,
+        name: 'KAITO',
+        shortName: 'KAITO',
+        unit: '虚拟歌手',
+        cloudId: '26kaito_night',
+        path: 'cloud/26kaito_night/26kaito_night_t04/26kaito_night_t04.model3.json',
+        characterId: 26,
+        isDefault: false,
+        outfitLabel: '无人世界(25时风)',
+        motions: ['w-normal-nod01'],
+        facials: ['face_normal_01'],
         defaultMotion: 'w-normal-nod01',
         defaultFacial: 'face_normal_01'
       }
@@ -371,4 +403,93 @@ test('revise passes user address/pronoun/reading rules into the TTS translation 
   assert.ok(system.includes('用户指定的称呼/自称/读音设定'))
   assert.ok(system.includes('司くん'))
   assert.ok(system.includes('おれ'))
+})
+
+test('resolveModel resolves lowercase unit-prefixed virtual singer outfit', () => {
+  const view = new CatalogView(catalog.get())
+  assert.equal(resolveModel(view, [], '25时kaito')?.id, 2398)
+  assert.equal(resolveModel(view, [], '25时KAITO')?.id, 2398)
+  assert.equal(resolveModel(view, [], 'KAITO')?.id, 1026)
+})
+
+test('StoryWriter.revise can add a user-requested new cast member and stage them', async (t) => {
+  process.env.MSS_TEST_LLM_KEY = 'test-key'
+  const mock = await startMockLlm({
+    summary: '加入25时KAITO',
+    insertions: [
+      { after: 0, speaker: 'KAITO', content: '……让我也听听。', emotion: '平静' },
+      { after: 0, speaker: 'KAITO', content: '两个奏，确实值得看一眼。', emotion: '平静' }
+    ]
+  })
+  t.after(() => mock.close())
+  const settings = makeSettings(mock.baseUrl)
+  const writer = new StoryWriter(
+    new LlmClient(settings, new Logger({ type: 'hidden' })),
+    settings,
+    catalog,
+    new Logger({ type: 'hidden' })
+  )
+  const result = await writer.revise({
+    story: baseStory(),
+    instruction: '加入25时kaito',
+    translateForTts: true
+  })
+  const talks = result.story.snippets.filter((snippet) => snippet.type === 'Talk')
+  assert.equal(talks.length, 4, '原 2 句 + 新增 2 句 KAITO 台词')
+  assert.equal(talks[1].data.speaker, 'KAITO')
+  assert.equal(talks[1].data.modelId, 2398)
+  assert.equal(talks[2].data.modelId, 2398)
+  assert.ok(
+    result.story.models.some((model) => model.id === 2398 && model.model.includes('26kaito_night')),
+    '新角色应按 25时世界服装加入 models'
+  )
+  assert.equal(
+    result.story.models.some((model) => model.id === 1026),
+    false,
+    '不应错误加入 KAITO 默认常服'
+  )
+  assert.ok(
+    result.story.snippets.some(
+      (snippet) => snippet.type === 'LayoutAppear' && snippet.data.modelId === 2398
+    ),
+    '新增角色需要有入场调度'
+  )
+  assert.ok(talks[1].data.ttsText.includes('日本語'))
+  assert.ok(talks[2].data.ttsText.includes('日本語'))
+  assert.equal(
+    result.meta.warnings.some((warning) => warning.includes('忽略新增台词')),
+    false
+  )
+})
+
+test('StoryWriter.revise can change a line speaker to a new cast member', async (t) => {
+  process.env.MSS_TEST_LLM_KEY = 'test-key'
+  const mock = await startMockLlm({
+    summary: '第一句改由25时KAITO说',
+    replacements: [{ index: 0, speaker: 'KAITO', content: '……我来说两句。' }]
+  })
+  t.after(() => mock.close())
+  const settings = makeSettings(mock.baseUrl)
+  const writer = new StoryWriter(
+    new LlmClient(settings, new Logger({ type: 'hidden' })),
+    settings,
+    catalog,
+    new Logger({ type: 'hidden' })
+  )
+  const result = await writer.revise({
+    story: baseStory(),
+    instruction: '把第一句改成25时KAITO说',
+    translateForTts: false
+  })
+  const talks = result.story.snippets.filter((snippet) => snippet.type === 'Talk')
+  assert.equal(talks.length, 2)
+  assert.equal(talks[0].data.speaker, 'KAITO')
+  assert.equal(talks[0].data.modelId, 2398)
+  assert.equal(talks[0].data.content, '……我来说两句。')
+  assert.equal(talks[1].data.speaker, '真冬')
+  assert.ok(result.story.models.some((model) => model.id === 2398))
+  assert.equal(
+    result.meta.warnings.some((warning) => warning.includes('忽略改说话人')),
+    false
+  )
 })

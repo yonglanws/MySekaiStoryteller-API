@@ -62,6 +62,7 @@ import {
   normalizeVoiceDirectionPlan,
   normalizeStaging,
   resolveCastPersonas,
+  resolveModel,
   estimateDialogueSeconds,
   extractPromptAddressRules,
   extractPromptStructure,
@@ -84,6 +85,7 @@ import {
   type StagedCastMember
 } from './staged'
 import { validateAndFixStory, normalizeDialogueLineBreaks, type ValidationResult } from './validate'
+import { isVirtualSingerModel } from './scenarioCues'
 import { sanitizeStorySekaiBgms } from './bgmGuard'
 import {
   lintDialogueFidelity,
@@ -887,7 +889,7 @@ ${instruction}
 ## 当前剧本台词稿（共 ${dialogue.lines.length} 句，编号从 0 开始）
 ${transcript}
 
-## 当前出场角色（只能由这些角色说话）
+## 当前出场角色（默认由这些角色说话；用户明确要求新增角色时例外）
 ${castBlockText}
 
 ## 自动质检发现的问题（若用户要求润色/去 AI 味，优先修复这些）
@@ -897,7 +899,8 @@ ${lintMessages.length > 0 ? lintMessages.map((message) => `- ${message}`).join('
 - 只输出 JSON：{"summary": "...", "replacements": [{"index": 0, "speaker": "可选", "content": "新台词", "emotion": "可选"}], "deletions": [2], "insertions": [{"after": 0, "speaker": "角色名", "content": "新增台词", "emotion": "可选"}], "background": "可选"}。
 - index 是上面台词稿的编号；replacements 只替换需要改的句子，不要整场重写；deletions 删除句子；insertions 在 after 句之后插入（after=-1 表示最前面）。
 - 用户明确要求保留/指定的台词、称呼、情节点必须保留；用户要求润色/去 AI 味时，保持原意与角色口吻，去掉 AI 大词、说教总结、端水劝和、过度省略号，不要把所有角色改成同一种语气。
-- 不能新增未在「当前出场角色」里的说话人；insertions 的 speaker 必须是该位置在场的角色（优先紧邻前后说话人）。
+- 默认不要新增未在「当前出场角色」里的说话人；但如果用户明确要求加入/新增角色或让某角色出场，可以直接在 insertions/replacements 的 speaker 写该角色名（可带组合或服装前缀，如「25时KAITO」），宿主会解析角色模型并自动安排入场/退场。
+- insertions/replacements 的 speaker 优先使用当前在场角色；新增角色无需自行编写入场或退场调度。
 - 台词只写说出口的话，不写动作/心理括号；每行 <=30 字宽、最多 3 行；不要为凑时长注水。
 - 若用户要求更换场景背景，填写 background 为下方可用背景名或 id；否则留空。
 - 不要输出 ttsText（宿主会重新翻译被修改的句子）。
@@ -958,7 +961,19 @@ ${JSON.stringify(examplePatch, null, 2)}
 
     const patched = JSON.parse(JSON.stringify(story)) as StoryData
     const warnings: string[] = []
-    const findModelId = (name: string): number | null => {
+
+    const dominantCastUnit = (): string | undefined => {
+      const counts = new Map<string, number>()
+      for (const member of castMembers) {
+        const unit = normalizeUnit(view.modelById(member.modelId)?.unit)
+        if (unit) counts.set(unit, (counts.get(unit) ?? 0) + 1)
+      }
+      const ranked = [...counts.entries()].sort((a, b) => b[1] - a[1])
+      if (!ranked[0]) return undefined
+      return ranked.length === 1 || ranked[0][1] > ranked[1][1] ? ranked[0][0] : undefined
+    }
+
+    const resolveCastMemberForSpeaker = (name: string): StagedCastMember | null => {
       const clean = name.trim()
       if (!clean) return null
       const direct = castMembers.find(
@@ -967,44 +982,65 @@ ${JSON.stringify(examplePatch, null, 2)}
           member.fullName === clean ||
           String(member.modelId) === clean
       )
-      if (direct) return direct.modelId
+      if (direct) return direct
       const fuzzy = castMembers.find(
         (member) =>
           (member.name.length >= 2 && (clean.includes(member.name) || member.name.includes(clean))) ||
           (member.fullName.length >= 2 &&
             (clean.includes(member.fullName) || member.fullName.includes(clean)))
       )
-      return fuzzy ? fuzzy.modelId : null
+      if (fuzzy) return fuzzy
+      // 用户要求新增角色：按目录解析，虚拟歌手再按指令/在场角色的组合选择对应世界服装。
+      let model = resolveModel(view, personas, clean)
+      if (!model) return null
+      if (isVirtualSingerModel(model)) {
+        const unitHint = inferUnitFromText(instruction) ?? dominantCastUnit()
+        if (unitHint) {
+          const variant = view.resolveOutfitVariant(model, unitHint)
+          if (variant) model = variant
+        }
+      }
+      const existing = castMembers.find((member) => member.modelId === model!.id)
+      if (existing) return existing
+      if (!patched.models.some((entry) => entry.id === model!.id)) {
+        patched.models.push({
+          id: model.id,
+          model: model.path,
+          normal_scale: 2.1,
+          small_scale: 1.8,
+          anchor: 0.5
+        })
+      }
+      const member: StagedCastMember = {
+        modelId: model.id,
+        name: view.shortName(model),
+        fullName: model.name || view.shortName(model),
+        path: model.path,
+        role: '',
+        isVirtualSinger: isVirtualSingerModel(model)
+      }
+      castMembers.push(member)
+      modelNames.set(member.modelId, member.name)
+      return member
     }
+
+    const findModelId = (name: string): number | null =>
+      resolveCastMemberForSpeaker(name)?.modelId ?? null
     const nameForModelId = (id: number): string =>
       castMembers.find((member) => member.modelId === id)?.name ??
       modelNames.get(id) ??
       `角色${id}`
 
-    const onStageAtTalk: Array<Set<number>> = []
-    const onStage = new Set<number>()
-    for (const snippet of patched.snippets) {
-      if (snippet.type === 'LayoutAppear') onStage.add(snippet.data.modelId)
-      else if (snippet.type === 'LayoutClear') onStage.delete(snippet.data.modelId)
-      else if (snippet.type === 'Talk') onStageAtTalk.push(new Set(onStage))
-    }
-    const insertionByAfter = new Map<number, RevisionPatch['insertions']>()
+    type ResolvedInsertion = RevisionPatch['insertions'][number] & { modelId: number }
+    const insertionByAfter = new Map<number, ResolvedInsertion[]>()
     for (const insertion of patch.insertions) {
       const modelId = findModelId(insertion.speaker)
-      if (modelId === null || !patched.models.some((model) => model.id === modelId)) {
-        warnings.push(`忽略新增台词：角色「${insertion.speaker}」不在当前出场角色中`)
-        continue
-      }
-      const stageSet =
-        insertion.after === -1
-          ? (onStageAtTalk[0] ?? new Set<number>())
-          : (onStageAtTalk[insertion.after] ?? new Set<number>())
-      if (!stageSet.has(modelId)) {
-        warnings.push(`忽略新增台词：${insertion.speaker} 在该位置不在场`)
+      if (modelId === null) {
+        warnings.push(`忽略新增台词：角色「${insertion.speaker}」不在当前出场角色或角色目录中`)
         continue
       }
       const list = insertionByAfter.get(insertion.after) ?? []
-      list.push(insertion)
+      list.push({ ...insertion, modelId })
       insertionByAfter.set(insertion.after, list)
     }
     const replacementByIndex = new Map<number, RevisionPatch['replacements'][number]>()
@@ -1035,37 +1071,206 @@ ${JSON.stringify(examplePatch, null, 2)}
         }
       }) as StoryData['snippets'][number]
 
+    type StageActor = { side: string; facial: string }
+    const cloneStage = (current: Map<number, StageActor>): Map<number, StageActor> =>
+      new Map([...current.entries()].map(([id, state]) => [id, { ...state }]))
+    const pushLayoutClear = (
+      out: StoryData['snippets'],
+      modelId: number,
+      state: StageActor,
+      wait: boolean
+    ): void => {
+      out.push({
+        type: 'LayoutClear',
+        wait,
+        progressBehavior: wait ? 'WaitFinished' : 'Now',
+        delay: 0,
+        data: {
+          modelId,
+          from: { side: state.side, offset: 0 },
+          to: { side: state.side, offset: 0 },
+          motion: '',
+          facial: '',
+          moveSpeed: 'Normal'
+        }
+      } as StoryData['snippets'][number])
+    }
+    const pushLayoutAppear = (
+      out: StoryData['snippets'],
+      modelId: number,
+      side: string,
+      facial: string,
+      wait: boolean
+    ): void => {
+      out.push({
+        type: 'LayoutAppear',
+        wait,
+        progressBehavior: wait ? 'WaitFinished' : 'Now',
+        delay: 0,
+        data: {
+          modelId,
+          from: { side, offset: 0 },
+          to: { side, offset: 0 },
+          motion: '',
+          facial,
+          facialFirst: true,
+          moveSpeed: 'Normal',
+          hologram: false
+        }
+      } as StoryData['snippets'][number])
+    }
+    const closePreviousTalkWindow = (out: StoryData['snippets']): void => {
+      for (let i = out.length - 1; i >= 0; i--) {
+        const item = out[i]
+        if (item.type === 'Talk') {
+          ;(item.data as Record<string, unknown>).closeWindowOnFinish = true
+          return
+        }
+        if (item.type === 'HideTalk') return
+      }
+    }
+    const clearStage = (
+      out: StoryData['snippets'],
+      stage: Map<number, StageActor>,
+      waitFirst: boolean
+    ): void => {
+      let wait = waitFirst
+      for (const [id, state] of [...stage.entries()]) {
+        pushLayoutClear(out, id, state, wait)
+        wait = false
+        stage.delete(id)
+      }
+    }
+    const restoreStage = (
+      out: StoryData['snippets'],
+      saved: Map<number, StageActor>,
+      stage: Map<number, StageActor>
+    ): void => {
+      const extra = [...stage.entries()].filter(([id]) => !saved.has(id))
+      if (extra.length > 0) {
+        closePreviousTalkWindow(out)
+        let wait = true
+        for (const [id, state] of extra) {
+          pushLayoutClear(out, id, state, wait)
+          wait = false
+          stage.delete(id)
+        }
+      }
+      let wait = true
+      for (const [id, state] of saved) {
+        if (stage.has(id)) continue
+        pushLayoutAppear(out, id, state.side, state.facial || view.neutralFacial(id), wait)
+        wait = false
+        stage.set(id, { ...state })
+      }
+    }
+
     const newSnippets: StoryData['snippets'] = []
+    const stage = new Map<number, StageActor>()
+    const applyStageChange = (snippet: StoryData['snippets'][number]): void => {
+      const rawData = (snippet as { data?: unknown }).data
+      const data = isPlainRecord(rawData) ? rawData : {}
+      if (snippet.type === 'LayoutAppear') {
+        const modelId = typeof data.modelId === 'number' ? data.modelId : -1
+        if (modelId !== -1) {
+          const to = isPlainRecord(data.to) ? data.to : {}
+          const side = typeof to.side === 'string' ? to.side : 'Left'
+          const facial = typeof data.facial === 'string' ? data.facial : ''
+          stage.set(modelId, { side, facial })
+        }
+      } else if (snippet.type === 'LayoutClear') {
+        const modelId = typeof data.modelId === 'number' ? data.modelId : -1
+        if (modelId !== -1) stage.delete(modelId)
+      } else if (snippet.type === 'Move') {
+        const modelId = typeof data.modelId === 'number' ? data.modelId : -1
+        const current = stage.get(modelId)
+        if (current) {
+          const to = isPlainRecord(data.to) ? data.to : {}
+          if (typeof to.side === 'string') current.side = to.side
+          if (typeof data.facial === 'string' && data.facial) current.facial = data.facial
+        }
+      } else if (
+        snippet.type === 'Talk' ||
+        snippet.type === 'Motion' ||
+        snippet.type === 'DoParam'
+      ) {
+        const modelId = typeof data.modelId === 'number' ? data.modelId : -1
+        if (modelId !== -1 && typeof data.facial === 'string' && data.facial) {
+          const current = stage.get(modelId)
+          if (current) current.facial = data.facial
+        }
+        if (Array.isArray(data.actions)) {
+          for (const action of data.actions) {
+            if (!isPlainRecord(action)) continue
+            const actionId = typeof action.modelId === 'number' ? action.modelId : modelId
+            if (actionId === -1) continue
+            if (typeof action.facial === 'string' && action.facial) {
+              const current = stage.get(actionId)
+              if (current) current.facial = action.facial
+            }
+          }
+        }
+      }
+    }
+
+    const emitInsertedTalks = (list: ResolvedInsertion[]): void => {
+      let cursor = 0
+      while (cursor < list.length) {
+        const insertion = list[cursor]
+        if (stage.has(insertion.modelId)) {
+          newSnippets.push(makeTalk(insertion, insertion.modelId))
+          appliedChanges += 1
+          cursor += 1
+          continue
+        }
+        // 新角色或当前不在场的说话人：做一次原地淡出淡入的单人特写，结束后恢复原舞台。
+        const saved = cloneStage(stage)
+        closePreviousTalkWindow(newSnippets)
+        clearStage(newSnippets, stage, true)
+        const facial = view.neutralFacial(insertion.modelId)
+        pushLayoutAppear(newSnippets, insertion.modelId, 'Center', facial, true)
+        stage.set(insertion.modelId, { side: 'Center', facial })
+        while (cursor < list.length && list[cursor].modelId === insertion.modelId) {
+          newSnippets.push(makeTalk(list[cursor], list[cursor].modelId))
+          appliedChanges += 1
+          cursor += 1
+        }
+        restoreStage(newSnippets, saved, stage)
+      }
+    }
+
     let talkIndex = -1
     for (const snippet of patched.snippets) {
       if (snippet.type !== 'Talk') {
         newSnippets.push(snippet)
+        applyStageChange(snippet)
         continue
       }
       talkIndex += 1
       const index = talkIndex
       if (index === 0 && insertionByAfter.has(-1)) {
-        for (const insertion of insertionByAfter.get(-1)!) {
-          const modelId = findModelId(insertion.speaker)
-          if (modelId === null) continue
-          newSnippets.push(makeTalk(insertion, modelId))
-          appliedChanges += 1
-        }
+        emitInsertedTalks(insertionByAfter.get(-1)!)
       }
       const deleted = deletionSet.has(index)
       const replacement = replacementByIndex.get(index)
       if (deleted) {
         appliedChanges += 1
       } else {
+        let savedStage: Map<number, StageActor> | null = null
         if (replacement) {
           const data = snippet.data as TalkSnippet['data'] & Record<string, unknown>
           if (replacement.speaker) {
             const modelId = findModelId(replacement.speaker)
-            if (modelId !== null && patched.models.some((model) => model.id === modelId)) {
-              const stageSet = onStageAtTalk[index]
-              if (stageSet && !stageSet.has(modelId)) {
-                warnings.push(`忽略改说话人：${replacement.speaker} 在该位置不在场`)
-              } else if (data.modelId !== modelId || data.speaker !== nameForModelId(modelId)) {
+            if (modelId !== null) {
+              if (data.modelId !== modelId || data.speaker !== nameForModelId(modelId)) {
+                if (!stage.has(modelId)) {
+                  savedStage = cloneStage(stage)
+                  closePreviousTalkWindow(newSnippets)
+                  clearStage(newSnippets, stage, true)
+                  const facial = view.neutralFacial(modelId)
+                  pushLayoutAppear(newSnippets, modelId, 'Center', facial, true)
+                  stage.set(modelId, { side: 'Center', facial })
+                }
                 data.modelId = modelId
                 data.speaker = nameForModelId(modelId)
                 if (Array.isArray(data.actions)) {
@@ -1076,7 +1281,7 @@ ${JSON.stringify(examplePatch, null, 2)}
                 appliedChanges += 1
               }
             } else {
-              warnings.push(`忽略改说话人：角色「${replacement.speaker}」不在当前出场角色中`)
+              warnings.push(`忽略改说话人：角色「${replacement.speaker}」不在当前出场角色或角色目录中`)
             }
           }
           if (replacement.content && replacement.content !== data.content) {
@@ -1092,14 +1297,11 @@ ${JSON.stringify(examplePatch, null, 2)}
           }
         }
         newSnippets.push(snippet)
+        applyStageChange(snippet)
+        if (savedStage) restoreStage(newSnippets, savedStage, stage)
       }
       if (insertionByAfter.has(index)) {
-        for (const insertion of insertionByAfter.get(index)!) {
-          const modelId = findModelId(insertion.speaker)
-          if (modelId === null) continue
-          newSnippets.push(makeTalk(insertion, modelId))
-          appliedChanges += 1
-        }
+        emitInsertedTalks(insertionByAfter.get(index)!)
       }
     }
     patched.snippets = newSnippets
@@ -1129,11 +1331,17 @@ ${JSON.stringify(examplePatch, null, 2)}
     warnings.push(...bgGuard.warnings)
     let ttsTranslated = 0
     if (options.translateForTts !== false) {
+      const finalPairwiseAddress = mergePairwiseAddresses(
+        personas,
+        castMembers.map((member) => member.name),
+        extractPromptAddressRules(instruction, castMembers),
+        { contextText: instruction }
+      )
       ttsTranslated = await this.translateTtsText(
         validated.story,
         options.signal,
         personas,
-        pairwiseAddress,
+        finalPairwiseAddress ?? pairwiseAddress,
         null,
         undefined,
         instructionAddressRules

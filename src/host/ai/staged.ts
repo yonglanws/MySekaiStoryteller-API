@@ -44,6 +44,7 @@ export type {
 export {
   resolveMemberPersona,
   resolveCastPersonas,
+  resolveModel,
   formatCanonGroundingBrief,
   formatLineSubtext,
   formatDialogueLineForPrompt,

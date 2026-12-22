@@ -147,11 +147,20 @@ export function resolveModel(
     )
   if (directByName.length > 0) return directByName[0]
 
-  // 支持「角色名 服装」（如「星乃一歌 校服」「瑞希 私服」）
+  // 支持「角色名 服装」（如「星乃一歌 校服」「瑞希 私服」「25时KAITO」）
+  const lowerText = text.toLowerCase()
   for (const primary of view.primaryModels()) {
     const shortName = view.shortName(primary)
-    if ((primary.name && text.includes(primary.name)) || (shortName && text.includes(shortName))) {
-      const rest = text.replace(primary.name, '').replace(shortName, '').trim()
+    const lowerName = (primary.name ?? '').toLowerCase()
+    const lowerShort = shortName.toLowerCase()
+    if (
+      (lowerName && lowerText.includes(lowerName)) ||
+      (lowerShort && lowerText.includes(lowerShort))
+    ) {
+      let rest = lowerText
+      if (lowerName) rest = rest.replace(lowerName, '')
+      if (lowerShort) rest = rest.replace(lowerShort, '')
+      rest = rest.trim()
       if (rest) {
         const outfitHit = view.resolveOutfitVariant(primary, rest)
         if (outfitHit) return outfitHit
