@@ -119,6 +119,11 @@ test('tts.characters preserves per-voice cfgScale*/speakerKvScale overrides (one
           caption: 明るく楽しそうに、弾んだ声で話している。
           cfgScaleSpeaker: 6.5
           speakerKvScale: 0
+    - characterName: 初音未来
+      unit: n25
+      refAudioPath: /refs/n25_miku/main.wav
+      numSteps: 24
+      cfgScaleSpeaker: 7
 `
   )
   const cfg = loadHostConfig()
@@ -131,6 +136,8 @@ test('tts.characters preserves per-voice cfgScale*/speakerKvScale overrides (one
   assert.equal(char.speakerKvScale, 0)
   assert.equal(char.emotions[0].cfgScaleSpeaker, 6.5)
   assert.equal(char.emotions[0].speakerKvScale, 0)
+  assert.equal(cfg.tts.characters[1].characterName, '初音未来')
+  assert.equal(cfg.tts.characters[1].unit, 'n25')
 })
 
 test('MSS_VIDEO_ENCODER acts as alias and MSS_FFMPEG_ENCODER takes precedence when both set', (t) => {

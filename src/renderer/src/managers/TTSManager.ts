@@ -20,6 +20,11 @@ import {
 } from '../utils/TimelineCalculator'
 import { hasSpeakableSpeechText } from '../../../common/tts/speechText'
 import type { IrodoriLineOverride } from '../../../common/tts/irodori'
+import {
+  buildStoryModelUnitMap,
+  normalizeVoiceUnit,
+  type VoiceUnit
+} from '../../../common/tts/voiceUnit'
 
 export interface SnippetTimelineEntry {
   snippetIndex: number
@@ -44,6 +49,7 @@ interface TalkSnippet {
   ttsCaption?: string
   ttsSpeed?: number
   ttsSpecialScene?: boolean
+  modelId?: number
 }
 
 interface SynthesizeResult {
@@ -82,6 +88,8 @@ export class TTSManager {
   private translationConfig: TranslationConfig
   private bgmConfig: BGMConfig
   private characterConfigs: Map<string, CharacterVoiceConfig> = new Map()
+  /** 当前剧本 modelId -> 团版虚拟歌手声线归属（由 App 在导出前注入） */
+  private storyModelUnits: Map<number, VoiceUnit> = new Map()
   private audioTracks: AudioTrackData[] = []
   private audioTrackBySnippetIndex: Map<number, AudioTrackData> = new Map()
   private currentTimeMs: number = 0
@@ -178,18 +186,34 @@ export class TTSManager {
     this.ttsService?.beginSession()
   }
 
+  setStoryModels(models: Array<{ id: number; model: string }> | undefined): void {
+    this.storyModelUnits = buildStoryModelUnitMap(models)
+  }
+
+  unitForModelId(modelId?: number): VoiceUnit | undefined {
+    if (typeof modelId !== 'number' || !Number.isFinite(modelId)) return undefined
+    return this.storyModelUnits.get(modelId)
+  }
+
   setCharacterVoice(characterName: string, voiceConfig: CharacterVoiceConfig): void {
     if (!this.ttsService) {
       this.initialize()
     }
-    this.characterConfigs.set(characterName, voiceConfig)
+    const key = `${characterName}\u0000${normalizeVoiceUnit(voiceConfig.unit) ?? ''}`
+    this.characterConfigs.set(key, voiceConfig)
     this.ttsService?.setCharacterVoice(characterName, voiceConfig)
-    this.logger.info(`Character voice configured: ${characterName}`)
+    this.logger.info(
+      `Character voice configured: ${characterName}${voiceConfig.unit ? ` [${voiceConfig.unit}]` : ''}`
+    )
   }
 
   /** 已配置音色的角色名（供导出诊断区分无音色角色）。 */
   getConfiguredCharacterNames(): string[] {
-    return [...this.characterConfigs.keys()]
+    const names = new Set<string>()
+    for (const key of this.characterConfigs.keys()) {
+      names.add(key.split('\u0000')[0])
+    }
+    return [...names]
   }
 
   /** 角色是否有可用音色（含全局默认参考音频回退）。 */
@@ -197,7 +221,8 @@ export class TTSManager {
     const name = characterName.trim()
     if (!name) return false
     if (this.ttsService?.getCharacterVoice?.(name)) return true
-    for (const configured of this.characterConfigs.keys()) {
+    for (const key of this.characterConfigs.keys()) {
+      const configured = key.split('\u0000')[0]
       if (configured.includes(name) || name.includes(configured)) return true
     }
     return Boolean(this.config.defaultRefAudioPath?.trim())
@@ -298,6 +323,7 @@ export class TTSManager {
           ttsCaption?: string
           ttsSpeed?: number
           ttsSpecialScene?: boolean
+          modelId?: number
         }
         talkSnippets.push({
           index: i,
@@ -308,7 +334,8 @@ export class TTSManager {
           ttsCaption: data.ttsCaption || undefined,
           ttsSpeed: typeof data.ttsSpeed === 'number' ? data.ttsSpeed : undefined,
           ttsSpecialScene:
-            typeof data.ttsSpecialScene === 'boolean' ? data.ttsSpecialScene : undefined
+            typeof data.ttsSpecialScene === 'boolean' ? data.ttsSpecialScene : undefined,
+          modelId: typeof data.modelId === 'number' ? data.modelId : undefined
         })
       }
     }
@@ -468,7 +495,8 @@ export class TTSManager {
           talk.index,
           talk.emotion,
           lineOverride,
-          trackStartTimeMs
+          trackStartTimeMs,
+          talk.modelId
         )
         return { ...result, index: talk.index }
       }
@@ -478,7 +506,8 @@ export class TTSManager {
         talk.index,
         talk.emotion,
         lineOverride,
-        trackStartTimeMs
+        trackStartTimeMs,
+        talk.modelId
       )
       return { ...result, index: talk.index }
     } catch (error) {
@@ -495,7 +524,8 @@ export class TTSManager {
     snippetIndex?: number,
     emotion = '',
     lineOverride?: IrodoriLineOverride,
-    trackStartTimeMs?: number
+    trackStartTimeMs?: number,
+    modelId?: number
   ): Promise<{ success: boolean; duration: number; status?: TtsResultKind; error?: string }> {
     if (!hasSpeakableSpeechText(text)) {
       return { success: false, duration: 0, status: 'non_verbal_skip' }
@@ -514,7 +544,8 @@ export class TTSManager {
       characterName,
       undefined,
       emotion,
-      lineOverride
+      lineOverride,
+      this.unitForModelId(modelId)
     )
 
     if (ttsResult.success && ttsResult.audioBuffer.byteLength > 0) {
@@ -553,7 +584,8 @@ export class TTSManager {
     snippetIndex?: number,
     emotion = '',
     lineOverride?: IrodoriLineOverride,
-    trackStartTimeMs?: number
+    trackStartTimeMs?: number,
+    modelId?: number
   ): Promise<{ success: boolean; duration: number; status?: TtsResultKind; error?: string }> {
     if (!hasSpeakableSpeechText(text)) {
       return { success: false, duration: 0, status: 'non_verbal_skip' }
@@ -598,7 +630,8 @@ export class TTSManager {
       characterName,
       undefined,
       emotion,
-      lineOverride
+      lineOverride,
+      this.unitForModelId(modelId)
     )
 
     if (ttsResult.success && ttsResult.audioBuffer.byteLength > 0) {
@@ -731,7 +764,8 @@ export class TTSManager {
     characterName: string,
     snippetIndex?: number,
     emotion = '',
-    lineOverride?: IrodoriLineOverride
+    lineOverride?: IrodoriLineOverride,
+    modelId?: number
   ): Promise<{ success: boolean; duration: number; status?: TtsResultKind; error?: string }> {
     // 不清空缓存，允许复用预取结果
     return this.translateAndSynthesizeWithPrefetch(
@@ -739,7 +773,9 @@ export class TTSManager {
       characterName,
       snippetIndex,
       emotion,
-      lineOverride
+      lineOverride,
+      undefined,
+      modelId
     )
   }
 

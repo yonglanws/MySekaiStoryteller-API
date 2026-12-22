@@ -170,3 +170,26 @@ test('IrodoriTTS reports empty normalized payload as non_verbal_skip', async (t)
   assert.equal(result.kind, 'non_verbal_skip')
   assert.equal(fetchCalls(), 0)
 })
+
+test('TTSService resolves same-name unit virtual singer voices by unit', async (t) => {
+  const { service } = loadService(t)
+  for (const [unit, ref] of [
+    ['ln', '/ln.wav'],
+    ['mmj', '/mmj.wav'],
+    ['n25', '/n25.wav']
+  ]) {
+    service.setCharacterVoice('初音未来', {
+      characterName: '初音未来',
+      unit,
+      refAudioPath: ref,
+      promptText: '',
+      promptLang: 'ja'
+    })
+  }
+  assert.equal(service.getCharacterVoice('初音未来', 'ln')?.refAudioPath, '/ln.wav')
+  assert.equal(service.getCharacterVoice('初音', 'mmj')?.refAudioPath, '/mmj.wav')
+  assert.equal(service.getCharacterVoice('初音未来', 'n25')?.refAudioPath, '/n25.wav')
+  assert.equal(service.getCharacterVoice('初音未来', 'vbs')?.refAudioPath, '/n25.wav')
+  assert.equal(service.hasVoiceForCharacter('初音'), true)
+  assert.equal(service.getConfiguredCharacterNames().join(','), '初音未来')
+})

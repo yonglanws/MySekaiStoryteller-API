@@ -81,6 +81,8 @@ export interface ApiExportTtsConfig {
   }
   characters: Array<{
     characterName: string
+    /** 团版虚拟歌手声线归属（ln / mmj / vbs / wxs / n25） */
+    unit?: string
     refAudioPath: string
     refAudioPaths?: string[]
     promptText: string
@@ -776,6 +778,7 @@ export class App {
     AdvancedModel.idleChainGapMs = Math.max(0, (videoConfig.idleChainGapSec ?? 0) * 1000)
 
     await this.initializeManagers(storyData)
+    this.ttsManager.setStoryModels(storyData.models)
     this.initializeRenderer(videoConfig.renderScale, true, videoConfig.width, videoConfig.height)
     await new Promise<void>((resolve) => setTimeout(resolve, 0))
 
@@ -903,6 +906,7 @@ export class App {
         if (char.characterName && hasRef) {
           this.ttsManager.setCharacterVoice(char.characterName, {
             characterName: char.characterName,
+            unit: char.unit,
             refAudioPath: char.refAudioPath || '',
             refAudioPaths: char.refAudioPaths,
             loraAdapter: char.loraAdapter || undefined,

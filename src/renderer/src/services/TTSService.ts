@@ -9,6 +9,7 @@ import {
   type IrodoriVoiceConfig
 } from '../../../common/tts/irodori'
 import { isJapaneseSpeechText } from '../../../common/tts/speechText'
+import { normalizeVoiceUnit } from '../../../common/tts/voiceUnit'
 
 export type TtsProvider = 'gpt-sovits' | 'irodori'
 
@@ -84,6 +85,8 @@ export interface TTSRequest {
 
 export interface CharacterVoiceConfig extends IrodoriVoiceConfig {
   characterName: string
+  /** 团版虚拟歌手声线归属（ln / mmj / vbs / wxs / n25）；同名角色可配多条按团区分 */
+  unit?: string
   refAudioPath: string
   promptText: string
   promptLang: string
@@ -204,20 +207,36 @@ export class TTSService {
     this.forceWeightSwitch = true
   }
 
-  setCharacterVoice(characterName: string, voiceConfig: CharacterVoiceConfig): void {
-    this.characterConfigs.set(characterName, voiceConfig)
+  private voiceConfigKey(characterName: string, unit?: string): string {
+    return `${characterName}\u0000${normalizeVoiceUnit(unit) ?? ''}`
   }
 
-  getCharacterVoice(characterName: string): CharacterVoiceConfig | undefined {
-    const exact = this.characterConfigs.get(characterName)
+  setCharacterVoice(characterName: string, voiceConfig: CharacterVoiceConfig): void {
+    this.characterConfigs.set(
+      this.voiceConfigKey(characterName, voiceConfig.unit),
+      voiceConfig
+    )
+  }
+
+  getCharacterVoice(characterName: string, unit?: string): CharacterVoiceConfig | undefined {
+    const wanted = normalizeVoiceUnit(unit)
+    const exact = this.characterConfigs.get(this.voiceConfigKey(characterName, wanted))
     if (exact) return exact
+    const generic = this.characterConfigs.get(this.voiceConfigKey(characterName))
+    if (generic) return generic
     // 兜底：speaker 与配置名"全名/短名"不完全一致时做包含匹配（如"瑞希" ↔ "晓山瑞希"）
-    for (const [name, config] of this.characterConfigs) {
-      if (name.includes(characterName) || characterName.includes(name)) {
-        return config
-      }
+    let fallback: CharacterVoiceConfig | undefined
+    let fallbackN25: CharacterVoiceConfig | undefined
+    for (const [key, config] of this.characterConfigs) {
+      const [name, entryUnitRaw] = key.split('\u0000')
+      if (!(name.includes(characterName) || characterName.includes(name))) continue
+      const entryUnit = normalizeVoiceUnit(entryUnitRaw)
+      if (wanted && entryUnit === wanted) return config
+      if (!entryUnit) return config
+      if (!fallback) fallback = config
+      if (entryUnit === 'n25') fallbackN25 = config
     }
-    return undefined
+    return fallbackN25 ?? fallback
   }
 
   /** 该角色是否配置了可用音色（含全局默认参考音频回退）。 */
@@ -228,7 +247,11 @@ export class TTSService {
 
   /** 当前已配置音色的角色名列表（供导出诊断分类使用）。 */
   getConfiguredCharacterNames(): string[] {
-    return [...this.characterConfigs.keys()]
+    const names = new Set<string>()
+    for (const key of this.characterConfigs.keys()) {
+      names.add(key.split('\u0000')[0])
+    }
+    return [...names]
   }
 
   clearCache(): void {
@@ -243,9 +266,10 @@ export class TTSService {
     sovitsWeightsPath: string = '',
     refAudioPath?: string,
     promptText?: string,
-    promptLang?: string
+    promptLang?: string,
+    unit?: string
   ): string {
-    const charConfig = this.getCharacterVoice(characterName)
+    const charConfig = this.getCharacterVoice(characterName, unit)
     const effectiveRef =
       refAudioPath ?? (charConfig?.refAudioPath || this.config.defaultRefAudioPath)
     const effectivePrompt = promptText ?? (charConfig?.promptText || this.config.defaultPromptText)
@@ -297,7 +321,8 @@ export class TTSService {
     characterName: string,
     speedFactor?: number,
     emotion = '',
-    lineOverride?: IrodoriLineOverride
+    lineOverride?: IrodoriLineOverride,
+    unit?: string
   ): Promise<TTSResult> {
     this.cleanupExpiredCache()
 
@@ -324,7 +349,7 @@ export class TTSService {
       }
     }
 
-    const charConfig = this.getCharacterVoice(characterName)
+    const charConfig = this.getCharacterVoice(characterName, unit)
     if (this.config.provider === 'irodori') {
       return this.synthesizeIrodori(
         text,
@@ -349,7 +374,8 @@ export class TTSService {
       sovitsWeightsPath,
       refAudioPath,
       promptText,
-      promptLang
+      promptLang,
+      unit
     )
     const cached = this.audioCache.get(cacheKey)
     if (cached) {

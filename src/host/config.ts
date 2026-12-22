@@ -33,6 +33,8 @@ const TtsEmotionSchema = z.object({
 
 const TtsCharacterSchema = z.object({
   characterName: z.string(),
+  /** 团版虚拟歌手声线归属（ln / mmj / vbs / wxs / n25）；同名角色可配多条按团区分 */
+  unit: z.string().optional(),
   refAudioPath: z.string().default(''),
   /** 多参考音频；非空时 Irodori 发送 ref_wavs 并省略 ref_wav */
   refAudioPaths: z.array(z.string()).default([]),

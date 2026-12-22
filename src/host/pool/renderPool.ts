@@ -961,18 +961,25 @@ export class RenderPool implements ExportDispatcher {
         shortNameByFullName.set(model.name, model.shortName)
       }
     }
-    const existingNames = new Set(characters.map((c) => c.characterName))
+    const existingKeys = new Set(
+      characters.map((c) => `${c.characterName}\u0000${c.unit ?? ''}`)
+    )
     const expanded = [...characters]
     for (const entry of characters) {
       const shortName = shortNameByFullName.get(entry.characterName)
-      if (shortName && shortName !== entry.characterName && !existingNames.has(shortName)) {
-        existingNames.add(shortName)
+      const key = `${shortName ?? ''}\u0000${entry.unit ?? ''}`
+      if (
+        shortName &&
+        shortName !== entry.characterName &&
+        !existingKeys.has(key)
+      ) {
+        existingKeys.add(key)
         expanded.push({ ...entry, characterName: shortName })
       }
     }
     if (expanded.length !== characters.length) {
       this.logger.info(
-        `[Pool] TTS characters expanded with short-name aliases: ${expanded.map((c) => c.characterName).join(', ')}`
+        `[Pool] TTS characters expanded with short-name aliases: ${expanded.map((c) => `${c.characterName}${c.unit ? `(${c.unit})` : ''}`).join(', ')}`
       )
     }
     return expanded

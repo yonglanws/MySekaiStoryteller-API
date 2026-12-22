@@ -26,6 +26,7 @@ function buildTtsTelemetrySummary(
     ttsCaption?: string
     ttsSpeed?: number
     ttsSpecialScene?: boolean
+    modelId?: number
   },
   lineOverride?: IrodoriLineOverride
 ): string {
@@ -43,7 +44,9 @@ function buildTtsTelemetrySummary(
     return `, emo=${emotionLabel}${specialPart}${captionPart}`
   }
 
-  const charConfig = ttsManager.getService?.()?.getCharacterVoice?.(talk.speaker)
+  const charConfig = ttsManager
+    .getService?.()
+    ?.getCharacterVoice?.(talk.speaker, ttsManager.unitForModelId?.(talk.modelId))
   const base: IrodoriVoiceConfig = {
     refAudioPath: charConfig?.refAudioPath || ttsConfig.defaultRefAudioPath,
     refAudioPaths: charConfig?.refAudioPaths,
@@ -232,6 +235,7 @@ export class ConcurrentExportPipeline {
       ttsCaption?: string
       ttsSpeed?: number
       ttsSpecialScene?: boolean
+      modelId?: number
     }[] = []
 
     for (let i = 0; i < snippets.length; i++) {
@@ -245,6 +249,7 @@ export class ConcurrentExportPipeline {
             ttsCaption?: string
             ttsSpeed?: number
             ttsSpecialScene?: boolean
+            modelId?: number
           }
         }
         const data =
@@ -258,6 +263,7 @@ export class ConcurrentExportPipeline {
                 ttsCaption?: string
                 ttsSpeed?: number
                 ttsSpecialScene?: boolean
+                modelId?: number
               }
             | undefined)
         talkSnippets.push({
@@ -269,7 +275,8 @@ export class ConcurrentExportPipeline {
           ttsCaption: data?.ttsCaption || undefined,
           ttsSpeed: typeof data?.ttsSpeed === 'number' ? data.ttsSpeed : undefined,
           ttsSpecialScene:
-            typeof data?.ttsSpecialScene === 'boolean' ? data.ttsSpecialScene : undefined
+            typeof data?.ttsSpecialScene === 'boolean' ? data.ttsSpecialScene : undefined,
+          modelId: typeof data?.modelId === 'number' ? data.modelId : undefined
         })
       }
     }
@@ -343,7 +350,9 @@ export class ConcurrentExportPipeline {
               talk.speaker,
               talk.index,
               talk.emotion,
-              lineOverride
+              lineOverride,
+              undefined,
+              talk.modelId
             )
           } else {
             result = await ttsManager.translateAndSynthesize(
@@ -351,7 +360,8 @@ export class ConcurrentExportPipeline {
               talk.speaker,
               talk.index,
               talk.emotion,
-              lineOverride
+              lineOverride,
+              talk.modelId
             )
           }
 

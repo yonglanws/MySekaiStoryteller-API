@@ -156,6 +156,7 @@ tts:
   characters: []
   # characters:
   #   - characterName: 晓山瑞希
+  #     unit: n25                         # 可选：团版虚拟歌手声线归属（ln/mmj/vbs/wxs/n25）；同名角色可配多条按团区分
   #     refAudioPath: /path/to/ref.wav    # GSV / Irodori 服务端本地路径
   #     promptText: 参考音频说的话        # GSV 用；Irodori 无 caption 时回退到这里
   #     promptLang: ja

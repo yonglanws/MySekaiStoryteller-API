@@ -139,6 +139,7 @@ tts:
 - **`Talk.data.emotion` 仅管声音，不管 Live2D 表情**（Live2D 表情看 `facial`）。语速优先级：`emotions[].speed` → `characters[].speed` → 全局 `speedFactor`。
 - **`timbreLockMode: normal`**：为防止角色情绪一变音色就漂成另一个人，普通句子默认锁定基础参考音频，只有 AI 标为 `ttsSpecialScene`（哭喊、耳语、爆发等）的高潮句才放开切情绪参考音频和强化 `specialSceneCfgScaleCaption`；想每次都严格按 `emotion` 换参考音频可设为 `off`。
 - **角色级推理参数覆盖**：`characters[]` 与 `emotions[]` 都支持 `cfgScaleSpeaker` / `cfgScaleCaption` / `cfgScaleText` / `speakerKvScale`（不填沿用 `tts.irodori` 全局默认）。one-shot（无 LoRA、长参考 + caption）配方通常设 `cfgScaleSpeaker: 7`、`cfgScaleCaption: 3`、`cfgScaleText: 3`、`speakerKvScale: 0`（关闭早期说话人 K/V 缩放）。
+- **团版虚拟歌手声线**：`characters[]` 支持 `unit`（`ln` / `mmj` / `vbs` / `wxs` / `n25`）。同名虚拟歌手可配多条不同 `unit` 的条目；导出时按剧本 `models[].model` 路径（团专属服装 `_band/_idol/_street/_wonder/_night` 或人类角色编号）推断该模型所属团，再选用对应团版声线；路径看不出来时用全剧模型多数票兜底。
 
 ---
 
