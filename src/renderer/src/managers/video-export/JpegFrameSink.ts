@@ -670,7 +670,7 @@ export class JpegFrameSink {
       }
       this.finishedPipeVideoPath = videoPath
       this.logger.info(
-        `Raw YUV420p Rust WS pipe finished: ${this.frameCount} frames (${closed.encoder ?? 'unknown'}, deduped=${closed.dedupedFrames ?? 0}) → ${videoPath}`
+        `Raw ${this.rawPixelFmt} Rust WS pipe finished: ${this.frameCount} frames (${closed.encoder ?? 'unknown'}, deduped=${closed.dedupedFrames ?? 0}) → ${videoPath}`
       )
       return videoPath
     }

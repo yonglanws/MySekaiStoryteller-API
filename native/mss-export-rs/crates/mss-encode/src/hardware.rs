@@ -194,7 +194,15 @@ impl Backend {
                 "0".into(),
             ]),
             Self::Qsv => {
-                args.extend(["-preset".into(), "faster".into()]);
+                // On Intel iGPUs (e.g. UHD 630), `faster` VME competes heavily with WebGL2 on the
+                // shared EUs (real NV12 pipe: 73fps standalone / ~20fps concurrent with Live2D).
+                // `veryfast` + `-async_depth 4` jumps standalone to 137fps (+88%) with minimal EU contention.
+                args.extend([
+                    "-preset".into(),
+                    "veryfast".into(),
+                    "-async_depth".into(),
+                    "4".into(),
+                ]);
                 if low_power {
                     args.extend(["-low_power".into(), "1".into()]);
                 }
@@ -631,7 +639,8 @@ mod tests {
         };
         let qsv_args = qsv_lp.output_args(&qsv_lp.filter_chain(false, None));
         assert!(qsv_args.windows(2).any(|w| w == ["-c:v", "hevc_qsv"]));
-        assert!(qsv_args.windows(2).any(|w| w == ["-preset", "faster"]));
+        assert!(qsv_args.windows(2).any(|w| w == ["-preset", "veryfast"]));
+        assert!(qsv_args.windows(2).any(|w| w == ["-async_depth", "4"]));
         assert!(qsv_args.windows(2).any(|w| w == ["-low_power", "1"]));
         assert!(qsv_args.windows(2).any(|w| w == ["-global_quality", "27"]));
         assert!(qsv_args.windows(2).any(|w| w == ["-g", "240"]));
