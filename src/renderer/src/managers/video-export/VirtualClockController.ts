@@ -43,6 +43,9 @@ export class VirtualClockController {
   private readonly realNow: () => number
   /** 安装前的真实 setTimeout（TTS 等待等不能走虚拟时钟） */
   private readonly nativeSetTimeout: typeof setTimeout
+  /** 非钳制的同帧宏任务让步通道（避免 Chromium setTimeout(0) 被钳制到 4–8ms） */
+  private readonly sameFrameYieldResolvers: Array<() => void> = []
+  private sameFrameChannel: MessageChannel | null = null
   /** 已推进的故事步数。整数毫秒按累计步数取，不能按单次调用重数。 */
   private storyStepsTaken = 0
   /** 故事步耗时分解（真实墙钟毫秒，用于定位导出瓶颈） */
@@ -104,6 +107,30 @@ export class VirtualClockController {
   constructor() {
     this.realNow = performance.now.bind(performance)
     this.nativeSetTimeout = globalThis.setTimeout.bind(globalThis)
+  }
+
+  private fastSameFrameYield(): Promise<void> {
+    if (typeof MessageChannel !== 'undefined') {
+      if (!this.sameFrameChannel) {
+        this.sameFrameChannel = new MessageChannel()
+        this.sameFrameChannel.port1.onmessage = () => {
+          const resolve = this.sameFrameYieldResolvers.shift()
+          if (resolve) resolve()
+        }
+        // Avoid keeping Node event loop alive if a test/process exits early
+        const port1 = this.sameFrameChannel.port1 as unknown as { unref?: () => void }
+        const port2 = this.sameFrameChannel.port2 as unknown as { unref?: () => void }
+        port1.unref?.()
+        port2.unref?.()
+      }
+      return new Promise<void>((resolve) => {
+        this.sameFrameYieldResolvers.push(resolve)
+        this.sameFrameChannel!.port2.postMessage(null)
+      })
+    }
+    return new Promise<void>((resolve) => {
+      this.nativeSetTimeout(resolve, 0)
+    })
   }
 
   install(): void {
@@ -195,14 +222,22 @@ export class VirtualClockController {
   }
 
   private timersDueBy(deadline: number): FakeTimerEntry[] {
-    const clockWithTimers = this.clock as unknown as { timers?: Map<number, FakeTimerEntry> } | null
+    const clockWithTimers = this.clock as unknown as {
+      timers?: Map<number, FakeTimerEntry>
+      timerHeap?: { peek?: () => FakeTimerEntry | undefined }
+    } | null
     const timers = clockWithTimers?.timers
     if (!timers || typeof timers.values !== 'function') return []
+    // Fast path: when fake-timers exposes a min-heap top beyond deadline, no timer is due (O(1)).
+    const top = clockWithTimers?.timerHeap?.peek?.()
+    if (top && typeof top.callAt === 'number' && top.callAt > deadline) return []
     const due: FakeTimerEntry[] = []
     for (const entry of timers.values()) {
       if (entry && typeof entry.callAt === 'number' && entry.callAt <= deadline) due.push(entry)
     }
-    due.sort((a, b) => a.callAt - b.callAt)
+    if (due.length > 1) {
+      due.sort((a, b) => a.callAt - b.callAt)
+    }
     return due
   }
 
@@ -290,10 +325,9 @@ export class VirtualClockController {
         this.stepProfile.callbackMs += this.realNow() - callbackStart
         this.stepProfile.timerFires += 1
         // 回调的第一层续体（Promise resolve）要在本帧内安顿。
+        // 使用无钳制的 MessageChannel 宏任务替代 nativeSetTimeout(0)（后者在 Linux Chromium 会被钳制到 4–8ms）。
         const awaitStart = this.realNow()
-        await new Promise<void>((resolve) => {
-          this.nativeSetTimeout(resolve, 0)
-        })
+        await this.fastSameFrameYield()
         this.stepProfile.sameFrameAwaitMs += this.realNow() - awaitStart
       }
       this.stepProfile.timerMs += this.realNow() - timersStart

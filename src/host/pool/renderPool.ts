@@ -46,7 +46,12 @@ interface WorkerState {
   busyTaskId: string | null
   /** 当前任务是否为轻量 segmentPrepareOnly（不做帧渲染/编码，不计入浏览器回收次数） */
   busyIsPrep: boolean
+  /** 累计完成的真实导出次数（用于负载均衡与统计） */
   exportsCompleted: number
+  /** 自上次浏览器回收以来完成的真实导出次数（不含 __prep / __seg 子任务） */
+  exportsSinceRecycle: number
+  /** 累计回收次数 */
+  recycleCount: number
   webglRenderer: string | null
   launching: boolean
   /** 正在主动回收，忽略旧页面关闭产生的断连通知 */
@@ -76,6 +81,23 @@ const WATCHDOG_INTERVAL_MS = 15000
 /** 超过任务超时后、强制回收前的宽限（等待渲染端优雅退出） */
 const WATCHDOG_GRACE_MS = 60000
 
+let cachedDisableDevShmUsage: boolean | null = null
+/**
+ * 仅在 Linux 且 `/dev/shm` 不可用或小于 256MB（如默认 64MB 的容器）时启用 `--disable-dev-shm-usage`；
+ * 当宿主机/容器已有充足 tmpfs `/dev/shm`（如 1–3.8GB）时直接走内存共享，避免无谓的磁盘/NVMe I/O。
+ */
+function shouldDisableDevShmUsage(): boolean {
+  if (process.platform !== 'linux') return false
+  if (cachedDisableDevShmUsage !== null) return cachedDisableDevShmUsage
+  try {
+    const st = fs.statfsSync('/dev/shm')
+    cachedDisableDevShmUsage = st.bsize * st.blocks < 256 * 1024 * 1024
+  } catch {
+    cachedDisableDevShmUsage = true
+  }
+  return cachedDisableDevShmUsage
+}
+
 function baseLaunchArgs(config: HostConfig): string[] {
   const args = [
     '--autoplay-policy=no-user-gesture-required',
@@ -84,7 +106,15 @@ function baseLaunchArgs(config: HostConfig): string[] {
     '--disable-renderer-backgrounding',
     '--disable-hang-monitor',
     '--disable-ipc-flooding-protection',
-    '--disable-dev-shm-usage',
+    '--disable-extensions',
+    '--disable-default-apps',
+    '--disable-background-networking',
+    '--disable-component-update',
+    '--mute-audio',
+    '--disk-cache-size=1048576',
+    '--media-cache-size=1048576',
+    '--disable-gpu-shader-disk-cache',
+    ...(shouldDisableDevShmUsage() ? ['--disable-dev-shm-usage'] : []),
     '--force-color-profile=srgb',
     // 加速无头 WebGL 渲染与 WebCodecs 零拷贝硬件编码（不限帧率、启用 GPU 光栅化）
     '--ignore-gpu-blocklist',
@@ -257,6 +287,8 @@ export class RenderPool implements ExportDispatcher {
       busyTaskId: null,
       busyIsPrep: false,
       exportsCompleted: 0,
+      exportsSinceRecycle: 0,
+      recycleCount: 0,
       webglRenderer: null,
       launching: false,
       recovering: false,
@@ -727,6 +759,7 @@ export class RenderPool implements ExportDispatcher {
   private releaseWorker(worker: WorkerState): void {
     this.clearWsReconnectTimer(worker)
     const wasPrep = worker.busyIsPrep
+    const finishedTaskId = worker.busyTaskId ?? ''
     worker.busy = false
     worker.busyTaskId = null
     worker.busyIsPrep = false
@@ -734,17 +767,21 @@ export class RenderPool implements ExportDispatcher {
     worker.abortSent = false
     this.onWorkerCleanup?.(worker.workerId)
 
-    // segmentPrepareOnly 仅执行 TTS 与虚拟时间线烘焙（零帧渲染/编码），
-    // 不计入 exportsCompleted，避免准备阶段刚结束就触发浏览器回收导致 Phase 2 失去并行 worker。
-    if (!wasPrep) {
+    // segmentPrepareOnly 与 __seg 分段子任务不计入回收计数，
+    // 避免准备阶段或分段导出中途触发浏览器冷重启导致并行 worker 丢失与计数虚高。
+    const isSubTask =
+      wasPrep || (finishedTaskId !== '' && this.segmentCoordinator.isSubTask(finishedTaskId))
+    if (!isSubTask) {
       worker.exportsCompleted++
+      worker.exportsSinceRecycle++
       // 页面回收：按导出次数重建，防止 Live2D/Cubism 内存累积
-      if (
-        this.config.render.workerRecycleExports > 0 &&
-        worker.exportsCompleted % this.config.render.workerRecycleExports === 0
-      ) {
+      const recycleAt = this.config.render.workerRecycleExports
+      if (recycleAt > 0 && worker.exportsSinceRecycle >= recycleAt) {
+        const completedSinceRecycle = worker.exportsSinceRecycle
+        worker.exportsSinceRecycle = 0
+        worker.recycleCount++
         this.logger.info(
-          `[Pool] Recycling worker ${worker.workerId} after ${worker.exportsCompleted} exports`
+          `[Pool] Recycling worker ${worker.workerId} after ${completedSinceRecycle} exports (recycle #${worker.recycleCount}, lifetime=${worker.exportsCompleted})`
         )
         void this.recoverWorker(worker).catch((err) =>
           this.logger.error(`[Pool] Worker ${worker.workerId} recycle relaunch failed`, err)

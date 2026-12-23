@@ -122,14 +122,16 @@ export function parsePjskSq8Buffer(buf: Buffer): {
     )
   }
 
+  const scalesOffset = HEADER_BYTES
+  const dataOffset = HEADER_BYTES + scaleBytes
   const scales = new Float32Array(count)
-  for (let i = 0; i < count; i++) {
-    scales[i] = buf.readFloatLE(HEADER_BYTES + i * 4)
+  if ((buf.byteOffset + scalesOffset) % 4 === 0) {
+    scales.set(new Float32Array(buf.buffer, buf.byteOffset + scalesOffset, count))
+  } else {
+    Buffer.from(scales.buffer).set(buf.subarray(scalesOffset, dataOffset))
   }
   const data = new Int8Array(dataBytes)
-  for (let i = 0; i < dataBytes; i++) {
-    data[i] = buf.readInt8(HEADER_BYTES + scaleBytes + i)
-  }
+  data.set(new Int8Array(buf.buffer, buf.byteOffset + dataOffset, dataBytes))
 
   return {
     header: { magic, version, quantType, count, dims },
@@ -160,8 +162,13 @@ export class IncrementalSq8Cache {
   readonly domain: RagDomain
   private dims: number
   private entries = new Map<string, number>()
-  private scales: number[] = []
-  private rows: Int8Array[] = []
+  private scales: Float32Array = new Float32Array(0)
+  private scalesCount = 0
+  /** Contiguous base matrix loaded from disk (avoids N separate Int8Array allocations). */
+  private baseData: Int8Array = new Int8Array(0)
+  private baseCount = 0
+  /** Rows appended or overwritten after load(). */
+  private extraRows: Int8Array[] = []
   private dirty = false
   private loaded = false
 
@@ -232,11 +239,11 @@ export class IncrementalSq8Cache {
 
       this.dims = matrix.dims
       this.entries.clear()
-      this.scales = Array.from(matrix.scales)
-      this.rows = new Array(matrix.count)
-      for (let i = 0; i < matrix.count; i++) {
-        this.rows[i] = matrix.data.slice(i * matrix.dims, (i + 1) * matrix.dims)
-      }
+      this.scales = matrix.scales
+      this.scalesCount = matrix.count
+      this.baseData = matrix.data
+      this.baseCount = matrix.count
+      this.extraRows = []
       for (const [hash, row] of Object.entries(meta.entries)) {
         if (Number.isInteger(row) && row >= 0 && row < matrix.count) {
           this.entries.set(hash, row)
@@ -252,15 +259,45 @@ export class IncrementalSq8Cache {
     return this.entries.has(chunkHash)
   }
 
+  private get rowCount(): number {
+    return this.baseCount + this.extraRows.length
+  }
+
+  private ensureScaleCapacity(needed: number): void {
+    if (needed <= this.scales.length) return
+    const nextCap = Math.max(needed, this.scales.length === 0 ? 64 : this.scales.length * 2)
+    const next = new Float32Array(nextCap)
+    next.set(this.scales.subarray(0, this.scalesCount))
+    this.scales = next
+  }
+
+  private getRow(row: number): Int8Array | null {
+    if (row < 0) return null
+    if (row < this.baseCount) {
+      const start = row * this.dims
+      return this.baseData.subarray(start, start + this.dims)
+    }
+    return this.extraRows[row - this.baseCount] ?? null
+  }
+
   dot(query: Float32Array, chunkHash: string): number | null {
     const row = this.entries.get(chunkHash)
     if (row === undefined) return null
-    const data = this.rows[row]
     const scale = this.scales[row]
-    if (!data || !scale || data.length !== query.length) return null
+    if (!scale || this.dims !== query.length) return null
     let acc = 0
-    for (let i = 0; i < data.length; i++) {
-      acc += query[i] * data[i]
+    if (row < this.baseCount) {
+      const base = this.baseData
+      const offset = row * this.dims
+      for (let i = 0; i < query.length; i++) {
+        acc += query[i] * base[offset + i]
+      }
+    } else {
+      const data = this.extraRows[row - this.baseCount]
+      if (!data) return null
+      for (let i = 0; i < query.length; i++) {
+        acc += query[i] * data[i]
+      }
     }
     return acc * scale
   }
@@ -273,19 +310,28 @@ export class IncrementalSq8Cache {
       // 模型维度变化时重置缓存，避免维度错位
       this.dims = vector.length
       this.entries.clear()
-      this.scales = []
-      this.rows = []
+      this.scales = new Float32Array(0)
+      this.scalesCount = 0
+      this.baseData = new Int8Array(0)
+      this.baseCount = 0
+      this.extraRows = []
     }
     const { scale, data } = quantizeSq8Sym(l2Normalize(vector))
     const existing = this.entries.get(chunkHash)
     if (existing !== undefined) {
       this.scales[existing] = scale
-      this.rows[existing] = data
+      if (existing < this.baseCount) {
+        this.baseData.set(data, existing * this.dims)
+      } else {
+        this.extraRows[existing - this.baseCount] = data
+      }
     } else {
-      const idx = this.rows.length
+      const idx = this.rowCount
+      this.ensureScaleCapacity(idx + 1)
       this.entries.set(chunkHash, idx)
-      this.scales.push(scale)
-      this.rows.push(data)
+      this.scales[idx] = scale
+      this.scalesCount = idx + 1
+      this.extraRows.push(data)
     }
     this.dirty = true
   }
@@ -304,42 +350,55 @@ export class IncrementalSq8Cache {
     if (this.entries.size === 0) return 0
     const validSet = validHashes instanceof Set ? validHashes : new Set(validHashes)
     let staleCount = 0
+    let keepCount = 0
     for (const hash of this.entries.keys()) {
-      if (!validSet.has(hash)) staleCount += 1
+      if (validSet.has(hash)) keepCount += 1
+      else staleCount += 1
     }
     if (staleCount === 0) return 0
 
     const nextEntries = new Map<string, number>()
-    const nextScales: number[] = []
-    const nextRows: Int8Array[] = []
+    const nextScales = new Float32Array(keepCount)
+    const nextData = new Int8Array(keepCount * this.dims)
+    let outIdx = 0
     for (const [hash, rowIdx] of this.entries) {
       if (!validSet.has(hash)) continue
-      const data = this.rows[rowIdx]
-      const scale = this.scales[rowIdx]
+      const data = this.getRow(rowIdx)
       if (!data) continue
-      nextEntries.set(hash, nextRows.length)
-      nextScales.push(scale)
-      nextRows.push(data)
+      nextEntries.set(hash, outIdx)
+      nextScales[outIdx] = this.scales[rowIdx]
+      nextData.set(data, outIdx * this.dims)
+      outIdx += 1
     }
     this.entries = nextEntries
-    this.scales = nextScales
-    this.rows = nextRows
+    this.scales = nextScales.subarray(0, outIdx)
+    this.scalesCount = outIdx
+    this.baseData = nextData.subarray(0, outIdx * this.dims)
+    this.baseCount = outIdx
+    this.extraRows = []
     this.dirty = true
     return staleCount
   }
 
   save(): void {
     if (!this.dirty || this.dims <= 0) return
-    if (this.rows.length === 0 && this.entries.size === 0 && !fs.existsSync(this.resolveDir()))
-      return
+    const count = this.rowCount
+    if (count === 0 && this.entries.size === 0 && !fs.existsSync(this.resolveDir())) return
     const dir = this.resolveDir()
     fs.mkdirSync(dir, { recursive: true })
 
-    const count = this.rows.length
-    const scales = Float32Array.from(this.scales)
-    const data = new Int8Array(count * this.dims)
-    for (let i = 0; i < count; i++) {
-      data.set(this.rows[i], i * this.dims)
+    const scales = this.scales.subarray(0, count)
+    let data: Int8Array
+    if (this.extraRows.length === 0) {
+      data = this.baseData.subarray(0, count * this.dims)
+    } else {
+      data = new Int8Array(count * this.dims)
+      if (this.baseCount > 0) {
+        data.set(this.baseData.subarray(0, this.baseCount * this.dims), 0)
+      }
+      for (let i = 0; i < this.extraRows.length; i++) {
+        data.set(this.extraRows[i], (this.baseCount + i) * this.dims)
+      }
     }
     writePjskSq8File(path.join(dir, 'embed-cache.sq8.bin'), {
       count,

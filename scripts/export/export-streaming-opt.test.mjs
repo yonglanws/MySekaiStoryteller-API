@@ -550,8 +550,8 @@ test('GpuYuv420Converter reuses srcTexture via texSubImage2D for matching dimens
     flush: () => {},
     clientWaitSync: () => {
       clientWaitCalls++
-      // Stay unsignaled for 4 polls so first 2 use fastYield and polls 3-4 use nativeSetTimeout(1)
-      return clientWaitCalls >= 5 ? fakeGl.CONDITION_SATISFIED : fakeGl.TIMEOUT_EXPIRED
+      // Stay unsignaled for 66 polls so first 64 use fastYield and polls 65-66 use nativeSetTimeout(0)
+      return clientWaitCalls >= 67 ? fakeGl.CONDITION_SATISFIED : fakeGl.TIMEOUT_EXPIRED
     },
     getBufferSubData: (_target, _srcOffset, dst) => {
       dst.fill(42)
@@ -602,15 +602,15 @@ test('GpuYuv420Converter reuses srcTexture via texSubImage2D for matching dimens
   assert.ok(f1)
   assert.equal(texImageCalls.length, 2)
   assert.equal(texSubImageCalls.length, 0)
-  assert.equal(fastYieldCalls, 2, 'first 2 waitSync polls should use fastYield')
+  assert.equal(fastYieldCalls, 64, 'first 64 waitSync polls should use fastYield')
   assert.deepEqual(
     waitSyncTimeoutDelays,
-    [1, 1],
-    'subsequent waitSync polls should back off to nativeSetTimeout(1)'
+    [0, 0],
+    'subsequent waitSync polls should back off to nativeSetTimeout(0)'
   )
 
   // Frame 2 & 3 at same 16x16 -> reuse via texSubImage2D
-  clientWaitCalls = 10
+  clientWaitCalls = 70
   await conv.enqueueAsync({ width: 16, height: 16 })
   await conv.enqueueAsync({ width: 16, height: 16 })
   assert.equal(texImageCalls.length, 2, 'same-size frames must not reallocate srcTexture')

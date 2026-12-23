@@ -1173,7 +1173,7 @@ test('SegmentCoordinator + VideoApiServer: demand-aware segmentation bypasses sp
   const longStory = {
     models: [],
     images: [],
-    snippets: Array.from({ length: 20 }, (_, i) => ({
+    snippets: Array.from({ length: 35 }, (_, i) => ({
       type: 'Talk',
       wait: true,
       delay: 2,
@@ -1316,7 +1316,7 @@ test('SegmentCoordinator + VideoApiServer: demand-aware segmentation bypasses sp
           taskId: subTask.taskId,
           success: true,
           prepared: {
-            totalFrames: 1200,
+            totalFrames: 2100,
             encodeFps: 30,
             audioFilePath: path.join(subTask.videoConfig.segmentSharedDir, 'audio.wav'),
             ttsWavs: []

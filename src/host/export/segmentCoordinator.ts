@@ -14,7 +14,7 @@ import {
 } from './rustExporter'
 import { normalizeVideoCodec, type VideoCodec } from '../../shared/ffmpeg'
 
-const MIN_PARALLEL_SEGMENT_FRAMES = 300
+const MIN_PARALLEL_SEGMENT_FRAMES = 900
 
 export interface SegmentPoolAdapter {
   dispatchSubTask(task: ExportTask): Promise<ExportResultPayload>

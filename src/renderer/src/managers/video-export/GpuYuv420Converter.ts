@@ -385,10 +385,10 @@ export class GpuYuv420Converter {
         this.warnSyncIssue('clientWaitSync returned WAIT_FAILED; proceeding with PBO readback')
         return
       }
-      if (guard < 2) {
+      if (guard < 64) {
         await fastYield()
       } else {
-        await new Promise<void>((resolve) => nativeSetTimeout(resolve, 1))
+        await new Promise<void>((resolve) => nativeSetTimeout(resolve, 0))
       }
     }
     if (!this.disposed) {

@@ -185,7 +185,9 @@ const TEMP_SWEEP_PREFIXES = [
   'mss-api-audio-',
   'mss-audio-',
   'mss-fast-',
-  'mss-segs-'
+  'mss-segs-',
+  'playwright_',
+  '.org.chromium.'
 ]
 const TEMP_FILE_MAX_AGE_MS = 6 * 60 * 60 * 1000
 
@@ -305,7 +307,11 @@ export class VideoApiServer {
       1,
       options.maxConcurrentExports ?? DEFAULT_MAX_CONCURRENT_EXPORTS
     )
-    this.fileRetentionMs = DEFAULT_FILE_RETENTION_MS
+    const envRetentionHours = Number(process.env.MSS_FILE_RETENTION_HOURS)
+    this.fileRetentionMs =
+      Number.isFinite(envRetentionHours) && envRetentionHours > 0
+        ? envRetentionHours * 60 * 60 * 1000
+        : DEFAULT_FILE_RETENTION_MS
     const envApiKey = process.env.MSST_API_KEY ?? process.env.MSS_API_KEY ?? ''
     this.apiKey = (options.apiKey !== undefined ? options.apiKey : envApiKey).trim()
     this.bridgeToken = (options.bridgeToken ?? '').trim()
@@ -1580,6 +1586,11 @@ export class VideoApiServer {
 
   start(): Promise<void> {
     this.cleanupStaleTempFiles()
+    try {
+      this.cleanupOldExports()
+    } catch {
+      /* ignore startup cleanup errors */
+    }
     return new Promise((resolve, reject) => {
       try {
         this.server = this.app.listen(this.port, this.host, () => {
