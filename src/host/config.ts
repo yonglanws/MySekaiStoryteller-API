@@ -130,6 +130,11 @@ const VideoSchema = z.object({
 const RenderSchema = z.object({
   workers: z.number().default(2),
   /**
+   * 是否在多个 render worker 之间共享同一个 Chromium 浏览器/GPU 进程（每个 worker 独立 Page/Context）。
+   * 显著降低双并发时的 GPU 驱动堆、Mesa Vulkan shader 缓存与主进程内存占用。
+   */
+  sharedBrowser: z.boolean().default(true),
+  /**
    * 同时进行的导出上限（0 = 跟随 workers）。可以保留比并发上限更多的常驻
    * worker 作为热备：某个 worker 崩溃或按次数回收时，不必等新浏览器启动才接单。
    */

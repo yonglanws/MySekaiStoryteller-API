@@ -324,10 +324,15 @@ export class VirtualClockController {
         }
         this.stepProfile.callbackMs += this.realNow() - callbackStart
         this.stepProfile.timerFires += 1
-        // 回调的第一层续体（Promise resolve）要在本帧内安顿。
-        // 使用无钳制的 MessageChannel 宏任务替代 nativeSetTimeout(0)（后者在 Linux Chromium 会被钳制到 4–8ms）。
+        // 回调的第一层续体（Promise resolve / .then / async-await）都在微任务队列，
+        // 无需每次触发都让出宏任务给 Chromium 渲染调度器（55 实测每次宏任务让步耗 22.7ms，
+        // 4510 次白烧 102.4s = 整段导出的 51%！）。先用纯微任务排空续体，仅每 64 次触发或
+        // 同一帧内超时才做一次宏任务让步，兼顾事件循环响应与零调度器停顿。
         const awaitStart = this.realNow()
-        await this.fastSameFrameYield()
+        for (let k = 0; k < 16; k++) await Promise.resolve()
+        if ((this.stepProfile.timerFires & 63) === 0) {
+          await this.fastSameFrameYield()
+        }
         this.stepProfile.sameFrameAwaitMs += this.realNow() - awaitStart
       }
       this.stepProfile.timerMs += this.realNow() - timersStart

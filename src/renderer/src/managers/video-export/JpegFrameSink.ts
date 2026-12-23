@@ -1,6 +1,6 @@
 import { ExportLogger } from './ExportLogger'
 import { AsyncFrameCapturer } from './AsyncFrameCapturer'
-import { GpuYuv420Converter } from './GpuYuv420Converter'
+import { GpuYuv420Converter, type GpuYuvPixelFormat } from './GpuYuv420Converter'
 import {
   BINARY_WS_HEADER_BYTES,
   BINARY_WS_KIND_PIPE_FRAME,
@@ -38,6 +38,7 @@ export class JpegFrameSink {
   private capturer: AsyncFrameCapturer
   private yuvConverter: GpuYuv420Converter | null = null
   private rawMode = false
+  private rawPixelFmt: GpuYuvPixelFormat = 'yuv420p'
   private rawBatchFrames = 2
   private rawPendingFrames: Uint8Array[] = []
   private rawBufferPool: Uint8Array[] = []
@@ -95,6 +96,14 @@ export class JpegFrameSink {
 
   get isRawVideoMode(): boolean {
     return this.rawMode
+  }
+
+  get isSharedContext(): boolean {
+    return Boolean(this.yuvConverter?.isSharedContext)
+  }
+
+  get rawPixelFormat(): GpuYuvPixelFormat {
+    return this.rawPixelFmt
   }
 
   get isRustWsPipeMode(): boolean {
@@ -159,9 +168,12 @@ export class JpegFrameSink {
     }
   }
 
-  private async tryStartRustWsPipe(converter: GpuYuv420Converter): Promise<boolean> {
-    const endpoint = await fetchBinaryStreamEndpoint()
-    if (!endpoint || endpoint.backend !== 'rust' || !endpoint.wsUrl) {
+  private async tryStartRustWsPipe(
+    converter: GpuYuv420Converter,
+    endpoint?: Awaited<ReturnType<typeof fetchBinaryStreamEndpoint>>
+  ): Promise<boolean> {
+    const resolvedEndpoint = endpoint === undefined ? await fetchBinaryStreamEndpoint() : endpoint
+    if (!resolvedEndpoint || resolvedEndpoint.backend !== 'rust' || !resolvedEndpoint.wsUrl) {
       return false
     }
     const invoke = window.electron?.ipcRenderer?.invoke
@@ -178,7 +190,7 @@ export class JpegFrameSink {
       const normalizedBase = baseDir.replace(/[\\/]+$/, '')
       const outputPath = `${normalizedBase}${sep}video.mp4`
 
-      client = await BinaryWsClient.connect(endpoint.wsUrl, {
+      client = await BinaryWsClient.connect(resolvedEndpoint.wsUrl, {
         onAsyncError: (err) => {
           if (!this.disposed) {
             this.rawPipelineError ??= err
@@ -186,6 +198,7 @@ export class JpegFrameSink {
         }
       })
 
+      const pipeFormat: GpuYuvPixelFormat = converter.pixelFormat ?? 'yuv420p'
       const ack = await client.sendControl({
         op: 'open-pipe',
         streamId: this.rustWsStreamId,
@@ -193,10 +206,10 @@ export class JpegFrameSink {
         width: this.opts.width,
         height: this.opts.height,
         fps: this.opts.fps,
-        format: 'yuv420p',
-        codec: endpoint.videoConfig?.codec || 'hevc',
-        encoder: endpoint.videoConfig?.encoder || 'auto',
-        crf: this.explicitCrf ?? endpoint.videoConfig?.crf ?? this.opts.crf,
+        format: pipeFormat,
+        codec: resolvedEndpoint.videoConfig?.codec || 'hevc',
+        encoder: resolvedEndpoint.videoConfig?.encoder || 'auto',
+        crf: this.explicitCrf ?? resolvedEndpoint.videoConfig?.crf ?? this.opts.crf,
         faststart: false,
         lowPower: true,
         dedup: false
@@ -208,11 +221,12 @@ export class JpegFrameSink {
 
       this.yuvConverter = converter
       this.rawMode = true
+      this.rawPixelFmt = pipeFormat
       this.rustWsClient = client
       this.rustWsVideoPath = outputPath
       this.rustWsTempDir = baseDir
       this.logger.info(
-        `Raw YUV420p Rust WS pipe started: encoder=${endpoint.videoConfig?.encoder || 'auto'}, codec=${endpoint.videoConfig?.codec || 'hevc'} → ${outputPath}`
+        `Raw ${pipeFormat} Rust WS pipe started: sharedGl=${Boolean(converter.isSharedContext)}, encoder=${resolvedEndpoint.videoConfig?.encoder || 'auto'}, codec=${resolvedEndpoint.videoConfig?.codec || 'hevc'} → ${outputPath}`
       )
       return true
     } catch (error) {
@@ -228,12 +242,55 @@ export class JpegFrameSink {
     }
   }
 
-  private async tryStartRawVideoPipe(): Promise<boolean> {
-    const converter = GpuYuv420Converter.create(this.opts.width, this.opts.height, 3)
+  private async tryStartRawVideoPipe(sharedGl?: WebGL2RenderingContext | null): Promise<boolean> {
+    const endpoint = await fetchBinaryStreamEndpoint()
+    const canRustWs = Boolean(endpoint && endpoint.backend === 'rust' && endpoint.wsUrl)
+    const desiredFmt: GpuYuvPixelFormat =
+      canRustWs && endpoint?.videoConfig?.preferredFormat === 'nv12' ? 'nv12' : 'yuv420p'
+
+    // Prefer same-context WebGL2 conversion (zero cross-context texSubImage2D copy) with 4-slot PBO ring
+    let converter: GpuYuv420Converter | null = null
+    if (sharedGl) {
+      converter = GpuYuv420Converter.createShared(
+        sharedGl,
+        this.opts.width,
+        this.opts.height,
+        4,
+        desiredFmt
+      )
+    }
+    if (converter && canRustWs) {
+      if (await this.tryStartRustWsPipe(converter, endpoint)) {
+        return true
+      }
+      converter.dispose()
+      converter = null
+    } else if (converter && !canRustWs) {
+      // HTTP frames-stream fallback only accepts yuv420p
+      if (converter.pixelFormat === 'nv12') {
+        converter.dispose()
+        converter = null
+      }
+    }
+
+    if (!converter) {
+      converter = GpuYuv420Converter.create(
+        this.opts.width,
+        this.opts.height,
+        4,
+        canRustWs ? desiredFmt : 'yuv420p'
+      )
+    }
     if (!converter) return false
 
-    if (await this.tryStartRustWsPipe(converter)) {
+    if (canRustWs && (await this.tryStartRustWsPipe(converter, endpoint))) {
       return true
+    }
+
+    if (converter.pixelFormat === 'nv12') {
+      converter.dispose()
+      converter = GpuYuv420Converter.create(this.opts.width, this.opts.height, 4, 'yuv420p')
+      if (!converter) return false
     }
 
     try {
@@ -253,6 +310,7 @@ export class JpegFrameSink {
       if (started?.id && started.videoPath) {
         this.yuvConverter = converter
         this.rawMode = true
+        this.rawPixelFmt = 'yuv420p'
         this.rawBatchFrames = Math.max(
           1,
           Math.min(
@@ -263,7 +321,7 @@ export class JpegFrameSink {
         this.pipeSessionId = started.id
         this.pipeVideoPath = started.videoPath
         this.logger.info(
-          `Raw YUV420p pipe stream started: id=${started.id}, batch=${this.rawBatchFrames} → ${started.videoPath}`
+          `Raw YUV420p pipe stream started: id=${started.id}, sharedGl=${converter.isSharedContext}, batch=${this.rawBatchFrames} → ${started.videoPath}`
         )
         return true
       }
@@ -450,8 +508,11 @@ export class JpegFrameSink {
     return true
   }
 
-  async initialize(canvas: HTMLCanvasElement): Promise<void> {
-    if (await this.tryStartRawVideoPipe()) {
+  async initialize(
+    canvas: HTMLCanvasElement,
+    sharedGl?: WebGL2RenderingContext | null
+  ): Promise<void> {
+    if (await this.tryStartRawVideoPipe(sharedGl)) {
       return
     }
 
@@ -504,6 +565,37 @@ export class JpegFrameSink {
           maxInFlight: 6
         })
         await this.capturer.initialize(canvas)
+      }
+    }
+  }
+
+  async captureTexture(texture: WebGLTexture, flipY = true): Promise<void> {
+    if (!this.rawMode || !this.yuvConverter || !this.yuvConverter.isSharedContext) {
+      throw new Error('Shared-context texture capture is not active')
+    }
+    if (this.rawPipelineError) throw this.rawPipelineError
+    if (this.pendingRepeatCount > 0) {
+      await this.flushPendingRepeats()
+    }
+    const willYield = this.yuvConverter.willYieldOnNextEnqueue !== false
+    if (this.rustWsClient) {
+      const reuse = willYield
+        ? this.acquireRustPacketPayload(this.yuvConverter.frameByteLength)
+        : undefined
+      const completed = await this.yuvConverter.enqueueTextureAsync(texture, reuse, flipY)
+      this.frameCount++
+      if (completed) {
+        await this.sendRustPipeFrame(completed)
+      }
+      return
+    }
+    const reuse = willYield ? this.rawBufferPool.pop() : undefined
+    const completed = await this.yuvConverter.enqueueTextureAsync(texture, reuse, flipY)
+    this.frameCount++
+    if (completed) {
+      this.rawPendingFrames.push(completed)
+      if (this.rawPendingFrames.length >= this.rawBatchFrames) {
+        await this.flushRawBatch()
       }
     }
   }

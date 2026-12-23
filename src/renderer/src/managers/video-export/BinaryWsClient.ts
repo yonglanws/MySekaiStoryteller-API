@@ -13,6 +13,7 @@ export interface BinaryStreamVideoConfig {
   encoder?: string
   codec?: string
   crf?: number
+  preferredFormat?: 'yuv420p' | 'nv12' | string
 }
 
 export interface BinaryStreamEndpointInfo {

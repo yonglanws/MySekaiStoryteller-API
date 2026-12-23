@@ -6,7 +6,7 @@ import {
   resetExportMotionLoads,
   waitForExportMotionLoads
 } from './video-export/ExportMotionLoadGate'
-import { Ticker } from 'pixi.js'
+import { RenderTexture, Ticker } from 'pixi.js'
 import {
   ExportLogger,
   ProgressTracker,
@@ -926,7 +926,7 @@ export default class VideoExportManager {
         : bgmPlan.hasLoadedFiles || bgmBuffer !== null)
 
     let ttsSetupMs = 0
-    if (ttsEnabled && !isSegmentWorker && (serialTts || segmentPrepareOnly)) {
+    if (ttsEnabled && !isSegmentWorker && serialTts) {
       const serialTtsStart = virtualClock.realTimeMs()
       onProgress({
         stage: 'loading',
@@ -958,13 +958,19 @@ export default class VideoExportManager {
       tempBaseDir: string | null
       audioFilePath: string | null
       pipeTempDir: string | null
+      sceneRT: RenderTexture | null
+      sharedGl: WebGL2RenderingContext | null
+      contextUid: number
     } = {
       encoder: null,
       jpegSink: null,
       framesDir: null,
       tempBaseDir: null,
       audioFilePath: null,
-      pipeTempDir: null
+      pipeTempDir: null,
+      sceneRT: null,
+      sharedGl: null,
+      contextUid: -1
     }
 
     const createJpegSink = async (): Promise<void> => {
@@ -975,9 +981,42 @@ export default class VideoExportManager {
         fps: encodeFps,
         crf: options.apiCrf ?? options.crf ?? 23
       })
-      await jpegSink.initialize(canvas)
+      const pixiRenderer = this.app.pixiApplication.renderer as unknown as {
+        gl?: unknown
+        CONTEXT_UID?: number
+        render?: (
+          displayObject: unknown,
+          options?: { renderTexture?: RenderTexture; clear?: boolean }
+        ) => void
+      }
+      const screen = this.app.pixiApplication.screen
+      const aspectMatches =
+        screen &&
+        screen.width > 0 &&
+        screen.height > 0 &&
+        Math.abs(screen.width / screen.height - outW / outH) < 0.01
+      const canShareGl =
+        aspectMatches &&
+        typeof WebGL2RenderingContext !== 'undefined' &&
+        pixiRenderer?.gl instanceof WebGL2RenderingContext &&
+        typeof pixiRenderer.render === 'function' &&
+        typeof pixiRenderer.CONTEXT_UID === 'number'
+      const sharedGl = canShareGl ? (pixiRenderer.gl as WebGL2RenderingContext) : null
+      await jpegSink.initialize(canvas, sharedGl)
       sinks.jpegSink = jpegSink
       sinks.framesDir = jpegSink.framesDirectory || null
+      if (jpegSink.isSharedContext && sharedGl && screen) {
+        sinks.sharedGl = sharedGl
+        sinks.contextUid = pixiRenderer.CONTEXT_UID!
+        sinks.sceneRT = RenderTexture.create({
+          width: screen.width,
+          height: screen.height,
+          resolution: outW / screen.width
+        })
+        this.logger.info(
+          `Fast export: same-context RenderTexture active (${outW}x${outH}, fmt=${jpegSink.rawPixelFormat})`
+        )
+      }
     }
 
     const createSink = async (): Promise<void> => {
@@ -1379,8 +1418,30 @@ export default class VideoExportManager {
                 }
               }
 
+              const needsCanvasValidation =
+                localFrame === 0 ||
+                (blackFrameValidationCount > 0 && localFrame % encodeFps === 0) ||
+                localFrame % (encodeFps * 60) === 0
+              const useSharedSceneRT = Boolean(sinks.sceneRT && sinks.jpegSink?.isSharedContext)
+
               const renderStart = virtualClock.realTimeMs()
-              this.app.pixiApplication.render()
+              if (useSharedSceneRT && sinks.sceneRT) {
+                const pixiRenderer = this.app.pixiApplication.renderer as unknown as {
+                  render: (
+                    displayObject: unknown,
+                    options: { renderTexture: RenderTexture; clear: boolean }
+                  ) => void
+                }
+                pixiRenderer.render(this.app.pixiApplication.stage, {
+                  renderTexture: sinks.sceneRT,
+                  clear: true
+                })
+                if (needsCanvasValidation) {
+                  this.app.pixiApplication.render()
+                }
+              } else {
+                this.app.pixiApplication.render()
+              }
               renderMs += virtualClock.realTimeMs() - renderStart
               if (interpolatedTo) {
                 // 插值只影响本帧绘制；恢复 base+1，保证后续模拟连续
@@ -1395,15 +1456,26 @@ export default class VideoExportManager {
               if (sinks.encoder) {
                 await sinks.encoder.encodeFrame(canvas, timestampUs, durationUs, keyFrame)
               } else if (sinks.jpegSink) {
-                await sinks.jpegSink.captureFrame(canvas)
+                if (useSharedSceneRT && sinks.sceneRT) {
+                  const glTexObj = (
+                    sinks.sceneRT.baseTexture as unknown as {
+                      _glTextures?: Record<number, { texture?: WebGLTexture }>
+                    }
+                  )._glTextures?.[sinks.contextUid]?.texture
+                  if (glTexObj) {
+                    await sinks.jpegSink.captureTexture(glTexObj, false)
+                  } else {
+                    // Safety fallback if PixiJS didn't expose the underlying WebGLTexture handle
+                    this.app.pixiApplication.render()
+                    await sinks.jpegSink.captureFrame(canvas)
+                  }
+                } else {
+                  await sinks.jpegSink.captureFrame(canvas)
+                }
               }
               snapshotMs += virtualClock.realTimeMs() - captureStart
 
-              if (
-                localFrame === 0 ||
-                (blackFrameValidationCount > 0 && localFrame % encodeFps === 0) ||
-                localFrame % (encodeFps * 60) === 0
-              ) {
+              if (needsCanvasValidation) {
                 const intentionalBlackCurtain =
                   inEndingTail ||
                   Boolean(
@@ -1692,7 +1764,9 @@ export default class VideoExportManager {
             }
           }
           this.app.ttsManager.setTimeline(timeline)
-          this.lipSync.prewarmReady(snippets, concurrentPipeline, i + 1, 3)
+          if (!segmentPrepareOnly) {
+            this.lipSync.prewarmReady(snippets, concurrentPipeline, i + 1, 3)
+          }
 
           if (pumpError) {
             snippetDrivesClock = true
@@ -1700,21 +1774,23 @@ export default class VideoExportManager {
             throw pumpError
           }
 
-          const audioEntry = ttsAudioResults.get(i)
-          const needsDecodeWait =
-            !this.lipSync.hasCachedEnvelope(i) && Boolean(audioEntry?.audioBuffer)
-          if (needsDecodeWait && !pumpPaused) {
-            snippetDrivesClock = false
-            setPumpPaused(true)
-          }
-          await this.lipSync.prepareForTalk(
-            audioEntry?.audioBuffer,
-            i,
-            this.lipScaleForSnippet(snippets, i)
-          )
-          const decodedPcm = this.lipSync.getCachedPcm(i)
-          if (decodedPcm && audioEntry && !audioEntry.pcmData) {
-            audioEntry.pcmData = decodedPcm
+          if (!segmentPrepareOnly) {
+            const audioEntry = ttsAudioResults.get(i)
+            const needsDecodeWait =
+              !this.lipSync.hasCachedEnvelope(i) && Boolean(audioEntry?.audioBuffer)
+            if (needsDecodeWait && !pumpPaused) {
+              snippetDrivesClock = false
+              setPumpPaused(true)
+            }
+            await this.lipSync.prepareForTalk(
+              audioEntry?.audioBuffer,
+              i,
+              this.lipScaleForSnippet(snippets, i)
+            )
+            const decodedPcm = this.lipSync.getCachedPcm(i)
+            if (decodedPcm && audioEntry && !audioEntry.pcmData) {
+              audioEntry.pcmData = decodedPcm
+            }
           }
           if (pumpPaused) {
             snippetDrivesClock = true
@@ -2627,6 +2703,12 @@ export default class VideoExportManager {
       }
       sinks.encoder?.dispose()
       if (sinks.jpegSink) await sinks.jpegSink.dispose()
+      try {
+        sinks.sceneRT?.destroy(true)
+      } catch {
+        /* texture may already be destroyed */
+      }
+      sinks.sceneRT = null
       this.lipSync.reset()
       const framesRootDir =
         typeof sinks.framesDir === 'string' ? sinks.framesDir.replace(/[\\/]+frames$/, '') : null

@@ -23,19 +23,25 @@ void main() {
 }
 `
 
-const FRAGMENT_SHADER_SRC = `#version 300 es
+const FRAGMENT_SHADER_COMMON = `#version 300 es
 precision highp float;
 precision highp int;
 
 uniform sampler2D uTex;
 uniform int uWidth;
 uniform int uHeight;
+uniform int uFlipY;
 
 out vec4 fragColor;
 
+float mapV(float v) {
+  return uFlipY != 0 ? (1.0 - v) : v;
+}
+
 vec3 sampleChromaAvg(int cx, int cy, vec2 invSize) {
   // srcTexture 使用 GL_LINEAR，在 2x2 像素块几何中心单次采样等价于 4 点盒式平均，减少 75% 色度纹理带宽。
-  vec2 uv = vec2((float(cx * 2) + 1.0) * invSize.x, (float(cy * 2) + 1.0) * invSize.y);
+  float v = mapV((float(cy * 2) + 1.0) * invSize.y);
+  vec2 uv = vec2((float(cx * 2) + 1.0) * invSize.x, v);
   return texture(uTex, uv).rgb;
 }
 
@@ -50,7 +56,9 @@ float calcU(vec3 c) {
 float calcV(vec3 c) {
   return (128.0 + 224.0 * clamp(dot(c, vec3(0.5, -0.45415290830582, -0.04584709169418)), -0.5, 0.5)) / 255.0;
 }
+`
 
+const FRAGMENT_SHADER_SRC = `${FRAGMENT_SHADER_COMMON}
 void main() {
   ivec2 fc = ivec2(gl_FragCoord.xy);
   int ix = fc.x;
@@ -59,7 +67,7 @@ void main() {
   int bIdx0 = ix * 4;
 
   if (iy < uHeight) {
-    float v = (float(iy) + 0.5) * invSize.y;
+    float v = mapV((float(iy) + 0.5) * invSize.y);
     fragColor = vec4(
       calcY(texture(uTex, vec2((float(bIdx0) + 0.5) * invSize.x, v)).rgb),
       calcY(texture(uTex, vec2((float(bIdx0 + 1) + 0.5) * invSize.x, v)).rgb),
@@ -98,6 +106,35 @@ void main() {
   }
 }
 `
+
+const FRAGMENT_SHADER_NV12_SRC = `${FRAGMENT_SHADER_COMMON}
+void main() {
+  ivec2 fc = ivec2(gl_FragCoord.xy);
+  int ix = fc.x;
+  int iy = fc.y;
+  vec2 invSize = vec2(1.0 / float(uWidth), 1.0 / float(uHeight));
+  int bIdx0 = ix * 4;
+
+  if (iy < uHeight) {
+    float v = mapV((float(iy) + 0.5) * invSize.y);
+    fragColor = vec4(
+      calcY(texture(uTex, vec2((float(bIdx0) + 0.5) * invSize.x, v)).rgb),
+      calcY(texture(uTex, vec2((float(bIdx0 + 1) + 0.5) * invSize.x, v)).rgb),
+      calcY(texture(uTex, vec2((float(bIdx0 + 2) + 0.5) * invSize.x, v)).rgb),
+      calcY(texture(uTex, vec2((float(bIdx0 + 3) + 0.5) * invSize.x, v)).rgb)
+    );
+    return;
+  }
+
+  int cy = iy - uHeight;
+  int cx0 = ix * 2;
+  vec3 c0 = sampleChromaAvg(cx0, cy, invSize);
+  vec3 c1 = sampleChromaAvg(cx0 + 1, cy, invSize);
+  fragColor = vec4(calcU(c0), calcV(c0), calcU(c1), calcV(c1));
+}
+`
+
+export type GpuYuvPixelFormat = 'yuv420p' | 'nv12'
 
 interface PboSlot {
   buffer: WebGLBuffer
@@ -146,14 +183,17 @@ export class GpuYuv420Converter {
   public readonly width: number
   public readonly height: number
   public readonly frameByteLength: number
+  public readonly pixelFormat: GpuYuvPixelFormat
+  public readonly isSharedContext: boolean
   private readonly packW: number
   private readonly packH: number
 
   private readonly gl: WebGL2RenderingContext
   private readonly program: WebGLProgram
+  private readonly uFlipYLoc: WebGLUniformLocation | null
   private readonly vao: WebGLVertexArrayObject
   private readonly vbo: WebGLBuffer
-  private readonly srcTexture: WebGLTexture
+  private readonly srcTexture: WebGLTexture | null
   private readonly fboTexture: WebGLTexture
   private readonly fbo: WebGLFramebuffer
 
@@ -163,13 +203,19 @@ export class GpuYuv420Converter {
   private srcTexHeight = 0
   private pboCursor = 0
   private pendingSlots: number[] = []
+  private lastFlipY = -1
   private disposed = false
 
   static isSupportedDimensions(width: number, height: number): boolean {
     return width > 0 && height > 0 && width % 4 === 0 && height % 4 === 0
   }
 
-  static create(width: number, height: number, pboRingSize = 2): GpuYuv420Converter | null {
+  static create(
+    width: number,
+    height: number,
+    pboRingSize = 2,
+    pixelFormat: GpuYuvPixelFormat = 'yuv420p'
+  ): GpuYuv420Converter | null {
     if (!GpuYuv420Converter.isSupportedDimensions(width, height)) return null
     try {
       const surface =
@@ -187,21 +233,58 @@ export class GpuYuv420Converter {
         preserveDrawingBuffer: false,
         powerPreference: 'high-performance'
       }) as WebGL2RenderingContext | null
+      if (!gl) return null
+      return GpuYuv420Converter.createWithContext(gl, width, height, pboRingSize, pixelFormat, false)
+    } catch {
+      return null
+    }
+  }
+
+  /**
+   * Reuses an existing WebGL2 context (e.g. PixiJS's renderer context) so rendered
+   * RenderTexture frames convert straight to YUV420p/NV12 with ZERO cross-context
+   * `texSubImage2D(canvas)` copy or implicit cross-context sync.
+   */
+  static createShared(
+    gl: WebGL2RenderingContext,
+    width: number,
+    height: number,
+    pboRingSize = 4,
+    pixelFormat: GpuYuvPixelFormat = 'yuv420p'
+  ): GpuYuv420Converter | null {
+    if (!GpuYuv420Converter.isSupportedDimensions(width, height)) return null
+    if (!gl || typeof gl.createVertexArray !== 'function') return null
+    return GpuYuv420Converter.createWithContext(gl, width, height, pboRingSize, pixelFormat, true)
+  }
+
+  private static createWithContext(
+    gl: WebGL2RenderingContext,
+    width: number,
+    height: number,
+    pboRingSize: number,
+    pixelFormat: GpuYuvPixelFormat,
+    shared: boolean
+  ): GpuYuv420Converter | null {
+    try {
       if (!gl || typeof gl.fenceSync !== 'function' || typeof gl.getBufferSubData !== 'function') {
         return null
       }
+      const saved = shared ? GpuYuv420Converter.captureGlState(gl) : null
 
+      const fsSrc = pixelFormat === 'nv12' ? FRAGMENT_SHADER_NV12_SRC : FRAGMENT_SHADER_SRC
       const vs = compileShader(gl, gl.VERTEX_SHADER, VERTEX_SHADER_SRC)
-      const fs = compileShader(gl, gl.FRAGMENT_SHADER, FRAGMENT_SHADER_SRC)
+      const fs = compileShader(gl, gl.FRAGMENT_SHADER, fsSrc)
       if (!vs || !fs) {
         if (vs) gl.deleteShader(vs)
         if (fs) gl.deleteShader(fs)
+        if (saved) GpuYuv420Converter.restoreGlState(gl, saved)
         return null
       }
       const program = gl.createProgram()
       if (!program) {
         gl.deleteShader(vs)
         gl.deleteShader(fs)
+        if (saved) GpuYuv420Converter.restoreGlState(gl, saved)
         return null
       }
       gl.attachShader(program, vs)
@@ -211,21 +294,23 @@ export class GpuYuv420Converter {
       gl.deleteShader(fs)
       if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
         gl.deleteProgram(program)
+        if (saved) GpuYuv420Converter.restoreGlState(gl, saved)
         return null
       }
 
       const vao = gl.createVertexArray()
       const vbo = gl.createBuffer()
-      const srcTexture = gl.createTexture()
+      const srcTexture = shared ? null : gl.createTexture()
       const fboTexture = gl.createTexture()
       const fbo = gl.createFramebuffer()
-      if (!vao || !vbo || !srcTexture || !fboTexture || !fbo) {
+      if (!vao || !vbo || (!shared && !srcTexture) || !fboTexture || !fbo) {
         if (vao) gl.deleteVertexArray(vao)
         if (vbo) gl.deleteBuffer(vbo)
         if (srcTexture) gl.deleteTexture(srcTexture)
         if (fboTexture) gl.deleteTexture(fboTexture)
         if (fbo) gl.deleteFramebuffer(fbo)
         gl.deleteProgram(program)
+        if (saved) GpuYuv420Converter.restoreGlState(gl, saved)
         return null
       }
 
@@ -242,11 +327,13 @@ export class GpuYuv420Converter {
       gl.bindVertexArray(null)
 
       gl.activeTexture(gl.TEXTURE0)
-      gl.bindTexture(gl.TEXTURE_2D, srcTexture)
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+      if (srcTexture) {
+        gl.bindTexture(gl.TEXTURE_2D, srcTexture)
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+      }
 
       gl.bindTexture(gl.TEXTURE_2D, fboTexture)
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
@@ -262,10 +349,11 @@ export class GpuYuv420Converter {
       if (status !== gl.FRAMEBUFFER_COMPLETE) {
         gl.deleteVertexArray(vao)
         gl.deleteBuffer(vbo)
-        gl.deleteTexture(srcTexture)
+        if (srcTexture) gl.deleteTexture(srcTexture)
         gl.deleteTexture(fboTexture)
         gl.deleteFramebuffer(fbo)
         gl.deleteProgram(program)
+        if (saved) GpuYuv420Converter.restoreGlState(gl, saved)
         return null
       }
 
@@ -273,6 +361,8 @@ export class GpuYuv420Converter {
       gl.uniform1i(gl.getUniformLocation(program, 'uTex'), 0)
       gl.uniform1i(gl.getUniformLocation(program, 'uWidth'), width)
       gl.uniform1i(gl.getUniformLocation(program, 'uHeight'), height)
+      const uFlipYLoc = gl.getUniformLocation(program, 'uFlipY')
+      if (uFlipYLoc) gl.uniform1i(uFlipYLoc, 0)
       gl.useProgram(null)
 
       const pboSlots: PboSlot[] = []
@@ -285,6 +375,7 @@ export class GpuYuv420Converter {
         pboSlots.push({ buffer, sync: null, inUse: false })
       }
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null)
+      if (saved) GpuYuv420Converter.restoreGlState(gl, saved)
 
       return new GpuYuv420Converter(
         width,
@@ -292,8 +383,11 @@ export class GpuYuv420Converter {
         packW,
         packH,
         frameByteLength,
+        pixelFormat,
+        shared,
         gl,
         program,
+        uFlipYLoc,
         vao,
         vbo,
         srcTexture,
@@ -306,17 +400,68 @@ export class GpuYuv420Converter {
     }
   }
 
+  private static captureGlState(gl: WebGL2RenderingContext) {
+    const activeTex = gl.getParameter(gl.ACTIVE_TEXTURE) as number
+    gl.activeTexture(gl.TEXTURE0)
+    const tex0 = gl.getParameter(gl.TEXTURE_BINDING_2D) as WebGLTexture | null
+    gl.activeTexture(activeTex)
+    return {
+      activeTex,
+      tex0,
+      fbo: gl.getParameter(gl.FRAMEBUFFER_BINDING) as WebGLFramebuffer | null,
+      viewport: gl.getParameter(gl.VIEWPORT) as Int32Array,
+      program: gl.getParameter(gl.CURRENT_PROGRAM) as WebGLProgram | null,
+      vao: gl.getParameter(gl.VERTEX_ARRAY_BINDING) as WebGLVertexArrayObject | null,
+      arrayBuf: gl.getParameter(gl.ARRAY_BUFFER_BINDING) as WebGLBuffer | null,
+      pbo: gl.getParameter(gl.PIXEL_PACK_BUFFER_BINDING) as WebGLBuffer | null,
+      scissor: Boolean(gl.getParameter(gl.SCISSOR_TEST)),
+      blend: Boolean(gl.getParameter(gl.BLEND)),
+      depth: Boolean(gl.getParameter(gl.DEPTH_TEST)),
+      cull: Boolean(gl.getParameter(gl.CULL_FACE)),
+      colorMask: gl.getParameter(gl.COLOR_WRITEMASK) as boolean[],
+      flipY: Boolean(gl.getParameter(gl.UNPACK_FLIP_Y_WEBGL))
+    }
+  }
+
+  private static restoreGlState(
+    gl: WebGL2RenderingContext,
+    s: ReturnType<typeof GpuYuv420Converter.captureGlState>
+  ): void {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, s.fbo)
+    gl.viewport(s.viewport[0], s.viewport[1], s.viewport[2], s.viewport[3])
+    gl.activeTexture(gl.TEXTURE0)
+    gl.bindTexture(gl.TEXTURE_2D, s.tex0)
+    gl.activeTexture(s.activeTex)
+    gl.useProgram(s.program)
+    gl.bindVertexArray(s.vao)
+    gl.bindBuffer(gl.ARRAY_BUFFER, s.arrayBuf)
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, s.pbo)
+    if (s.scissor) gl.enable(gl.SCISSOR_TEST)
+    else gl.disable(gl.SCISSOR_TEST)
+    if (s.blend) gl.enable(gl.BLEND)
+    else gl.disable(gl.BLEND)
+    if (s.depth) gl.enable(gl.DEPTH_TEST)
+    else gl.disable(gl.DEPTH_TEST)
+    if (s.cull) gl.enable(gl.CULL_FACE)
+    else gl.disable(gl.CULL_FACE)
+    gl.colorMask(s.colorMask[0], s.colorMask[1], s.colorMask[2], s.colorMask[3])
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, s.flipY ? 1 : 0)
+  }
+
   private constructor(
     width: number,
     height: number,
     packW: number,
     packH: number,
     frameByteLength: number,
+    pixelFormat: GpuYuvPixelFormat,
+    isSharedContext: boolean,
     gl: WebGL2RenderingContext,
     program: WebGLProgram,
+    uFlipYLoc: WebGLUniformLocation | null,
     vao: WebGLVertexArrayObject,
     vbo: WebGLBuffer,
-    srcTexture: WebGLTexture,
+    srcTexture: WebGLTexture | null,
     fboTexture: WebGLTexture,
     fbo: WebGLFramebuffer,
     pboSlots: PboSlot[]
@@ -326,8 +471,11 @@ export class GpuYuv420Converter {
     this.packW = packW
     this.packH = packH
     this.frameByteLength = frameByteLength
+    this.pixelFormat = pixelFormat
+    this.isSharedContext = isSharedContext
     this.gl = gl
     this.program = program
+    this.uFlipYLoc = uFlipYLoc
     this.vao = vao
     this.vbo = vbo
     this.srcTexture = srcTexture
@@ -337,10 +485,35 @@ export class GpuYuv420Converter {
     this.syncOutputBuffer = new Uint8Array(frameByteLength)
   }
 
-  private renderToFbo(source: TexImageSource): void {
+  private drawPackQuad(sourceTex: WebGLTexture, flipY: boolean): void {
     const gl = this.gl
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo)
     gl.viewport(0, 0, this.packW, this.packH)
+    if (this.isSharedContext) {
+      gl.disable(gl.SCISSOR_TEST)
+      gl.disable(gl.BLEND)
+      gl.disable(gl.DEPTH_TEST)
+      gl.disable(gl.CULL_FACE)
+      gl.colorMask(true, true, true, true)
+    }
+    gl.activeTexture(gl.TEXTURE0)
+    gl.bindTexture(gl.TEXTURE_2D, sourceTex)
+    gl.useProgram(this.program)
+    const flipInt = flipY ? 1 : 0
+    if (this.uFlipYLoc && this.lastFlipY !== flipInt) {
+      gl.uniform1i(this.uFlipYLoc, flipInt)
+      this.lastFlipY = flipInt
+    }
+    gl.bindVertexArray(this.vao)
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+    gl.bindVertexArray(null)
+  }
+
+  private renderToFbo(source: TexImageSource): void {
+    if (!this.srcTexture) {
+      throw new Error('Shared-context GpuYuv420Converter requires enqueueTextureAsync()')
+    }
+    const gl = this.gl
     gl.activeTexture(gl.TEXTURE0)
     gl.bindTexture(gl.TEXTURE_2D, this.srcTexture)
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 0)
@@ -357,10 +530,7 @@ export class GpuYuv420Converter {
       this.srcTexWidth = dims ? dims.width : 0
       this.srcTexHeight = dims ? dims.height : 0
     }
-    gl.useProgram(this.program)
-    gl.bindVertexArray(this.vao)
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
-    gl.bindVertexArray(null)
+    this.drawPackQuad(this.srcTexture, false)
   }
 
   /** Synchronously converts and returns a reusable BT.709 I420 byte buffer. */
@@ -416,12 +586,60 @@ export class GpuYuv420Converter {
       gl.deleteSync(slot.sync)
       slot.sync = null
     }
+    const saved = this.isSharedContext ? GpuYuv420Converter.captureGlState(gl) : null
     const out = target ?? new Uint8Array(this.frameByteLength)
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, slot.buffer)
     gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, out, 0, this.frameByteLength)
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null)
+    if (saved) GpuYuv420Converter.restoreGlState(gl, saved)
     slot.inUse = false
     return out
+  }
+
+  /**
+   * Same-context zero-copy fast path: renders directly from a PixiJS/WebGL2 `WebGLTexture`
+   * into the YUV420p/NV12 FBO + PBO ring, restoring all modified GL state immediately.
+   */
+  public async enqueueTextureAsync(
+    sourceTex: WebGLTexture,
+    reuseBuffer?: Uint8Array,
+    flipY = false
+  ): Promise<Uint8Array | null> {
+    if (this.disposed) return null
+    const gl = this.gl
+    if (this.pboSlots.length === 0) {
+      const saved = this.isSharedContext ? GpuYuv420Converter.captureGlState(gl) : null
+      this.drawPackQuad(sourceTex, flipY)
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null)
+      const out =
+        reuseBuffer && reuseBuffer.byteLength === this.frameByteLength
+          ? reuseBuffer
+          : new Uint8Array(this.frameByteLength)
+      gl.readPixels(0, 0, this.packW, this.packH, gl.RGBA, gl.UNSIGNED_BYTE, out)
+      if (saved) GpuYuv420Converter.restoreGlState(gl, saved)
+      return out
+    }
+
+    const slotIdx = this.pboCursor
+    this.pboCursor = (this.pboCursor + 1) % this.pboSlots.length
+    const slot = this.pboSlots[slotIdx]
+
+    const saved = this.isSharedContext ? GpuYuv420Converter.captureGlState(gl) : null
+    this.drawPackQuad(sourceTex, flipY)
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, slot.buffer)
+    gl.readPixels(0, 0, this.packW, this.packH, gl.RGBA, gl.UNSIGNED_BYTE, 0)
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null)
+    slot.sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
+    slot.inUse = true
+    gl.flush()
+    if (saved) GpuYuv420Converter.restoreGlState(gl, saved)
+    this.pendingSlots.push(slotIdx)
+
+    if (this.pendingSlots.length >= this.pboSlots.length) {
+      const oldestSlot = this.pendingSlots.shift()!
+      return await this.readSlot(oldestSlot, reuseBuffer)
+    }
+    return null
   }
 
   /**
@@ -499,7 +717,7 @@ export class GpuYuv420Converter {
     this.pendingSlots.length = 0
     gl.deleteFramebuffer(this.fbo)
     gl.deleteTexture(this.fboTexture)
-    gl.deleteTexture(this.srcTexture)
+    if (this.srcTexture) gl.deleteTexture(this.srcTexture)
     gl.deleteBuffer(this.vbo)
     gl.deleteVertexArray(this.vao)
     gl.deleteProgram(this.program)

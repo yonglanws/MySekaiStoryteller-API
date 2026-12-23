@@ -321,16 +321,32 @@ impl EncoderSpec {
     }
 
     pub fn filter_chain(&self, convert: bool, output_size: Option<(u32, u32)>) -> String {
+        self.filter_chain_for_input(None, convert, output_size)
+    }
+
+    pub fn filter_chain_for_input(
+        &self,
+        input_pix_fmt: Option<&str>,
+        convert: bool,
+        output_size: Option<(u32, u32)>,
+    ) -> String {
         let mut parts = Vec::new();
         if convert {
             parts.push(color::scale_filter(output_size));
         }
         parts.push(color::tag_filter());
-        if let Some(pf) = self.pix_fmt() {
+        let input_is_nv12 = input_pix_fmt == Some("nv12");
+        if let Some(pf) = self.pix_fmt()
+            && !(input_is_nv12 && pf == "nv12")
+        {
             parts.push(format!("format={pf}"));
         }
         if let Some(upload) = self.upload_filter() {
-            parts.push(upload.to_owned());
+            if input_is_nv12 && upload == "format=nv12,hwupload" {
+                parts.push("hwupload".to_owned());
+            } else {
+                parts.push(upload.to_owned());
+            }
         }
         parts.join(",")
     }

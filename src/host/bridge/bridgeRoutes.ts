@@ -1214,10 +1214,19 @@ export function createBridgeRouter(deps: BridgeDeps): Router {
   // ----- 原生 Rust 二进制 WebSocket 与音频/口型加速路由 -----
 
   router.get('/binary-stream-endpoint', (_req: Request, res: Response) => {
+    const encoderLower = (config.video.encoder || 'auto').toLowerCase()
+    const preferNv12 =
+      encoderLower === 'intel' ||
+      encoderLower === 'qsv' ||
+      encoderLower === 'vaapi' ||
+      (encoderLower === 'auto' &&
+        process.platform === 'linux' &&
+        (process.env.MSS_GPU_PROFILE || '').toLowerCase() === 'intel')
     const videoConfig = {
       encoder: config.video.encoder,
       codec: normalizeVideoCodec(config.video.codec),
-      crf: config.video.crf
+      crf: config.video.crf,
+      preferredFormat: preferNv12 ? 'nv12' : 'yuv420p'
     }
     const rustInfo = ensureRustBridgeEndpoint()
     if (rustInfo?.running && rustInfo.wsUrl) {

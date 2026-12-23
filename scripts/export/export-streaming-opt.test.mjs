@@ -282,7 +282,7 @@ test('JpegFrameSink streams YUV420p frames over Rust /bridge/rs-stream WS with 3
   const sink = new JpegFrameSink({ width: 16, height: 16, quality: 0.92, fps: 30 })
   await sink.initialize({})
 
-  assert.equal(requestedRingSize, 3, 'JpegFrameSink must request 3-slot PBO ring')
+  assert.equal(requestedRingSize, 4, 'JpegFrameSink must request 4-slot PBO ring')
   assert.equal(sink.isRawVideoMode, true)
   assert.equal(sink.isPipeMode, true)
   assert.equal(sink.isRustWsPipeMode, true)
@@ -678,7 +678,8 @@ test('bridgeRoutes /binary-stream-endpoint returns videoConfig and rejects remov
   assert.deepEqual(epRes.videoConfig, {
     encoder: 'vaapi',
     codec: 'hevc',
-    crf: 24
+    crf: 24,
+    preferredFormat: 'nv12'
   })
 
   // Removed dead channel electron:api-export-video-from-files must be rejected

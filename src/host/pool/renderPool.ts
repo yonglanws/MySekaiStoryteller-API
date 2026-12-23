@@ -159,6 +159,9 @@ export class RenderPool implements ExportDispatcher {
   private readonly bufferedTasks: ExportTask[] = []
   private readonly subTaskWaiters = new Map<string, (result: ExportResultPayload) => void>()
   private readonly segmentCoordinator: SegmentCoordinator
+  private sharedBrowser: Browser | null = null
+  private sharedBrowserVia: string | null = null
+  private sharedBrowserLaunching: Promise<{ browser: Browser; via: string }> | null = null
   private stopping = false
   private watchdogInterval: ReturnType<typeof setInterval> | null = null
 
@@ -238,6 +241,12 @@ export class RenderPool implements ExportDispatcher {
     await Promise.allSettled(
       Array.from(this.workers.values()).map((worker) => this.closeBrowser(worker))
     )
+    if (this.sharedBrowser) {
+      const browser = this.sharedBrowser
+      this.sharedBrowser = null
+      this.sharedBrowserVia = null
+      await this.terminateBrowser(browser)
+    }
     this.hub.closeAll()
     this.logger.info('[Pool] All render workers stopped')
   }
@@ -264,6 +273,7 @@ export class RenderPool implements ExportDispatcher {
     const availMb = this.getAvailableMemoryMb()
     return {
       configuredWorkers: this.config.render.workers,
+      sharedBrowser: this.isSharedBrowserEnabled(),
       readyWorkers: all.filter((w) => w.ready).length,
       idleWorkers: all.filter((w) => w.ready && !w.busy).length,
       busyTaskIds: all.filter((w) => w.busyTaskId).map((w) => w.busyTaskId),
@@ -349,10 +359,12 @@ export class RenderPool implements ExportDispatcher {
     const errors: string[] = []
     for (const channel of channels) {
       try {
+        const disableShm = shouldDisableDevShmUsage()
         const browser = await chromium.launch({
           headless: true,
           channel: channel ?? undefined,
           executablePath: this.config.render.browserExecutablePath || undefined,
+          ignoreDefaultArgs: disableShm ? undefined : ['--disable-dev-shm-usage'],
           args: launchArgs
         })
         return { browser, via: channel ?? 'bundled-chromium' }
@@ -361,6 +373,104 @@ export class RenderPool implements ExportDispatcher {
       }
     }
     throw new Error(`Failed to launch any browser. Attempts:\n${errors.join('\n')}`)
+  }
+
+  private isSharedBrowserEnabled(): boolean {
+    return this.config.render.sharedBrowser === true
+  }
+
+  private isBrowserInstanceAlive(browser: Browser | null): boolean {
+    if (!browser) return false
+    const b = browser as unknown as {
+      isConnected?: () => boolean
+      connected?: boolean
+    }
+    if (typeof b.isConnected === 'function') return b.isConnected()
+    return b.connected !== false
+  }
+
+  private async acquireSharedBrowser(
+    launchArgs: string[]
+  ): Promise<{ browser: Browser; via: string }> {
+    if (this.sharedBrowser && this.isBrowserInstanceAlive(this.sharedBrowser)) {
+      return { browser: this.sharedBrowser, via: this.sharedBrowserVia ?? 'shared-chromium' }
+    }
+    if (this.sharedBrowserLaunching) {
+      return await this.sharedBrowserLaunching
+    }
+    const launching = this.launchBrowser(launchArgs)
+      .then((res) => {
+        if (this.stopping) {
+          void this.terminateBrowser(res.browser)
+          return res
+        }
+        this.sharedBrowser = res.browser
+        this.sharedBrowserVia = res.via
+        res.browser.on('disconnected', () => {
+          if (this.sharedBrowser === res.browser) {
+            this.handleSharedBrowserDisconnected(res.browser)
+          }
+        })
+        return res
+      })
+      .finally(() => {
+        if (this.sharedBrowserLaunching === launching) {
+          this.sharedBrowserLaunching = null
+        }
+      })
+    this.sharedBrowserLaunching = launching
+    return await launching
+  }
+
+  private handleSharedBrowserDisconnected(browser: Browser): void {
+    if (this.stopping) return
+    this.logger.warn('[Pool] Shared browser disconnected, relaunching all attached workers...')
+    this.sharedBrowser = null
+    this.sharedBrowserVia = null
+    for (const worker of this.workers.values()) {
+      if (worker.browser === browser) {
+        this.clearWsReconnectTimer(worker)
+        this.cancelReadyWaiters(worker.workerId)
+        worker.browser = null
+        worker.page = null
+        worker.ready = false
+        worker.wsConnected = false
+        worker.taskDeadline = null
+        worker.abortSent = false
+        this.onWorkerCleanup?.(worker.workerId)
+        this.failBusyTask(worker, `Render worker ${worker.workerId} crashed during export`)
+        void this.launchWorker(worker).catch((err) =>
+          this.logger.error(`[Pool] Worker ${worker.workerId} relaunch failed`, err)
+        )
+      }
+    }
+  }
+
+  private async terminateBrowser(browser: Browser): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | null = null
+    try {
+      await Promise.race([
+        browser.close(),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(() => {
+            const proc = (
+              browser as unknown as { process?: () => { kill?: (sig?: string) => void } | null }
+            ).process?.()
+            try {
+              proc?.kill?.('SIGKILL')
+            } catch {
+              // ignore kill error
+            }
+            resolve()
+          }, BROWSER_CLOSE_TIMEOUT_MS)
+          timer.unref?.()
+        })
+      ])
+    } catch {
+      // ignore
+    } finally {
+      if (timer) clearTimeout(timer)
+    }
   }
 
   private async launchWorker(worker: WorkerState, launchArgs?: string[]): Promise<void> {
@@ -375,24 +485,31 @@ export class RenderPool implements ExportDispatcher {
     worker.webglRenderer = null
 
     const args = launchArgs || baseLaunchArgs(this.config)
+    const useShared = this.isSharedBrowserEnabled()
 
     try {
-      const { browser, via } = await this.launchBrowser(args)
+      const { browser, via } = useShared
+        ? await this.acquireSharedBrowser(args)
+        : await this.launchBrowser(args)
       if (this.stopping) {
-        await browser.close().catch(() => undefined)
+        if (!useShared) {
+          await browser.close().catch(() => undefined)
+        }
         return
       }
       worker.browser = browser
 
-      browser.on('disconnected', () => {
-        // 主动回收已把 worker.browser 清空；旧浏览器不能触发第二次重启。
-        if (worker.browser === browser) this.handleBrowserDisconnected(worker)
-      })
+      if (!useShared) {
+        browser.on('disconnected', () => {
+          // 主动回收已把 worker.browser 清空；旧浏览器不能触发第二次重启。
+          if (worker.browser === browser) this.handleBrowserDisconnected(worker)
+        })
+      }
 
       await this.openWorkerPage(worker)
       if (!this.stopping && worker.ready) {
         this.logger.info(
-          `[Pool] Worker ${worker.workerId} ready (browser: ${via}, recycle every ${
+          `[Pool] Worker ${worker.workerId} ready (browser: ${via}${useShared ? ', shared' : ''}, recycle every ${
             this.config.render.workerRecycleExports || '∞'
           } exports)`
         )
@@ -603,6 +720,7 @@ export class RenderPool implements ExportDispatcher {
 
     const page = worker.page
     const browser = worker.browser
+    const isShared = Boolean(browser && browser === this.sharedBrowser)
     worker.browser = null
     worker.page = null
     worker.ready = false
@@ -615,31 +733,8 @@ export class RenderPool implements ExportDispatcher {
         // ignore
       }
     }
-    if (browser) {
-      let timer: ReturnType<typeof setTimeout> | null = null
-      try {
-        await Promise.race([
-          browser.close(),
-          new Promise<void>((resolve) => {
-            timer = setTimeout(() => {
-              const proc = (
-                browser as unknown as { process?: () => { kill?: (sig?: string) => void } | null }
-              ).process?.()
-              try {
-                proc?.kill?.('SIGKILL')
-              } catch {
-                // ignore kill error
-              }
-              resolve()
-            }, BROWSER_CLOSE_TIMEOUT_MS)
-            timer.unref?.()
-          })
-        ])
-      } catch {
-        // ignore
-      } finally {
-        if (timer) clearTimeout(timer)
-      }
+    if (browser && !isShared) {
+      await this.terminateBrowser(browser)
     }
   }
 
