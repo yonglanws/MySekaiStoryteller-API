@@ -187,6 +187,22 @@ const SURNAME_MAP: ReadonlyArray<{ surname: string; unitHint?: string }> = [
   { surname: '晓山' }
 ]
 
+const UNIT_ENTRY_MATCHERS: Record<string, RegExp> = {
+  '25时': /25时|25時|nightcord|n25/i,
+  'Leo/need': /leo\/need|leoneed|(?:^|[^a-z])ln(?:[^a-z]|$)/i,
+  'MORE MORE JUMP!': /more\s*more\s*jump|mmj/i,
+  'Vivid BAD SQUAD': /vivid\s*bad\s*squad|vbs/i,
+  'Wonderlands x Showtime': /wonderlands|showtime|wxs/i
+}
+
+function entryMatchesUnit(entry: CatalogImage, unitHint: string | undefined): boolean {
+  if (!unitHint) return false
+  const matcher = UNIT_ENTRY_MATCHERS[unitHint]
+  if (!matcher) return false
+  const hay = `${entry.name} ${(entry.aliases ?? []).join(' ')} ${(entry.tags ?? []).join(' ')} ${entry.category ?? ''}`
+  return matcher.test(hay)
+}
+
 /**
  * 剧情句里点名了具体地点时的硬匹配：角色房间（`绘名在房间里画画`、`奏的房间`、`宁宁的家`、`朝比奈家的客厅`）
  * 与目录里的完整背景名 / 别名（`家庭餐厅里吃薯条`、`国中天台`）。
@@ -198,7 +214,8 @@ const SURNAME_MAP: ReadonlyArray<{ surname: string; unitHint?: string }> = [
 function pickNamedBackgroundHit(
   query: string,
   details: CatalogImage[],
-  timeHintOverride?: string | null
+  timeHintOverride?: string | null,
+  unitHintOverride?: string | null
 ): { entry: CatalogImage; ownerRoom: boolean } | null {
   if (query.length < 2) return null
   const timeHint = timeHintOverride ?? extractQueryTimeHint(query)
@@ -221,6 +238,7 @@ function pickNamedBackgroundHit(
 
   const hits: Array<{ entry: CatalogImage; weight: number; ownerRoom: boolean }> = []
   const queryNoDe = compactNoDe(query)
+  const unitHint = unitHintOverride ?? inferUnitFromText(query)
 
   if (ROOM_QUERY_RE.test(query)) {
     const wantsLivingRoom = /客厅|饭厅|厨房/.test(query)
@@ -302,6 +320,8 @@ function pickNamedBackgroundHit(
   hits.sort(
     (a, b) =>
       b.weight - a.weight ||
+      Number(Boolean(unitHint && !entryMatchesUnit(a.entry, unitHint))) -
+        Number(Boolean(unitHint && !entryMatchesUnit(b.entry, unitHint))) ||
       rank(a.entry) - rank(b.entry) ||
       (a.entry.id ?? a.entry.file).localeCompare(b.entry.id ?? b.entry.file)
   )
@@ -849,6 +869,12 @@ export class CatalogView {
     }
     if (bestTokenMatch) return bestTokenMatch
 
+    if (/练习室|练习服|練習服|排练室|排练服|排练/.test(query)) {
+      const lessonHit = effectivePool.find((m) =>
+        /练习服|練習服|lesson/i.test(`${m.outfitLabel ?? ''} ${m.cloudId ?? ''} ${m.path}`)
+      )
+      if (lessonHit) return lessonHit
+    }
     for (const [pattern, cats] of OUTFIT_QUERY_KEYWORDS) {
       if (!pattern.test(query)) continue
       const hit = scorePool.find((m) => cats.includes(m.outfitCategory ?? ''))
@@ -1235,6 +1261,7 @@ export class CatalogView {
     const effectiveDetails = scenicPool.length > 0 ? scenicPool : details
 
     const timeHint = hints.timeHint
+    const unitHint = inferUnitFromText(contextHint)
     const stripped = stripImageTimeHint(raw).toLowerCase()
     const compactLower = lower.replace(/\s+/g, '')
     const compactStripped = stripped.replace(/\s+/g, '')
@@ -1246,7 +1273,8 @@ export class CatalogView {
     const namedHit = pickNamedBackgroundHit(
       compactStripped.length >= 2 ? compactStripped : compactLower,
       effectiveDetails,
-      timeHint
+      timeHint,
+      unitHint
     )
     // 角色房间是硬线索（只有这个角色的房间才对），不再回落语义兜底。
     if (namedHit?.ownerRoom) return namedHit.entry
@@ -1341,6 +1369,9 @@ export class CatalogView {
         if (hints.schoolHint && entryHasSchool(entry, hints.schoolHint)) {
           score += 12
         }
+        if (unitHint && entryMatchesUnit(entry, unitHint)) {
+          score += 10
+        }
         if (!hints.wantSekai && entry.category === 'SEKAI世界') {
           score -= 22
         }
@@ -1419,7 +1450,11 @@ export class CatalogView {
     })
     if (exactNames.length > 0) {
       const sortedExact = exactNames.sort(
-        (a, b) => timeRank(a) - timeRank(b) || (a.id ?? a.file).localeCompare(b.id ?? b.file)
+        (a, b) =>
+          Number(Boolean(unitHint && !entryMatchesUnit(a, unitHint))) -
+            Number(Boolean(unitHint && !entryMatchesUnit(b, unitHint))) ||
+          timeRank(a) - timeRank(b) ||
+          (a.id ?? a.file).localeCompare(b.id ?? b.file)
       )
       const topExact = sortedExact[0]
       // 若精确名称只命中了时段明显不符的条目（如「神山高校 教室」仅登记了夜晚 bg_a000304，而场景需要白天/默认白天），
@@ -1485,6 +1520,9 @@ export class CatalogView {
           // 校园人物场景优先命中所属学校（泛词「走廊」不能因为电视台走廊名字里也带「走廊」就抢赢校舍）。
           Number(Boolean(hints.schoolHint && !entryHasSchool(a, hints.schoolHint))) -
             Number(Boolean(hints.schoolHint && !entryHasSchool(b, hints.schoolHint))) ||
+          // 同团角色场景优先命中带本团标签的舞台/后台/练习室背景。
+          Number(Boolean(unitHint && !entryMatchesUnit(a, unitHint))) -
+            Number(Boolean(unitHint && !entryMatchesUnit(b, unitHint))) ||
           // 名字命中优先于别名命中：泛词「餐厅」不该因为某条别名里带「咖啡餐厅」就配到纽约小巷。
           nameHitRank(a) - nameHitRank(b) ||
           timeRank(a) - timeRank(b) ||
@@ -1580,7 +1618,7 @@ export class CatalogView {
     // 1) 显式标签/指令优先：背景：/场景：/地点：/要求背景是.../设定背景为...
     const labelled: CatalogImage[] = []
     const labelRe =
-      /(?:要求|设定)?(?:背景|场景|地点|场所|舞台背景)(?:\s*[:：]|\s*(?:是|为|用|选(?:用|择)?|定在|设在))\s*([^\n，。；;！？!?）)]{2,40})/g
+      /(?:要求|设定)?(?:背景|场景|地点|场所|舞台背景)(?:\s*[:：]|\s*(?:也是|还是|同样是|同样为|是|为|用|选(?:用|择)?|定在|设在))\s*([^\n，。；;！？!?）)]{2,40})/g
     for (const match of raw.matchAll(labelRe)) {
       const cleaned = (match[1] ?? '')
         .trim()
@@ -1594,8 +1632,10 @@ export class CatalogView {
       const entry = usable(this.canonicalImageEntry(queryWithTime))
       if (entry && !labelled.some((item) => item.file === entry.file)) labelled.push(entry)
     }
-    if (labelled.length === 1) return labelled[0].file
-    if (labelled.length > 1) return null
+    if (labelled.length > 0) {
+      const unique = [...new Set(labelled.map((item) => item.file))]
+      return unique.length === 1 ? unique[0] : null
+    }
 
     // 2) 目录里的完整名字 / 别名直接出现（至少 3 个字，避免「教室」这种泛词误锁）
     const genericNameRe =
@@ -1646,17 +1686,8 @@ export class CatalogView {
       '校门',
       '校门口',
       '学校门口',
-      '卧室',
-      '房间',
-      '客厅',
-      '厨房',
-      '餐厅',
-      '咖啡厅',
-      '咖啡店',
-      '咖啡馆',
       '医院',
       '排练室',
-      '舞台',
       '游乐园',
       '奇幻乐园',
       '摩天轮',
@@ -1676,6 +1707,13 @@ export class CatalogView {
       [...strongPlaces].filter((token) => compactRaw.includes(token.replace(/\s+/g, '')))
     )
     if (places.size === 0) return null
+    // 多事件/长剧情提示词里出现的地名（如「臭晕进了医院」）是剧情目的地而非整场唯一背景：
+    // 只在短小的单场景提示词里才把 strongPlaces 当作整场硬锁，否则交给分幕规划逐幕选背景。
+    const multiBeat =
+      /然后|接着|随后|之后|后来|第二天|次日|隔天|最后|结果|突然|进了|送到|回到|先去|再去|又去/.test(
+        compactRaw
+      ) || compactRaw.length > 90
+    if (multiBeat) return null
     // 消除包含子串重叠（如「校门口」包含「校门」，「空教室」包含「教室」，「学校门口」包含「校门口」）
     const topPlaces = [...places].filter(
       (p) => ![...places].some((other) => other.length > p.length && other.includes(p))

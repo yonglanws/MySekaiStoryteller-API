@@ -25,7 +25,14 @@ import {
   pickSpeakerSubtleFacial,
   shouldAvoidIncongruousSmile
 } from './actingHelpers'
-import { activeCast, ambientTimeHint, cleanText, normalizeBackground, num } from './helpers'
+import {
+  activeCast,
+  ambientTimeHint,
+  cleanText,
+  normalizeBackground,
+  num,
+  resolveScenePlaceBackground
+} from './helpers'
 import { fallbackStaging, pickOpeningBgmForScene } from './staging'
 import type {
   JsonRecord,
@@ -1758,6 +1765,7 @@ export function composeStory(
     staging && staging.scenes.length > 0 ? staging : fallbackStaging(view, plan, dialogue)
   const cast = activeCast(plan, dialogue, direction, effectiveStaging)
   if (cast.length === 0) throw new Error('台词稿没有可用的出场角色')
+  const castHint = cast.map((c) => c.name).join(' ')
 
   // 如果 direction 指定了 background2 / ambient / bgm2（旧单测或 3 段路径），合并入分幕表
   if (!staging) {
@@ -1771,11 +1779,28 @@ export function composeStory(
       if (scene.isFlashback || scene.isSekai) continue
       scene.background = plan.backgroundLock
     }
+  } else {
+    // 没有整场锁定时，逐幕用地点牌/字幕里的具体地点纠偏：
+    // 防止模型把「MORE MORE HOUSE 练习室」写成雫的房间、把「日野森家」写成 MORE MORE HOUSE。
+    for (const scene of effectiveStaging.scenes) {
+      if (scene.isFlashback || scene.isSekai) continue
+      const sceneHint = [
+        scene.placeInfo,
+        scene.telop,
+        ambientTimeHint(scene.ambient),
+        plan.event,
+        plan.logline,
+        castHint
+      ]
+        .filter(Boolean)
+        .join(' ')
+      const placeBg = resolveScenePlaceBackground(view, scene.placeInfo, scene.telop, sceneHint)
+      if (placeBg) scene.background = placeBg
+    }
   }
 
   const imageMap = new Map<string, number>()
   const images: Array<{ id: number; image: string }> = []
-  const castHint = cast.map((c) => c.name).join(' ')
   const registerImage = (file: string, contextHint = ''): number => {
     const normalized = normalizeBackground(view, file, contextHint)
     if (!normalized) return 1

@@ -1,9 +1,11 @@
 import { resolveRegisteredSeFile } from '../../resources/resourceCatalog'
 import { isBannedGenerationSe } from '../scenarioCues'
 import {
+  canonicalBgmUnitKey,
   detectSceneSekaiContext,
   guardSceneBgmSelection,
   isBgmAllowedInScene,
+  isBgmUnitCompatible,
   type SceneContextInput
 } from '../bgmGuard'
 import { isInternalThoughtContent } from '../officialLinter'
@@ -32,6 +34,7 @@ import {
   num,
   oneLine,
   resolveModel,
+  resolveScenePlaceBackground,
   str,
   toBool,
   unwrapRecord
@@ -150,7 +153,18 @@ export function buildStagingPrompt(
   const filteredBgmChoices = rawBgmChoices.filter((d) =>
     effectiveSceneContexts.some((ctx) => isBgmAllowedInScene(d.file, ctx, d))
   )
-  const bgmPool = filteredBgmChoices.length > 0 ? [...filteredBgmChoices] : [...rawBgmChoices]
+  const castUnits = new Set<string>()
+  for (const member of plan.cast) {
+    const unitKey = canonicalBgmUnitKey(view.modelById(member.modelId)?.unit)
+    if (unitKey) castUnits.add(unitKey)
+  }
+  const unitFilteredPool = (filteredBgmChoices.length > 0 ? filteredBgmChoices : rawBgmChoices).filter(
+    (detail) => isBgmUnitCompatible(detail, castUnits)
+  )
+  const bgmPool =
+    unitFilteredPool.length > 0
+      ? [...unitFilteredPool]
+      : [...(filteredBgmChoices.length > 0 ? filteredBgmChoices : rawBgmChoices)]
   // 多幕剧情中若有分幕显式进入某 SEKAI（即使 stagingQuery 首段未写 SEKAI 词），补齐最多 4 首该分幕对应的 SEKAI 曲目供选择
   const sekaiContexts = effectiveSceneContexts.filter((ctx) => ctx.isSekai)
   if (sekaiContexts.length > 0) {
@@ -178,8 +192,13 @@ export function buildStagingPrompt(
   }
   const bgms = bgmPool.map((d) => formatBgmPromptLine(d)).join('\n')
 
-  const primarySafeBgms = bgmPool.filter((d) => isBgmAllowedInScene(d.file, primarySceneCtx, d))
-  const exampleBgmPool = primarySafeBgms.length > 0 ? primarySafeBgms : view.bgmPromptChoices(10)
+  const primarySafeBgms = bgmPool.filter(
+    (d) => isBgmAllowedInScene(d.file, primarySceneCtx, d) && isBgmUnitCompatible(d, castUnits)
+  )
+  const exampleBgmPool =
+    primarySafeBgms.length > 0
+      ? primarySafeBgms
+      : view.bgmPromptChoices(10).filter((d) => isBgmUnitCompatible(d, castUnits))
   const firstBgm = exampleBgmPool[0]?.file ?? ''
   const secondBgm = exampleBgmPool.find((b) => b.file !== firstBgm)?.file ?? ''
   const midLine = dialogue.lines[Math.floor(dialogue.lines.length * 0.45)]?.id ?? 'l1'
@@ -398,13 +417,14 @@ export function fallbackStaging(
       ps.telop,
       ambientTimeHint(ps.ambient),
       ps.summary,
-      plan.event,
-      plan.logline,
       castHint
     ]
       .filter(Boolean)
       .join(' ')
-    const bg = normalizeBackground(view, ps.background, sceneBgHint)
+    const placeBg = !ps.isFlashback && !ps.isSekai
+      ? resolveScenePlaceBackground(view, ps.placeInfo, ps.telop, sceneBgHint)
+      : ''
+    const bg = placeBg || normalizeBackground(view, ps.background, sceneBgHint)
     const bgDetail = view.canonicalImageEntry(bg)
     const ambient = alignSceneAmbient(ps.ambient, {
       telop: ps.telop,
@@ -462,15 +482,22 @@ export function pickOpeningBgmForScene(
     },
     view
   )
+  const castUnits = new Set<string>()
+  for (const member of plan.cast) {
+    const unitKey = canonicalBgmUnitKey(view.modelById(member.modelId)?.unit)
+    if (unitKey) castUnits.add(unitKey)
+  }
+  const unitOk = (item: { unit?: string }): boolean => isBgmUnitCompatible(item, castUnits)
   const choices = view
     .bgmPromptChoices(36, query)
-    .filter((item) => isBgmAllowedInScene(item.file, sceneCtx, item))
+    .filter((item) => isBgmAllowedInScene(item.file, sceneCtx, item) && unitOk(item))
   const allSafeDescribed = view
     .bgmDetailsList()
     .filter(
       (detail) =>
         (detail.description ?? '').trim().length > 0 &&
-        isBgmAllowedInScene(detail.file, sceneCtx, detail)
+        isBgmAllowedInScene(detail.file, sceneCtx, detail) &&
+        unitOk(detail)
     )
   const pool =
     choices.length > 0
@@ -479,7 +506,7 @@ export function pickOpeningBgmForScene(
         ? allSafeDescribed
         : view
             .bgmDetailsList()
-            .filter((detail) => isBgmAllowedInScene(detail.file, sceneCtx, detail))
+            .filter((detail) => isBgmAllowedInScene(detail.file, sceneCtx, detail) && unitOk(detail))
   if (pool.length === 0) return ''
 
   const openingEmos = dialogue.lines.slice(0, 12).map((l) => (l.emotion ?? '').trim())
@@ -589,7 +616,13 @@ function enrichStagingBaseline(
       !scene.background ||
       !currentEntry ||
       (isSolidOrCurtainBackground(currentEntry) && !isExplicitDarkVoidContext(sceneBgHint))
-    if (forbiddenSolidOrMissing) {
+    const placeBg =
+      !scene.isFlashback && !scene.isSekai && !plan.backgroundLock
+        ? resolveScenePlaceBackground(view, scene.placeInfo, scene.telop, sceneBgHint)
+        : ''
+    if (placeBg) {
+      scene.background = placeBg
+    } else if (forbiddenSolidOrMissing) {
       const repaired = normalizeBackground(view, '', sceneBgHint)
       if (repaired) {
         scene.background = repaired
@@ -606,12 +639,18 @@ function enrichStagingBaseline(
   }
 
   const usedSafeBgms = new Set<string>()
+  const allowedUnits = new Set<string>()
+  for (const member of plan.cast) {
+    const unitKey = canonicalBgmUnitKey(view.modelById(member.modelId)?.unit)
+    if (unitKey) allowedUnits.add(unitKey)
+  }
   // 确定性 SEKAI BGM 守卫：逐幕校验 scene.bgm 与 events[].bgmCut，严禁 SEKAI 专属曲泄漏到现实场景或跨团串台
   for (let sIdx = 0; sIdx < staging.scenes.length; sIdx++) {
     const scene = staging.scenes[sIdx]
     if (scene.bgm && scene.bgm !== 'silence' && scene.bgm !== 'keep') {
       const decision = guardSceneBgmSelection(view, scene.bgm, sceneContextAt(sIdx), {
-        excludeFiles: usedSafeBgms
+        excludeFiles: usedSafeBgms,
+        allowedUnits
       })
       if (decision.replaced) {
         scene.bgm = decision.finalFile || undefined
@@ -629,7 +668,8 @@ function enrichStagingBaseline(
       else break
     }
     const decision = guardSceneBgmSelection(view, ev.bgmCut.file, sceneContextAt(ownerIdx), {
-      excludeFiles: usedSafeBgms
+      excludeFiles: usedSafeBgms,
+      allowedUnits
     })
     if (decision.replaced) {
       if (decision.finalFile) {
@@ -784,11 +824,21 @@ function enrichStagingBaseline(
           break
         }
       }
-      const nextPlayLine = nextPlay ? nextPlay.lineIndex : Number.POSITIVE_INFINITY
-      // stop 所在行本身算静音第 1 句；最多再允许 2 句纯干音，因此后续 play 必须在 stop+3 内出现。
-      if (nextPlayLine <= entry.lineIndex + 3) continue
+      const removeStop = (): void => {
+        if (entry.event) delete entry.event.bgmCut
+        else if (entry.scene && entry.scene.fromIndex > 0) entry.scene.bgm = 'keep'
+      }
+      if (nextPlay) {
+        const nextPlayLine = nextPlay.lineIndex
+        // stop 所在行本身算静音第 1 句；最多再允许 2 句纯干音，因此后续 play 必须在 stop+3 内出现。
+        if (nextPlayLine <= entry.lineIndex + 3) continue
+      }
       const recoveryLine = entry.lineIndex + 3
-      if (recoveryLine >= lines.length) continue
+      if (recoveryLine >= lines.length) {
+        // 结尾没有足够台词接回：删除 stop，避免最后几句干音收尾。
+        removeStop()
+        continue
+      }
       const fallbackFile =
         lastPlayFile ||
         nextPlay?.file ||
@@ -1129,19 +1179,21 @@ export function normalizeStaging(
       .map((l) => l.content)
       .join(' ')
     const rawAmbient = normalizeAmbient(item.ambient ?? item.timeOfDay)
+    const castHint = plan.cast.map((c) => c.name).join(' ')
     const sceneBgHint = [
       placeInfo,
       telop,
       ambientTimeHint(rawAmbient),
       plannedScene?.summary,
-      plan.event,
-      plan.logline,
-      plan.cast.map((c) => c.name).join(' '),
+      castHint,
       sceneDialogueHint
     ]
       .filter(Boolean)
       .join(' ')
-    const bg = normalizeBackground(
+    const placeBg = !isFlashback && !isSekai
+      ? resolveScenePlaceBackground(view, placeInfo, telop, sceneBgHint)
+      : ''
+    const bg = placeBg || normalizeBackground(
       view,
       item.background ?? item.image ?? plan.background,
       sceneBgHint

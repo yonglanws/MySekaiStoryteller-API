@@ -1757,14 +1757,14 @@ test('buildCastPrompt locks cast to explicitly named duo even when prompt mentio
     targetMinutes: 3
   })
   assert.ok(prompt.user.includes('严格只选这 2 名角色'))
-  assert.ok(!prompt.user.includes('本场偏向团体/活动场景：建议选 **3~5 名角色**'))
+  assert.ok(!prompt.user.includes('本场偏向团体/活动场景：建议选 **3~8 名角色**'))
 
   const groupPrompt = buildCastPrompt(view, {
     scene: '放学后咲希和穗波叫上大家一起在教室排练。',
     personas: [],
     targetMinutes: 3
   })
-  assert.ok(groupPrompt.user.includes('建议选 **3~5 名角色**'))
+  assert.ok(groupPrompt.user.includes('建议选 **3~8 名角色**'))
 })
 
 test('buildDialoguePrompt encourages internal monologues and 2-3 line natural turns', () => {

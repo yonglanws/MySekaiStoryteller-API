@@ -355,6 +355,8 @@ const BG_OVERRIDES = {
   bg_a001502: { timeOfDay: '黄昏' },
   bg_a002203: { timeOfDay: '白天' },
   bg_a003403: { timeOfDay: '黄昏' },
+  bg_b000901: { aliases: ['日野森家', '日野森家 客厅', '日野森家客厅'], timeOfDay: '白天' },
+  bg_b000903: { aliases: ['日野森家', '日野森家 客厅', '日野森家客厅'], timeOfDay: '夜晚' },
   bg_d000601: { name: '司的房间', aliases: ['天马司的房间', '司房间'], timeOfDay: '白天' },
   bg_d000603: { name: '司的房间', aliases: ['天马司的房间', '夜间司的房间'], timeOfDay: '夜晚' },
   bg_f000401: { name: '咲希的房间', aliases: ['天马咲希的房间'], timeOfDay: '白天' },

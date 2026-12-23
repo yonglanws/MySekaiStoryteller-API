@@ -645,6 +645,30 @@ export function detectSceneSekaiContext(
   }
 }
 
+/** 把曲目所属组合归一成稳定的组合键；通用/虚拟歌手/联动返回 undefined（不限定组合）。 */
+export function canonicalBgmUnitKey(unit: string | undefined): string | undefined {
+  if (!unit) return undefined
+  const lower = unit.trim().toLowerCase()
+  if (!lower) return undefined
+  if (/25时|25時|nightcord|ニーゴ|n25/.test(lower)) return '25时'
+  if (/leo\s*\/?\s*need|leoneed/.test(lower)) return 'Leo/need'
+  if (/more\s*more\s*jump|mmj/.test(lower)) return 'MORE MORE JUMP!'
+  if (/vivid\s*bad\s*squad|vbs/.test(lower)) return 'Vivid BAD SQUAD'
+  if (/wonderlands|showtime|wxs/.test(lower)) return 'Wonderlands x Showtime'
+  return undefined
+}
+
+/** 角色组合场景只允许通用曲或本团曲，避免 MMJ 剧情里响起 25 时/Leo/need 专属曲。 */
+export function isBgmUnitCompatible(
+  detail: Partial<CatalogBgm> | null | undefined,
+  allowedUnits?: ReadonlySet<string>
+): boolean {
+  if (!allowedUnits || allowedUnits.size === 0) return true
+  const unitKey = canonicalBgmUnitKey(detail?.unit)
+  if (!unitKey) return true
+  return allowedUnits.has(unitKey)
+}
+
 /** 判定给定 BGM 是否允许在指定场景上下文中播放 */
 export function isBgmAllowedInScene(
   bgmIdOrFile: unknown,
@@ -708,12 +732,17 @@ export function pickSafeReplacementBgm(
     blockedDetail?: Partial<CatalogBgm> | null
     sceneText?: string
     excludeFiles?: ReadonlySet<string>
+    allowedUnits?: ReadonlySet<string>
   } = {}
 ): CatalogBgm | null {
   const allDetails = view.bgmDetailsList()
   if (allDetails.length === 0) return null
 
-  const candidates = allDetails.filter((item) => isBgmAllowedInScene(item.file, sceneContext, item))
+  const candidates = allDetails.filter(
+    (item) =>
+      isBgmAllowedInScene(item.file, sceneContext, item) &&
+      isBgmUnitCompatible(item, options.allowedUnits)
+  )
   if (candidates.length === 0) return null
 
   const blockedStem = normalizeBgmStem(
@@ -840,7 +869,7 @@ export function guardSceneBgmSelection(
   view: CatalogView,
   bgmFile: string,
   sceneInput: SceneContextInput,
-  options: { excludeFiles?: ReadonlySet<string> } = {}
+  options: { excludeFiles?: ReadonlySet<string>; allowedUnits?: ReadonlySet<string> } = {}
 ): BgmGuardDecision {
   const trimmed = (bgmFile ?? '').trim()
   const sceneContext = detectSceneSekaiContext(sceneInput, view)
@@ -868,7 +897,10 @@ export function guardSceneBgmSelection(
       ) ?? null
 
   const classification = classifyBgmSekaiScope(canonical, detail)
-  if (isBgmAllowedInScene(canonical, sceneContext, detail)) {
+  if (
+    isBgmAllowedInScene(canonical, sceneContext, detail) &&
+    isBgmUnitCompatible(detail, options.allowedUnits)
+  ) {
     return {
       allowed: true,
       originalFile: trimmed,
@@ -894,12 +926,16 @@ export function guardSceneBgmSelection(
     blockedFile: canonical,
     blockedDetail: detail,
     sceneText,
-    excludeFiles: options.excludeFiles
+    excludeFiles: options.excludeFiles,
+    allowedUnits: options.allowedUnits
   })
 
-  const reason = sceneContext.isSekai
-    ? `${classification.label}专属曲 ${canonical} 与当前${SEKAI_UNIT_LABELS[sceneContext.sekaiUnit ?? 'generic']}场景不匹配（${sceneContext.reason}）`
-    : `${classification.label}专属曲 ${canonical} 禁止用于非SEKAI现实场景（${sceneContext.reason}）`
+  const unitMismatch = !isBgmUnitCompatible(detail, options.allowedUnits)
+  const reason = unitMismatch
+    ? `组合专属曲 ${canonical}（${detail?.unit ?? ''}）与当前出场角色组合不匹配`
+    : sceneContext.isSekai
+      ? `${classification.label}专属曲 ${canonical} 与当前${SEKAI_UNIT_LABELS[sceneContext.sekaiUnit ?? 'generic']}场景不匹配（${sceneContext.reason}）`
+      : `${classification.label}专属曲 ${canonical} 禁止用于非SEKAI现实场景（${sceneContext.reason}）`
 
   return {
     allowed: false,
@@ -942,6 +978,12 @@ export function sanitizeStorySekaiBgms(
   let currentTelop = ''
   let sekaiTransitionActive = false
   const usedSafeBgms = new Set<string>()
+  const storyUnits = new Set<string>()
+  for (const model of story.models ?? []) {
+    const catalogModel = view.modelById?.(model.id)
+    const unitKey = canonicalBgmUnitKey(catalogModel?.unit)
+    if (unitKey) storyUnits.add(unitKey)
+  }
 
   const snippets = story.snippets
   for (let i = 0; i < snippets.length; i++) {
@@ -1030,7 +1072,7 @@ export function sanitizeStorySekaiBgms(
         promptText: options.promptText,
         dialogueText: nearbyDialogues.join(' ')
       },
-      { excludeFiles: usedSafeBgms }
+      { excludeFiles: usedSafeBgms, allowedUnits: storyUnits }
     )
 
     if (decision.allowed) {

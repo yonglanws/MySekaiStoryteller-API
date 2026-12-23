@@ -401,6 +401,62 @@ const CURATED_SCENARIO_BGM = {
     unit: '通用',
     description: '热血激昂·中快 | 明亮振奋的突破感配乐，适合跨越困难、共同约定未来'
   },
+  bgm00049: {
+    name: 'こわ～いおばけの舞踏会！',
+    mood: '奇幻活泼',
+    tempo: '中快',
+    category: '奇幻喜剧',
+    unit: 'Wonderlands×Showtime',
+    description: '奇幻活泼·中快 | 万圣节幽灵舞会般俏皮诡异的配乐，适合恐怖喜剧与搞怪场面'
+  },
+  bgm00060: {
+    name: '聖なる夜の贈りもの',
+    mood: '温暖治愈',
+    tempo: '中慢',
+    category: '温情日常',
+    unit: 'Wonderlands×Showtime',
+    description: '温暖治愈·中慢 | 圣诞夜般温柔闪亮的配乐，适合节日、礼物与温馨相处'
+  },
+  bgm00087: {
+    name: '祭り囃子は夏夜に響き',
+    mood: '元气欢快',
+    tempo: '中快',
+    category: '欢快互动',
+    unit: '通用',
+    description: '元气欢快·中快 | 夏夜祭典囃子般的热闹配乐，适合庙会、烟火大会与欢快群像'
+  },
+  bgm00090: {
+    name: 'Glitter Beach',
+    mood: '元气欢快',
+    tempo: '中快',
+    category: '欢快互动',
+    unit: '通用',
+    description: '元气欢快·中快 | 阳光海滩般闪亮轻快的配乐，适合出游、海边与明亮日常'
+  },
+  bgm00097: {
+    name: 'Birthday Celebrations!',
+    mood: '元气欢快',
+    tempo: '中快',
+    category: '欢快互动',
+    unit: '通用',
+    description: '元气欢快·中快 | 生日庆祝般热闹欢快的配乐，适合派对、惊喜与开心互动'
+  },
+  bgm00185: {
+    name: '新春てんてこ舞い音頭',
+    mood: '元气欢快',
+    tempo: '快板',
+    category: '欢快互动',
+    unit: 'Wonderlands×Showtime',
+    description: '元气欢快·快板 | 新春庙会般热闹欢腾的喜剧配乐，适合节日庆典、闹剧与合家欢场面'
+  },
+  bgm00312: {
+    name: 'All For Meow!',
+    mood: '元气欢快',
+    tempo: '快板',
+    category: '欢快互动',
+    unit: 'Wonderlands×Showtime',
+    description: '元气欢快·快板 | 猫咪主题般俏皮跳跃的配乐，适合卖萌、玩闹与轻喜剧'
+  },
   bgm00055: {
     name: '深邃的凝望',
     mood: '宁静深夜',

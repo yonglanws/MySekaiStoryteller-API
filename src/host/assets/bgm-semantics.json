@@ -412,14 +412,14 @@
     },
     "bgm00049": {
       "name": "こわ～いおばけの舞踏会！",
-      "category": "剧情张力",
-      "mood": "紧张悬疑",
+      "category": "奇幻喜剧",
+      "mood": "奇幻活泼",
       "tempo": "中快",
       "unit": "Wonderlands×Showtime",
-      "scenes": ["剧情张力", "紧张悬疑"],
-      "description": "紧张悬疑·中快 | 紧绷压迫的转折冲突配乐，适合误会争执、危机推进与心绪焦灼，常见于 Wonderlands×Showtime 剧情",
+      "scenes": ["奇幻喜剧", "奇幻活泼"],
+      "description": "奇幻活泼·中快 | 万圣节幽灵舞会般俏皮诡异的配乐，适合恐怖喜剧与搞怪场面",
       "bundlePrefix": "sound/scenario/bgm/",
-      "tags": ["紧张悬疑", "中快", "剧情张力", "Wonderlands×Showtime"]
+      "tags": ["奇幻活泼", "中快", "奇幻喜剧", "Wonderlands×Showtime"]
     },
     "bgm00050": {
       "name": "欢快互动·元气欢快（Vivid BAD SQUAD） (bgm00050)",
@@ -544,14 +544,14 @@
     },
     "bgm00060": {
       "name": "聖なる夜の贈りもの",
-      "category": "欢快互动",
-      "mood": "元气欢快",
-      "tempo": "中快",
+      "category": "温情日常",
+      "mood": "温暖治愈",
+      "tempo": "中慢",
       "unit": "Wonderlands×Showtime",
-      "scenes": ["欢快互动", "元气欢快"],
-      "description": "元气欢快·中快 | 活泼跳脱的喜剧明快配乐，适合热闹聚会、吐槽拌嘴与开心互动，常见于 Wonderlands×Showtime 剧情",
+      "scenes": ["温情日常", "温暖治愈"],
+      "description": "温暖治愈·中慢 | 圣诞夜般温柔闪亮的配乐，适合节日、礼物与温馨相处",
       "bundlePrefix": "sound/scenario/bgm/",
-      "tags": ["元气欢快", "中快", "欢快互动", "Wonderlands×Showtime"]
+      "tags": ["温暖治愈", "中慢", "温情日常", "Wonderlands×Showtime"]
     },
     "bgm00061": {
       "name": "欢快互动·元气欢快（Leo/need） (bgm00061)",
@@ -830,14 +830,14 @@
     },
     "bgm00087": {
       "name": "祭り囃子は夏夜に響き",
-      "category": "剧情张力",
-      "mood": "紧张悬疑",
+      "category": "欢快互动",
+      "mood": "元气欢快",
       "tempo": "中快",
       "unit": "通用",
-      "scenes": ["剧情张力", "紧张悬疑"],
-      "description": "紧张悬疑·中快 | 紧绷压迫的转折冲突配乐，适合误会争执、危机推进与心绪焦灼",
+      "scenes": ["欢快互动", "元气欢快"],
+      "description": "元气欢快·中快 | 夏夜祭典囃子般的热闹配乐，适合庙会、烟火大会与欢快群像",
       "bundlePrefix": "sound/scenario/bgm/",
-      "tags": ["紧张悬疑", "中快", "剧情张力", "通用"]
+      "tags": ["元气欢快", "中快", "欢快互动", "通用"]
     },
     "bgm00088": {
       "name": "欢快互动·元气欢快（Leo/need） (bgm00088)",
@@ -863,14 +863,14 @@
     },
     "bgm00090": {
       "name": "Glitter Beach",
-      "category": "剧情张力",
-      "mood": "紧张悬疑",
+      "category": "欢快互动",
+      "mood": "元气欢快",
       "tempo": "中快",
       "unit": "通用",
-      "scenes": ["剧情张力", "紧张悬疑"],
-      "description": "紧张悬疑·中快 | 紧绷压迫的转折冲突配乐，适合误会争执、危机推进与心绪焦灼",
+      "scenes": ["欢快互动", "元气欢快"],
+      "description": "元气欢快·中快 | 阳光海滩般闪亮轻快的配乐，适合出游、海边与明亮日常",
       "bundlePrefix": "sound/scenario/bgm/",
-      "tags": ["紧张悬疑", "中快", "剧情张力", "通用"]
+      "tags": ["元气欢快", "中快", "欢快互动", "通用"]
     },
     "bgm00091": {
       "name": "わがままFairy",
@@ -940,14 +940,14 @@
     },
     "bgm00097": {
       "name": "Birthday Celebrations!",
-      "category": "剧情通用",
-      "mood": "轻松日常",
-      "tempo": "中拍",
+      "category": "欢快互动",
+      "mood": "元气欢快",
+      "tempo": "中快",
       "unit": "通用",
-      "scenes": ["剧情通用", "轻松日常"],
-      "description": "轻松日常·中拍 | 平稳轻快的日常对话配乐，适合课间、客厅、街头闲聊与开场铺垫",
+      "scenes": ["欢快互动", "元气欢快"],
+      "description": "元气欢快·中快 | 生日庆祝般热闹欢快的配乐，适合派对、惊喜与开心互动",
       "bundlePrefix": "sound/scenario/bgm/",
-      "tags": ["轻松日常", "中拍", "剧情通用", "通用"]
+      "tags": ["元气欢快", "中快", "欢快互动", "通用"]
     },
     "bgm00098": {
       "name": "Now or Never",
@@ -1908,14 +1908,14 @@
     },
     "bgm00185": {
       "name": "新春てんてこ舞い音頭",
-      "category": "剧情张力",
-      "mood": "紧张悬疑",
-      "tempo": "中快",
+      "category": "欢快互动",
+      "mood": "元气欢快",
+      "tempo": "快板",
       "unit": "Wonderlands×Showtime",
-      "scenes": ["剧情张力", "紧张悬疑"],
-      "description": "紧张悬疑·中快 | 紧绷压迫的转折冲突配乐，适合误会争执、危机推进与心绪焦灼，常见于 Wonderlands×Showtime 剧情",
+      "scenes": ["欢快互动", "元气欢快"],
+      "description": "元气欢快·快板 | 新春庙会般热闹欢腾的喜剧配乐，适合节日庆典、闹剧与合家欢场面",
       "bundlePrefix": "sound/scenario/bgm/",
-      "tags": ["紧张悬疑", "中快", "剧情张力", "Wonderlands×Showtime"]
+      "tags": ["元气欢快", "快板", "欢快互动", "Wonderlands×Showtime"]
     },
     "bgm00186": {
       "name": "欢快互动·元气欢快（虚拟歌手） (bgm00186)",
@@ -3294,14 +3294,14 @@
     },
     "bgm00312": {
       "name": "All For Meow!",
-      "category": "剧情张力",
-      "mood": "紧张悬疑",
-      "tempo": "中快",
+      "category": "欢快互动",
+      "mood": "元气欢快",
+      "tempo": "快板",
       "unit": "Wonderlands×Showtime",
-      "scenes": ["剧情张力", "紧张悬疑"],
-      "description": "紧张悬疑·中快 | 紧绷压迫的转折冲突配乐，适合误会争执、危机推进与心绪焦灼，常见于 Wonderlands×Showtime 剧情",
+      "scenes": ["欢快互动", "元气欢快"],
+      "description": "元气欢快·快板 | 猫咪主题般俏皮跳跃的配乐，适合卖萌、玩闹与轻喜剧",
       "bundlePrefix": "sound/scenario/bgm/",
-      "tags": ["紧张悬疑", "中快", "剧情张力", "Wonderlands×Showtime"]
+      "tags": ["元气欢快", "快板", "欢快互动", "Wonderlands×Showtime"]
     },
     "bgm00313": {
       "name": "剧情通用·轻松日常 (bgm00313)",

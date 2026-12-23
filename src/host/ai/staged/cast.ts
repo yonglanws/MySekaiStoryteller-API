@@ -40,6 +40,7 @@ import {
   personaSummary,
   resolveFirstModel,
   resolveModel,
+  resolveScenePlaceBackground,
   splitPromptBeats,
   str,
   titleOrDefault,
@@ -59,7 +60,30 @@ import type {
 } from './types'
 
 const EXPLICIT_GROUP_INTENT_RE =
-  /大家|全员|全体|全团|全队|众人|成员们|其他成员|其余成员|队友们|三人|四人|五人|聚会|团建|live|演唱会|文化祭|ln线/i
+  /大家|全员|全体|全团|全队|众人|成员们|其他成员|其余成员|队友们|各位|所有人|全員|みんな|三人|四人|五人|聚会|团建|live|演唱会|文化祭|ln线/i
+
+const EXPLICIT_UNIT_NAME_RE =
+  /leo\s*\/?\s*need|leoneed|more\s*more\s*jump|vivid\s*bad\s*squad|wonderlands|nightcord|25时|25時|(?:^|[^a-z])(?:mmj|vbs|wxs?|l\/n)(?:[^a-z]|$)/i
+
+/** 允许 6~8 人明确点名的群像；Normal 模式仍只同屏 2 人，由调度轮换上场。 */
+const EXPLICIT_OUTFIT_CONTEXT_RE =
+  /练习室|练习服|練習服|校服|制服|私服|便服|演出服|队服|泳装|浴衣|和服|文化祭|女仆|执事|打工|礼服|睡衣/
+
+const MAX_CAST_MEMBERS = 8
+
+function asksForGroupScene(scene: string, mentionedCount = 0): boolean {
+  const cleaned = scene.replace(META_EVENT_STYLE_RE, '')
+  if (EXPLICIT_GROUP_INTENT_RE.test(cleaned)) return true
+  if (!EXPLICIT_UNIT_NAME_RE.test(cleaned) || !inferUnitFromText(cleaned)) return false
+  // 只出现团名且没有把整团 4 人逐一写出来时按群像补全；已逐一写全 4 人则严格按点名角色。
+  return mentionedCount === 0 || mentionedCount < 4
+}
+
+function modelCharacterKey(model: CatalogModel): string {
+  return typeof model.characterId === 'number'
+    ? `char:${model.characterId}`
+    : `name:${(model.name || model.shortName || String(model.id)).toLowerCase()}`
+}
 
 const META_EVENT_STYLE_RE = /活动风格|活动剧情|活动卡面|活动向|20\d\d\s*年活动/g
 
@@ -244,7 +268,7 @@ export function buildCastPrompt(view: CatalogView, options: StagedPromptOptions)
   const mentionedSet = new Set(mentionedModels.map((m) => m.id))
   const sceneUnitHint = inferUnitFromText(options.scene)
   const cleanedSceneForGroup = options.scene.replace(META_EVENT_STYLE_RE, '')
-  const asksForGroup = EXPLICIT_GROUP_INTENT_RE.test(cleanedSceneForGroup)
+  const asksForGroup = asksForGroupScene(options.scene, mentionedModels.length)
   const groupStyle = isGroupPrompt(options.scene, view)
   const richRoster = mainRoster.length <= 6
   const models = mainRoster
@@ -449,21 +473,21 @@ export function buildCastPrompt(view: CatalogView, options: StagedPromptOptions)
         : mentionedModels.length >= 2
           ? `用户已明确点名出场角色（${mentionedLabels}），**这些角色必须全部入选，一个都不能漏**${
               asksForGroup
-                ? `；用户同时要求团体/群像，建议选 **3~5 名角色** 参演（可在 5 人上限内补充 1~2 名同团体角色，但不得挤掉点名角色）。`
+                ? `；用户同时要求团体/群像，建议选 **3~8 名角色** 参演（可在 8 人上限内补充同团体角色，但不得挤掉点名角色）。`
                 : `，且未要求其他成员或群像加入：本次严格只选这 ${mentionedModels.length} 名角色，严禁擅自加入未点名的同组合队友或其他无关角色。`
             }`
           : mentionedModels.length === 1 && !asksForGroup
             ? `用户已明确点名「${mentionedLabels}」：若描述为单人独白则只选这 1 人；若需要对手戏且剧情隐含另一位搭档，最多再配 1 名最相关角色（共 1~2 人），切勿无故拉入未提及的多余队友。`
             : groupStyle
-              ? `本场偏向团体/活动场景：建议选 **3~5 名角色** 参演${
+              ? `本场偏向团体/活动场景：建议选 **3~8 名角色** 参演${
                   sceneUnitHint ? `，优先从「${sceneUnitHint}」组合里选人，不要串到其他团` : ''
                 }，用 scenes 或 stageGroup 安排每幕 1~2 人在场（官方 Normal 模式每次最多 2 人同台，通过 2 人交叠淡出淡入轮换上场）。`
-              : '按场景需要选 **2~5 名角色**（双人对话选 2 人，日常同框为主、内心独白或思索时也允许切单人 Center 留白；团体/活动场景选 3~5 人并按场景或对话轮换保持每次最多 2 人在场；仅明确独白选 1 人），严禁擅自加入未提及的多余角色。'
+              : '按场景需要选 **2~8 名角色**（双人对话选 2 人，日常同框为主、内心独白或思索时也允许切单人 Center 留白；团体/活动场景选 3~8 人并按场景或对话轮换保持每次最多 2 人在场；仅明确独白选 1 人），严禁擅自加入未提及的多余角色。'
 
   return {
     system: [
       '你是 Project SEKAI 风格视觉小说的编剧兼总导演。',
-      '这是五阶段创作的第一轮（Episode Beat Sheet）：选角（1~5人）、设计小事件，并按剧情需要规划 1~3 幕节奏表（scenes；连续同时空对话只写 1 幕即可）。',
+      '这是五阶段创作的第一轮（Episode Beat Sheet）：选角（1~8人）、设计小事件，并按剧情需要规划 1~3 幕节奏表（scenes；连续同时空对话只写 1 幕即可）。',
       '用户原始要求是最高优先级的第一真相源：先逐字逐句读原文，再拆解本场事件、前情背景、知识边界、称呼设定、风格与禁忌；用户明确写出的设定不得改写、合并或降级成泛泛概括。',
       '不要写台词正文，不要写动作编号。只输出一个 JSON 对象。'
     ].join('\n'),
@@ -620,10 +644,9 @@ export function normalizeCastPlan(
         )
       : []
 
-  const cast: StagedCastMember[] = []
-  const seen = new Set<number>()
+  const castByChar = new Map<string, { member: StagedCastMember; model: CatalogModel }>()
   for (const entry of entries) {
-    if (cast.length >= 5) break
+    if (castByChar.size >= MAX_CAST_MEMBERS) break
     const item = typeof entry === 'string' ? { name: entry } : entry
     if (!isRecord(item)) continue
     let model = resolveFirstModel(view, options.personas, [
@@ -636,31 +659,57 @@ export function normalizeCastPlan(
     const outfitHint = str(item.outfit ?? item.costume ?? item.cloth ?? '').trim()
     if (model && outfitHint) {
       model = view.resolveOutfitVariant(model, outfitHint) ?? model
+    } else if (model && EXPLICIT_OUTFIT_CONTEXT_RE.test(options.scene)) {
+      model = view.resolveOutfitVariant(model, options.scene) ?? model
     }
-    if (!model || seen.has(model.id)) continue
-    seen.add(model.id)
-    cast.push(castMemberFor(view, model, item.role))
+    if (!model) continue
+    const key = modelCharacterKey(model)
+    const existing = castByChar.get(key)
+    if (existing) {
+      // 同一角色出现多套服装时只保留一套：优先场景服装匹配的变体，否则保留先出现的模型。
+      const primary =
+        view.primaryModels().find((candidate) => modelCharacterKey(candidate) === key) ?? existing.model
+      const preferred = view.resolveOutfitVariant(primary, options.scene)
+      if (preferred && model.id === preferred.id && existing.model.id !== preferred.id) {
+        castByChar.set(key, { member: castMemberFor(view, model, item.role), model })
+      }
+      continue
+    }
+    castByChar.set(key, { member: castMemberFor(view, model, item.role), model })
   }
+  const cast: StagedCastMember[] = [...castByChar.values()].map((entry) => entry.member)
   if (cast.length === 0) return null
 
   // 用户点名的角色必须真的进 cast。模型偶发会把「瑞希和绘名」写成同组合其他成员，
   // 或把「WS 四人」这类群像请求缩成一个人；这里做确定性兜底：
-  // - 点名 >=1 的角色全部保留；
-  // - 群像请求时在 5 人上限内补充同团/模型选出的其他角色（点名角色绝不被挤掉）；
+  // - 点名角色全部保留（不再按 5 人截断，明确点名的 6~8 人也全部入选）；
+  // - 群像请求时在 8 人上限内补充同团成员（点名角色绝不被挤掉）；
   // - 非群像点名 >=2 时严格只留点名角色。
   const mentionedModels = findMentionedPrimaryModels(options.scene, view.primaryModels())
-  const asksForGroup = EXPLICIT_GROUP_INTENT_RE.test(options.scene.replace(META_EVENT_STYLE_RE, ''))
+  const asksForGroup = asksForGroupScene(options.scene, mentionedModels.length)
   const sceneUnitHint = inferUnitFromText(options.scene)
   const singleLineScene = isSingleLineRequest(options.scene)
+  const findExistingForModel = (model: CatalogModel): StagedCastMember | undefined => {
+    const key = modelCharacterKey(model)
+    return cast.find((member) => {
+      const memberModel = view.modelById(member.modelId)
+      return memberModel ? modelCharacterKey(memberModel) === key : false
+    })
+  }
+  const hasCharacter = (list: StagedCastMember[], model: CatalogModel): boolean => {
+    const key = modelCharacterKey(model)
+    return list.some((member) => {
+      const memberModel = view.modelById(member.modelId)
+      return memberModel ? modelCharacterKey(memberModel) === key : false
+    })
+  }
   if (singleLineScene && mentionedModels.length >= 1) {
     const model = mentionedModels[0]
-    const existing = cast.find((member) => member.modelId === model.id)
-    cast.splice(0, cast.length, existing ?? castMemberFor(view, model, ''))
+    cast.splice(0, cast.length, findExistingForModel(model) ?? castMemberFor(view, model, ''))
   } else if (mentionedModels.length >= 1) {
-    const required = mentionedModels.slice(0, 5)
-    const byId = new Map(cast.map((member) => [member.modelId, member]))
+    const required = mentionedModels.slice(0, MAX_CAST_MEMBERS)
     const requiredMembers = required.map(
-      (model) => byId.get(model.id) ?? castMemberFor(view, model, '')
+      (model) => findExistingForModel(model) ?? castMemberFor(view, model, '')
     )
     if (asksForGroup) {
       const extras = cast.filter(
@@ -670,42 +719,41 @@ export function normalizeCastPlan(
             normalizeUnit(view.modelById(member.modelId)?.unit) === sceneUnitHint)
       )
       const merged = [...requiredMembers, ...extras]
-      if (sceneUnitHint && merged.length < 4) {
+      if (sceneUnitHint) {
         const unitModels = view
           .primaryModels()
           .filter(
-            (model) =>
-              !model.isSubCharacter &&
-              normalizeUnit(model.unit) === sceneUnitHint &&
-              !merged.some((member) => member.modelId === model.id)
+            (model) => !model.isSubCharacter && normalizeUnit(model.unit) === sceneUnitHint
           )
         for (const model of unitModels) {
-          if (merged.length >= 4) break
-          merged.push(castMemberFor(view, model, ''))
+          if (merged.length >= MAX_CAST_MEMBERS) break
+          if (hasCharacter(merged, model)) continue
+          merged.push(findExistingForModel(model) ?? castMemberFor(view, model, ''))
         }
       }
-      cast.splice(0, cast.length, ...merged.slice(0, 5))
+      cast.splice(0, cast.length, ...merged.slice(0, MAX_CAST_MEMBERS))
     } else if (mentionedModels.length >= 2) {
       cast.splice(0, cast.length, ...requiredMembers)
-    } else if (!cast.some((member) => member.modelId === requiredMembers[0].modelId)) {
+    } else if (!findExistingForModel(mentionedModels[0])) {
       cast.unshift(requiredMembers[0])
     }
   } else if (asksForGroup && sceneUnitHint) {
-    // 用户只写了「Ln线 / 25时团建」这类组合名，没逐一点名：模型若串到别的团，按组合名纠回。
+    // 用户只写了「Ln线 / 25时团建」这类组合名，没逐一点名：按组合名补齐整团成员。
     const unitModels = view
       .primaryModels()
       .filter((model) => !model.isSubCharacter && normalizeUnit(model.unit) === sceneUnitHint)
     if (unitModels.length >= 2) {
-      const byId = new Map(cast.map((member) => [member.modelId, member]))
-      const inUnit = cast.filter(
-        (member) => normalizeUnit(view.modelById(member.modelId)?.unit) === sceneUnitHint
+      cast.splice(
+        0,
+        cast.length,
+        ...unitModels
+          .slice(0, MAX_CAST_MEMBERS)
+          .map((model) => findExistingForModel(model) ?? castMemberFor(view, model, ''))
       )
-      if (inUnit.length === 0) {
-        cast.splice(0, cast.length, ...unitModels.slice(0, 4).map((m) => byId.get(m.id) ?? castMemberFor(view, m, '')))
-      }
     }
+  } else if (cast.length > MAX_CAST_MEMBERS) {
+    cast.splice(MAX_CAST_MEMBERS)
   }
-
   const outline = Array.isArray(doc.outline)
     ? doc.outline
         .map((item) => oneLine(item, 200))
@@ -756,19 +804,25 @@ export function normalizeCastPlan(
     const sceneTelop = oneLine(item.telop, 40)
     const sceneSummary = oneLine(item.summary ?? item.description, 160) || outline[index] || ''
     const rawAmbient = normalizeAmbient(item.ambient ?? item.timeOfDay)
+    const castNameHint = cast.map((c) => c.name).join(' ')
     const sceneBgHint = [
       scenePlaceInfo,
       sceneTelop,
       ambientTimeHint(rawAmbient),
-      sceneSummary,
-      planBgHint
+      castNameHint,
+      sceneSummary
     ]
       .filter(Boolean)
       .join(' ')
+    const placeBackground =
+      !isFlashback && !isSekai
+        ? resolveScenePlaceBackground(view, scenePlaceInfo, sceneTelop, sceneBgHint)
+        : ''
     const sceneBackground =
       backgroundLock && !isFlashback && !isSekai
         ? backgroundLock
-        : normalizeBackground(view, item.background ?? item.image ?? defaultBg, sceneBgHint)
+        : placeBackground ||
+          normalizeBackground(view, item.background ?? item.image ?? defaultBg, sceneBgHint)
     const sceneBgDetail = view.canonicalImageEntry(sceneBackground)
     scenes.push({
       id: str(item.id).trim() || `s${index + 1}`,
@@ -1102,14 +1156,14 @@ export function fallbackCastPlan(view: CatalogView, options: StagedPromptOptions
   const mentionedModels = singleLine
     ? mentioned.slice(0, 1)
     : mentioned.length >= 2
-      ? mentioned.slice(0, 5)
-      : mentioned.length === 1 && EXPLICIT_GROUP_INTENT_RE.test(options.scene)
+      ? mentioned.slice(0, MAX_CAST_MEMBERS)
+      : mentioned.length === 1 && asksForGroupScene(options.scene, mentioned.length)
         ? (() => {
             const unitModels = pool.filter(
               (model) =>
                 model.id !== mentioned[0].id && normalizeUnit(model.unit) === fallbackUnitHint
             )
-            return [mentioned[0], ...unitModels].slice(0, 4)
+            return [mentioned[0], ...unitModels].slice(0, MAX_CAST_MEMBERS)
           })()
         : pool.slice(0, Math.min(2, pool.length))
   const models = mentionedModels.length > 0 ? mentionedModels : pool.slice(0, Math.min(2, pool.length))

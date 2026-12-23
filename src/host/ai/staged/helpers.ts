@@ -341,6 +341,30 @@ export function matchBackground(
   return entry.file
 }
 
+const GENERIC_SCENE_PLACE_RE =
+  /^(?:房间|卧室|客厅|厨房|走廊|楼道|教室|空教室|舞台|后台|街道|公园|神社|学校|校园|学园|高中|高校|医院|病房|家里|家中|室内|室外|外面|路边|长椅|门口|校门|大厅|休息室|店内|咖啡厅|餐厅|神山高校|神山高中|宫益坂女子学园|宮益坂女子学園|宫益坂女子高校|宫益坂|宫女)$/
+
+/**
+ * 场景地点牌/字幕里的具体地点优先于模型随手填的背景：
+ * 「MORE MORE HOUSE 练习室」「日野森家」「东云家 客厅」「奇幻舞台」等应直接落到目录里的对应背景，
+ * 避免同一场戏两幕都被写成 MORE MORE HOUSE 或医院。
+ */
+export function resolveScenePlaceBackground(
+  view: CatalogView,
+  placeInfo: unknown,
+  telop: unknown,
+  contextHint = ''
+): string {
+  for (const candidate of [str(placeInfo).trim(), str(telop).trim()]) {
+    if (!candidate) continue
+    const compact = candidate.replace(/[·・\s]/g, '')
+    if (!compact || GENERIC_SCENE_PLACE_RE.test(compact)) continue
+    const entry = view.canonicalImageEntry(candidate, contextHint)
+    if (entry && !isSolidOrCurtainBackground(entry)) return entry.file
+  }
+  return ''
+}
+
 export function normalizeBackground(view: CatalogView, value: unknown, contextHint = ''): string {
   const raw = str(value).trim()
   const allowSolidCurtain = isExplicitDarkVoidContext(`${raw} ${contextHint}`)

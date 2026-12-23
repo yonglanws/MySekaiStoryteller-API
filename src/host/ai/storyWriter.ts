@@ -292,6 +292,11 @@ interface RevisionPatch {
     emotion?: string
   }>
   background?: string
+  backgroundTarget?: string
+  backgroundChanges: Array<{
+    target?: string
+    background: string
+  }>
 }
 
 export class StoryGenerationError extends Error {
@@ -369,11 +374,154 @@ export function normalizeRevisionPatch(raw: unknown, talkCount: number): Revisio
   }
   const background =
     typeof doc.background === 'string' && doc.background.trim() ? doc.background.trim() : undefined
+  const backgroundTarget =
+    typeof doc.backgroundTarget === 'string' && doc.backgroundTarget.trim()
+      ? doc.backgroundTarget.trim()
+      : typeof doc.backgroundScene === 'string' && doc.backgroundScene.trim()
+        ? doc.backgroundScene.trim()
+        : undefined
+  const backgroundChanges: RevisionPatch['backgroundChanges'] = []
+  if (Array.isArray(doc.backgroundChanges)) {
+    for (const item of doc.backgroundChanges.slice(0, 12)) {
+      if (!isPlainRecord(item)) continue
+      const bg = typeof item.background === 'string' ? item.background.trim() : ''
+      if (!bg) continue
+      const target =
+        typeof item.target === 'string' && item.target.trim()
+          ? item.target.trim()
+          : typeof item.scene === 'string' && item.scene.trim()
+            ? item.scene.trim()
+            : typeof item.place === 'string' && item.place.trim()
+              ? item.place.trim()
+              : undefined
+      backgroundChanges.push({ ...(target ? { target } : {}), background: bg })
+    }
+  }
   const summary = typeof doc.summary === 'string' ? doc.summary.trim().slice(0, 200) : ''
-  if (replacements.length === 0 && deletions.length === 0 && insertions.length === 0 && !background) {
+  if (
+    replacements.length === 0 &&
+    deletions.length === 0 &&
+    insertions.length === 0 &&
+    !background &&
+    backgroundChanges.length === 0
+  ) {
     return null
   }
-  return { summary, replacements, deletions, insertions, ...(background ? { background } : {}) }
+  return {
+    summary,
+    replacements,
+    deletions,
+    insertions,
+    backgroundChanges,
+    ...(background ? { background } : {}),
+    ...(backgroundTarget ? { backgroundTarget } : {})
+  }
+}
+
+interface BackgroundRevisionInstruction {
+  target?: string
+  background?: string
+}
+
+/** 从「日野森家改成雫房间的背景」「把 X 的背景换成 Y」里解析目标场景与目标背景。 */
+function parseBackgroundRevisionInstruction(instruction: string): BackgroundRevisionInstruction {
+  const text = instruction.trim()
+  const cleanTarget = (value: string): string =>
+    value
+      .replace(/^(?:把|将)/, '')
+      .replace(/的?背景$/, '')
+      .replace(/^[「『"']|[」』"']$/g, '')
+      .trim()
+  const cleanBackground = (value: string): string =>
+    value
+      .replace(/的?背景$/, '')
+      .replace(/^[「『"']|[」』"']$/g, '')
+      .trim()
+  const patterns = [
+    /(?:把|将)?\s*([^，。；,;]{1,24}?)\s*的?\s*背景\s*(?:改成|换成|改为|换为|替换为|变为)\s*([^，。；,;]{1,24}?)\s*$/,
+    /(?:把|将)?\s*([^，。；,;]{1,24}?)\s*(?:改成|换成|改为|换为|替换为|变为)\s*([^，。；,;]{1,24}?)\s*$/
+  ]
+  for (const pattern of patterns) {
+    const match = pattern.exec(text)
+    if (!match) continue
+    let target = cleanTarget(match[1] ?? '')
+    const background = cleanBackground(match[2] ?? '')
+    if (/^(?:背景|场景|画面)$/.test(target)) target = ''
+    if (background) return { ...(target ? { target } : {}), background }
+  }
+  return {}
+}
+
+interface StoryBackgroundSegment {
+  index: number
+  startIndex: number
+  bgSnippetIndex: number
+  imageId?: number
+  placeText: string
+  telop: string
+  talkText: string
+  backgroundName: string
+  backgroundFile: string
+}
+
+/** 把扁平 snippets 切成按 ChangeBackgroundImage 划分的场景段，供 revise 精确替换某一幕的背景。 */
+function collectStoryBackgroundSegments(story: StoryData, view: CatalogView): StoryBackgroundSegment[] {
+  const imageById = new Map<number, string>()
+  for (const image of story.images ?? []) {
+    if (typeof image.id === 'number' && typeof image.image === 'string') {
+      imageById.set(image.id, image.image)
+    }
+  }
+  const segments: StoryBackgroundSegment[] = []
+  let current: StoryBackgroundSegment | null = null
+  const createSegment = (
+    startIndex: number,
+    bgSnippetIndex: number,
+    imageId?: number
+  ): StoryBackgroundSegment => {
+    const file = imageId !== undefined ? imageById.get(imageId) ?? '' : ''
+    const entry = file ? view.canonicalImageEntry(file) : null
+    const segment: StoryBackgroundSegment = {
+      index: segments.length + 1,
+      startIndex,
+      bgSnippetIndex,
+      ...(imageId !== undefined ? { imageId } : {}),
+      placeText: '',
+      telop: '',
+      talkText: '',
+      backgroundName: entry?.name || file,
+      backgroundFile: file
+    }
+    segments.push(segment)
+    return segment
+  }
+  for (let i = 0; i < story.snippets.length; i++) {
+    const snippet = story.snippets[i] as Record<string, unknown>
+    if (snippet.type === 'ChangeBackgroundImage') {
+      const data = (snippet.data ?? {}) as Record<string, unknown>
+      const imageId = typeof data.imageId === 'number' ? data.imageId : undefined
+      current = createSegment(i, i, imageId)
+      continue
+    }
+    if (!current) {
+      // 首个 ChangeBackgroundImage 之前的 BGM / 布局 / 黑场不算场景。
+      if (!['PlaceInfo', 'Telop', 'Talk'].includes(String(snippet.type ?? ''))) continue
+      current = createSegment(i, -1)
+    }
+    const active: StoryBackgroundSegment = current
+    if (snippet.type === 'PlaceInfo') {
+      const data = (snippet.data ?? {}) as Record<string, unknown>
+      if (typeof data.text === 'string' && data.text.trim()) active.placeText = data.text.trim()
+    } else if (snippet.type === 'Telop') {
+      const data = (snippet.data ?? {}) as Record<string, unknown>
+      const text = typeof data.text === 'string' ? data.text : typeof data.content === 'string' ? data.content : ''
+      if (text.trim()) active.telop = text.trim()
+    } else if (snippet.type === 'Talk') {
+      const data = (snippet.data ?? {}) as Record<string, unknown>
+      if (typeof data.content === 'string') active.talkText += `${data.content} `
+    }
+  }
+  return segments
 }
 
 const REPAIR_HINT = `上一次输出无法使用：{error}
@@ -861,6 +1009,15 @@ export class StoryWriter {
       .imagePromptChoices(24, instruction)
       .map((detail) => formatImagePromptLine(detail))
       .join('\n')
+    const sceneSegments = collectStoryBackgroundSegments(story, view)
+    const sceneLines = sceneSegments
+      .map((segment) => {
+        const place = segment.placeText || segment.telop || '未标注'
+        const bg = segment.backgroundName || segment.backgroundFile || '未知'
+        const bgId = segment.backgroundFile ? `（${segment.backgroundFile.replace(/^cloud\//, '')}）` : ''
+        return `- 场景${segment.index}：地点「${place}」｜当前背景「${bg}」${bgId}`
+      })
+      .join('\n')
     const examplePatch = {
       summary: '一句话说明改了什么',
       replacements: [{ index: 0, content: '改写后的台词（可带 speaker / emotion）' }],
@@ -873,7 +1030,7 @@ export class StoryWriter {
           emotion: '平静'
         }
       ],
-      background: ''
+      backgroundChanges: [{ target: '要换背景的场景地点或场景编号', background: '可用背景名或 id' }]
     }
     const system = [
       '你是 Project SEKAI 官方剧情剧本的精修编辑（script-revise）。',
@@ -895,14 +1052,17 @@ ${castBlockText}
 ## 自动质检发现的问题（若用户要求润色/去 AI 味，优先修复这些）
 ${lintMessages.length > 0 ? lintMessages.map((message) => `- ${message}`).join('\n') : '- （无）'}
 
+## 当前场景与背景（编号从 1 开始）
+${sceneLines || '- （未识别到场景背景）'}
+
 ## 修改规则
-- 只输出 JSON：{"summary": "...", "replacements": [{"index": 0, "speaker": "可选", "content": "新台词", "emotion": "可选"}], "deletions": [2], "insertions": [{"after": 0, "speaker": "角色名", "content": "新增台词", "emotion": "可选"}], "background": "可选"}。
+- 只输出 JSON：{"summary": "...", "replacements": [{"index": 0, "speaker": "可选", "content": "新台词", "emotion": "可选"}], "deletions": [2], "insertions": [{"after": 0, "speaker": "角色名", "content": "新增台词", "emotion": "可选"}], "backgroundChanges": [{"target": "场景地点或场景编号", "background": "可用背景名或 id"}]}。
 - index 是上面台词稿的编号；replacements 只替换需要改的句子，不要整场重写；deletions 删除句子；insertions 在 after 句之后插入（after=-1 表示最前面）。
 - 用户明确要求保留/指定的台词、称呼、情节点必须保留；用户要求润色/去 AI 味时，保持原意与角色口吻，去掉 AI 大词、说教总结、端水劝和、过度省略号，不要把所有角色改成同一种语气。
 - 默认不要新增未在「当前出场角色」里的说话人；但如果用户明确要求加入/新增角色或让某角色出场，可以直接在 insertions/replacements 的 speaker 写该角色名（可带组合或服装前缀，如「25时KAITO」），宿主会解析角色模型并自动安排入场/退场。
 - insertions/replacements 的 speaker 优先使用当前在场角色；新增角色无需自行编写入场或退场调度。
 - 台词只写说出口的话，不写动作/心理括号；每行 <=30 字宽、最多 3 行；不要为凑时长注水。
-- 若用户要求更换场景背景，填写 background 为下方可用背景名或 id；否则留空。
+- 若用户要求更换场景背景，**只改用户点名的场景**：在 backgroundChanges 里填写 target（场景地点名或场景编号，如「日野森家」或「场景3」）与 background（下方可用背景名或 id），可填多条；不要把其他场景一起改掉。只有用户明确要求整场都换背景时才列全部场景。用户没要求换背景时不要填 backgroundChanges。
 - 不要输出 ttsText（宿主会重新翻译被修改的句子）。
 
 ## 可用背景（仅当用户要求换场景时使用）
@@ -1306,15 +1466,120 @@ ${JSON.stringify(examplePatch, null, 2)}
     }
     patched.snippets = newSnippets
 
+    const backgroundChanges = [...patch.backgroundChanges]
     if (patch.background) {
-      const entry = view.canonicalImageEntry(patch.background, instruction)
-      if (entry) {
-        if (patched.images.length > 0) patched.images[0].image = entry.file
-        else patched.images.push({ id: 1, image: entry.file })
-        warnings.push(`背景已切换为「${entry.name || entry.file}」`)
-        appliedChanges += 1
-      } else {
-        warnings.push(`未识别的背景「${patch.background}」，已忽略`)
+      const parsed = parseBackgroundRevisionInstruction(instruction)
+      const target = patch.backgroundTarget || parsed.target
+      const background = parsed.background || patch.background
+      backgroundChanges.push({ ...(target ? { target } : {}), background })
+    }
+    if (backgroundChanges.length > 0) {
+      const segments = collectStoryBackgroundSegments(patched, view)
+      const pendingInsertions: Array<{ index: number; imageId: number }> = []
+      for (const change of backgroundChanges) {
+        const entry = view.canonicalImageEntry(change.background, instruction)
+        if (!entry) {
+          warnings.push(`未识别的背景「${change.background}」，已忽略`)
+          continue
+        }
+        const target = change.target?.trim() ?? ''
+        let matched = segments
+        if (target) {
+          const sceneNumber = /^(?:场景|scene|s)?\s*(\d+)$/i.exec(target)
+          if (sceneNumber) {
+            const index = Number(sceneNumber[1])
+            matched = segments.filter((segment) => segment.index === index)
+          } else {
+            const norm = target.replace(/[「」『』"'\s]/g, '')
+            const textMatches = (text: string): boolean => {
+              const compact = text.replace(/\s+/g, '')
+              return (
+                compact.length >= 2 &&
+                (compact.includes(norm) || norm.includes(compact))
+              )
+            }
+            const placeMatches = segments.filter(
+              (segment) =>
+                textMatches(segment.placeText) || textMatches(segment.telop)
+            )
+            matched =
+              placeMatches.length > 0
+                ? placeMatches
+                : segments.filter(
+                    (segment) =>
+                      textMatches(segment.backgroundName) ||
+                      textMatches(segment.backgroundFile)
+                  )
+          }
+        }
+        if (matched.length === 0) {
+          warnings.push(`未找到要修改背景的场景「${target}」，已忽略`)
+          continue
+        }
+        const matchedSet = new Set(matched)
+        const oldImageIds = [
+          ...new Set(
+            matched
+              .map((segment) => segment.imageId)
+              .filter((imageId): imageId is number => typeof imageId === 'number')
+          )
+        ]
+        const assignNewImageId = (): number => {
+          const existing = patched.images.find((image) => image.image === entry.file)?.id
+          if (typeof existing === 'number') return existing
+          const created =
+            patched.images.reduce(
+              (max, image) => Math.max(max, typeof image.id === 'number' ? image.id : 0),
+              0
+            ) + 1
+          patched.images.push({ id: created, image: entry.file })
+          return created
+        }
+        const replaceWholeImage = oldImageIds.filter((oldImageId) => {
+          const usedBy = segments.filter((segment) => segment.imageId === oldImageId)
+          return usedBy.length > 0 && usedBy.every((segment) => matchedSet.has(segment))
+        })
+        for (const oldImageId of replaceWholeImage) {
+          const image = patched.images.find((item) => item.id === oldImageId)
+          if (image && image.image !== entry.file) {
+            image.image = entry.file
+            appliedChanges += 1
+          }
+          warnings.push(`场景背景已切换为「${entry.name || entry.file}」`)
+        }
+        const needsNewImageId = matched.filter(
+          (segment) =>
+            typeof segment.imageId !== 'number' ||
+            !replaceWholeImage.includes(segment.imageId)
+        )
+        if (needsNewImageId.length > 0) {
+          const imageId = assignNewImageId()
+          for (const segment of needsNewImageId) {
+            if (segment.bgSnippetIndex >= 0) {
+              const snippet = patched.snippets[segment.bgSnippetIndex] as
+                | { type?: string; data?: Record<string, unknown> }
+                | undefined
+              if (snippet?.type === 'ChangeBackgroundImage' && snippet.data) {
+                snippet.data.imageId = imageId
+                appliedChanges += 1
+                warnings.push(`场景${segment.index}背景已切换为「${entry.name || entry.file}」`)
+              }
+            } else {
+              pendingInsertions.push({ index: segment.startIndex, imageId })
+              appliedChanges += 1
+              warnings.push(`场景${segment.index}背景已切换为「${entry.name || entry.file}」`)
+            }
+          }
+        }
+      }
+      for (const insertion of pendingInsertions.sort((a, b) => b.index - a.index)) {
+        patched.snippets.splice(insertion.index, 0, {
+          type: 'ChangeBackgroundImage',
+          wait: true,
+          progressBehavior: 'WaitFinished',
+          delay: 0,
+          data: { imageId: insertion.imageId }
+        } as StoryData['snippets'][number])
       }
     }
     if (appliedChanges === 0) {
