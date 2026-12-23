@@ -23,7 +23,8 @@ import {
   buildChatPrompt,
   buildStoryPrompt,
   CatalogView,
-  formatImagePromptLine
+  formatImagePromptLine,
+  isBackViewModel
 } from './prompt'
 import {
   applyDialoguePolish,
@@ -297,6 +298,11 @@ interface RevisionPatch {
     target?: string
     background: string
   }>
+  /** 把某个在场角色整体切换为同一角色的另一套 Live2D 造型/世界线服装。 */
+  castChanges: Array<{
+    from: string
+    to: string
+  }>
 }
 
 export class StoryGenerationError extends Error {
@@ -397,13 +403,49 @@ export function normalizeRevisionPatch(raw: unknown, talkCount: number): Revisio
       backgroundChanges.push({ ...(target ? { target } : {}), background: bg })
     }
   }
+  const castChanges: RevisionPatch['castChanges'] = []
+  const rawCastChanges = Array.isArray(doc.castChanges)
+    ? doc.castChanges
+    : Array.isArray(doc.speakerChanges)
+      ? doc.speakerChanges
+      : Array.isArray(doc.castReplacements)
+        ? doc.castReplacements
+        : []
+  for (const item of rawCastChanges.slice(0, 12)) {
+    if (!isPlainRecord(item)) continue
+    const from =
+      typeof item.from === 'string'
+        ? item.from.trim()
+        : typeof item.fromSpeaker === 'string'
+          ? item.fromSpeaker.trim()
+          : typeof item.source === 'string'
+            ? item.source.trim()
+            : ''
+    const to =
+      typeof item.to === 'string'
+        ? item.to.trim()
+        : typeof item.toSpeaker === 'string'
+          ? item.toSpeaker.trim()
+          : typeof item.target === 'string'
+            ? item.target.trim()
+            : typeof item.modelId === 'string'
+              ? item.modelId.trim()
+              : typeof item.modelId === 'number'
+                ? String(item.modelId)
+                : ''
+    if (!from || !to) continue
+    if (!castChanges.some((change) => change.from === from && change.to === to)) {
+      castChanges.push({ from, to })
+    }
+  }
   const summary = typeof doc.summary === 'string' ? doc.summary.trim().slice(0, 200) : ''
   if (
     replacements.length === 0 &&
     deletions.length === 0 &&
     insertions.length === 0 &&
     !background &&
-    backgroundChanges.length === 0
+    backgroundChanges.length === 0 &&
+    castChanges.length === 0
   ) {
     return null
   }
@@ -413,6 +455,7 @@ export function normalizeRevisionPatch(raw: unknown, talkCount: number): Revisio
     deletions,
     insertions,
     backgroundChanges,
+    castChanges,
     ...(background ? { background } : {}),
     ...(backgroundTarget ? { backgroundTarget } : {})
   }
@@ -450,6 +493,63 @@ function parseBackgroundRevisionInstruction(instruction: string): BackgroundRevi
     if (background) return { ...(target ? { target } : {}), background }
   }
   return {}
+}
+
+const EXPLICIT_VARIANT_DESCRIPTOR_RE =
+  /25时|25時|无人世界|night|教室世界|乐队|band|舞台世界|偶像|idol|街头世界|street|乐园世界|wonder|校服|制服|私服|便服|常服|演出服|队服|运动服|练习服|泳装|浴衣|和服|文化祭|女仆|执事|打工|礼服|睡衣|愚人节|联动|新立绘/i
+
+function hasExplicitVariantDescriptor(text: string): boolean {
+  return EXPLICIT_VARIANT_DESCRIPTOR_RE.test(text)
+}
+
+function findCastMemberForText(
+  castMembers: StagedCastMember[],
+  text: string
+): StagedCastMember | null {
+  const clean = text.trim()
+  if (!clean) return null
+  const direct = castMembers.find(
+    (member) =>
+      member.name === clean ||
+      member.fullName === clean ||
+      String(member.modelId) === clean
+  )
+  if (direct) return direct
+  return (
+    castMembers.find(
+      (member) =>
+        (member.name.length >= 2 && (clean.includes(member.name) || member.name.includes(clean))) ||
+        (member.fullName.length >= 2 &&
+          (clean.includes(member.fullName) || member.fullName.includes(clean)))
+    ) ?? null
+  )
+}
+
+/** 从「把初音未来换成25时初音未来」「初音未来→无人世界初音未来」里解析角色造型切换。 */
+function parseCastSwapInstruction(instruction: string): Array<{ from: string; to: string }> {
+  const out: Array<{ from: string; to: string }> = []
+  const clauses = instruction
+    .split(/[，。；;,]/)
+    .map((clause) => clause.trim())
+    .filter(Boolean)
+  const patterns = [
+    /(?:把|将)?\s*([^，。；,;]{1,20}?)\s*(?:换成|换为|改成|改为|变成|变为|替换成|替换为|替换|→|->)\s*([^，。；,;]{1,24}?)(?:\s*(?:的)?(?:模型|立绘|live2d|造型|服装|版本))?\s*$/i,
+    /(?:把|将)?\s*([^，。；,;]{1,20}?)\s*(?:的)?(?:模型|立绘|live2d|造型|服装)?\s*(?:换成|换为|改成|改为|变成|变为|替换成|替换为|替换|→|->)\s*([^，。；,;]{1,24}?)\s*$/i
+  ]
+  for (const clause of clauses) {
+    for (const pattern of patterns) {
+      const match = pattern.exec(clause)
+      if (!match) continue
+      const from = (match[1] ?? '').replace(/^(?:把|将)/, '').trim()
+      const to = (match[2] ?? '').replace(/的?背景$/, '').trim()
+      if (!from || !to) continue
+      if (!out.some((item) => item.from === from && item.to === to)) {
+        out.push({ from, to })
+      }
+      break
+    }
+  }
+  return out
 }
 
 interface StoryBackgroundSegment {
@@ -965,6 +1065,28 @@ export class StoryWriter {
       }
     })
     const castNames = castMembers.map((member) => member.name)
+    const instructionCastChanges: Array<{ from: string; to: string }> = []
+    for (const candidate of parseCastSwapInstruction(instruction)) {
+      const fromMember = findCastMemberForText(castMembers, candidate.from)
+      if (!fromMember) continue
+      const targetModel = resolveModel(view, personas, candidate.to)
+      if (!targetModel || targetModel.id === fromMember.modelId) continue
+      const fromModel = view.modelById(fromMember.modelId)
+      const sameCharacter =
+        (typeof fromModel?.characterId === 'number' &&
+          typeof targetModel.characterId === 'number' &&
+          fromModel.characterId === targetModel.characterId) ||
+        fromMember.fullName === targetModel.name ||
+        fromMember.name === view.shortName(targetModel)
+      if (!sameCharacter) continue
+      if (
+        !instructionCastChanges.some(
+          (change) => change.from === fromMember.name && change.to === String(targetModel.id)
+        )
+      ) {
+        instructionCastChanges.push({ from: fromMember.name, to: String(targetModel.id) })
+      }
+    }
     const instructionAddressRules = extractPromptStructure(instruction).addressRules
     const pairwiseAddress = mergePairwiseAddresses(
       personas,
@@ -1003,7 +1125,28 @@ export class StoryWriter {
       )
       .join('\n')
     const castBlockText = castMembers
-      .map((member) => `- ${member.name}（modelId=${member.modelId}）`)
+      .map((member) => {
+        const model = view.modelById(member.modelId)
+        const outfit = model?.outfitLabel || model?.outfitCategory || '默认造型'
+        const variants = model
+          ? view
+              .outfitsFor(model)
+              .filter((variant) => !isBackViewModel(variant))
+              .slice(0, 12)
+          : []
+        const variantText =
+          variants.length > 1
+            ? `｜可选造型：${variants
+                .map(
+                  (variant) =>
+                    `${variant.outfitLabel || variant.outfitCategory || variant.cloudId}=${variant.id}`
+                )
+                .join('、')}`
+            : ''
+        const fullNameText =
+          member.fullName && member.fullName !== member.name ? `，全名${member.fullName}` : ''
+        return `- ${member.name}（${fullNameText ? fullNameText.slice(1) + '，' : ''}modelId=${member.modelId}，当前造型：${outfit}）${variantText}`
+      })
       .join('\n')
     const backgroundChoices = view
       .imagePromptChoices(24, instruction)
@@ -1030,7 +1173,8 @@ export class StoryWriter {
           emotion: '平静'
         }
       ],
-      backgroundChanges: [{ target: '要换背景的场景地点或场景编号', background: '可用背景名或 id' }]
+      backgroundChanges: [{ target: '要换背景的场景地点或场景编号', background: '可用背景名或 id' }],
+      castChanges: [{ from: '当前在场角色名', to: '目标造型名或 modelId（仅当用户要求换造型时）' }]
     }
     const system = [
       '你是 Project SEKAI 官方剧情剧本的精修编辑（script-revise）。',
@@ -1056,13 +1200,14 @@ ${lintMessages.length > 0 ? lintMessages.map((message) => `- ${message}`).join('
 ${sceneLines || '- （未识别到场景背景）'}
 
 ## 修改规则
-- 只输出 JSON：{"summary": "...", "replacements": [{"index": 0, "speaker": "可选", "content": "新台词", "emotion": "可选"}], "deletions": [2], "insertions": [{"after": 0, "speaker": "角色名", "content": "新增台词", "emotion": "可选"}], "backgroundChanges": [{"target": "场景地点或场景编号", "background": "可用背景名或 id"}]}。
+- 只输出 JSON：{"summary": "...", "replacements": [{"index": 0, "speaker": "可选", "content": "新台词", "emotion": "可选"}], "deletions": [2], "insertions": [{"after": 0, "speaker": "角色名", "content": "新增台词", "emotion": "可选"}], "backgroundChanges": [{"target": "场景地点或场景编号", "background": "可用背景名或 id"}], "castChanges": [{"from": "当前在场角色名", "to": "目标造型名或 modelId"}]}。
 - index 是上面台词稿的编号；replacements 只替换需要改的句子，不要整场重写；deletions 删除句子；insertions 在 after 句之后插入（after=-1 表示最前面）。
 - 用户明确要求保留/指定的台词、称呼、情节点必须保留；用户要求润色/去 AI 味时，保持原意与角色口吻，去掉 AI 大词、说教总结、端水劝和、过度省略号，不要把所有角色改成同一种语气。
 - 默认不要新增未在「当前出场角色」里的说话人；但如果用户明确要求加入/新增角色或让某角色出场，可以直接在 insertions/replacements 的 speaker 写该角色名（可带组合或服装前缀，如「25时KAITO」），宿主会解析角色模型并自动安排入场/退场。
 - insertions/replacements 的 speaker 优先使用当前在场角色；新增角色无需自行编写入场或退场调度。
 - 台词只写说出口的话，不写动作/心理括号；每行 <=30 字宽、最多 3 行；不要为凑时长注水。
 - 若用户要求更换场景背景，**只改用户点名的场景**：在 backgroundChanges 里填写 target（场景地点名或场景编号，如「日野森家」或「场景3」）与 background（下方可用背景名或 id），可填多条；不要把其他场景一起改掉。只有用户明确要求整场都换背景时才列全部场景。用户没要求换背景时不要填 backgroundChanges。
+- 若用户要求把某角色换成同一角色的另一套服装/世界线造型（如「初音未来换成25时初音未来」「初音未来换成无人世界初音未来」），在 castChanges 里填写 from（当前在场角色名或简称）与 to（目标造型标签或 modelId，可用上面角色行里的「可选造型」）；宿主会把该角色所有台词、入场和动作的 Live2D 模型整体替换，不需要逐句改 speaker，也不要重写台词。用户没要求换造型时不要填 castChanges。
 - 不要输出 ttsText（宿主会重新翻译被修改的句子）。
 
 ## 可用背景（仅当用户要求换场景时使用）
@@ -1096,7 +1241,7 @@ ${JSON.stringify(examplePatch, null, 2)}
         messages.push({
           role: 'user',
           content:
-            '上一次输出没有可应用的修改（或 JSON 无法解析）。请只输出合法 JSON patch，至少包含一处 replacements/deletions/insertions 或 background。'
+            '上一次输出没有可应用的修改（或 JSON 无法解析）。请只输出合法 JSON patch，至少包含一处 replacements/deletions/insertions/backgroundChanges/castChanges。'
         })
       }
       const result = await this.llm.chat(messages, {
@@ -1115,8 +1260,23 @@ ${JSON.stringify(examplePatch, null, 2)}
         patch = null
       }
     }
+    if (!patch && lastResult && instructionCastChanges.length > 0) {
+      patch = {
+        summary: '切换角色造型',
+        replacements: [],
+        deletions: [],
+        insertions: [],
+        backgroundChanges: [],
+        castChanges: instructionCastChanges
+      }
+    }
     if (!patch || !lastResult) {
       throw new StoryGenerationError('AI 没有返回可应用的剧本修改', [], raw || null)
+    }
+    for (const change of instructionCastChanges) {
+      if (!patch.castChanges.some((item) => item.from === change.from && item.to === change.to)) {
+        patch.castChanges.push(change)
+      }
     }
 
     const patched = JSON.parse(JSON.stringify(story)) as StoryData
@@ -1143,45 +1303,56 @@ ${JSON.stringify(examplePatch, null, 2)}
           String(member.modelId) === clean
       )
       if (direct) return direct
-      const fuzzy = castMembers.find(
-        (member) =>
-          (member.name.length >= 2 && (clean.includes(member.name) || member.name.includes(clean))) ||
-          (member.fullName.length >= 2 &&
-            (clean.includes(member.fullName) || member.fullName.includes(clean)))
-      )
-      if (fuzzy) return fuzzy
-      // 用户要求新增角色：按目录解析，虚拟歌手再按指令/在场角色的组合选择对应世界服装。
-      let model = resolveModel(view, personas, clean)
-      if (!model) return null
-      if (isVirtualSingerModel(model)) {
-        const unitHint = inferUnitFromText(instruction) ?? dominantCastUnit()
-        if (unitHint) {
-          const variant = view.resolveOutfitVariant(model, unitHint)
-          if (variant) model = variant
-        }
-      }
-      const existing = castMembers.find((member) => member.modelId === model!.id)
-      if (existing) return existing
-      if (!patched.models.some((entry) => entry.id === model!.id)) {
-        patched.models.push({
-          id: model.id,
-          model: model.path,
-          normal_scale: 2.1,
-          small_scale: 1.8,
-          anchor: 0.5
+      const resolved = resolveModel(view, personas, clean)
+      if (resolved) {
+        const existingExact = castMembers.find((member) => member.modelId === resolved.id)
+        if (existingExact) return existingExact
+        const existingCharacter = castMembers.find((member) => {
+          const memberModel = view.modelById(member.modelId)
+          return (
+            (typeof resolved.characterId === 'number' &&
+              typeof memberModel?.characterId === 'number' &&
+              memberModel.characterId === resolved.characterId) ||
+            member.fullName === resolved.name ||
+            member.name === view.shortName(resolved)
+          )
         })
+        if (existingCharacter && !hasExplicitVariantDescriptor(clean)) {
+          return existingCharacter
+        }
+        // 用户要求新增角色或明确指定另一套造型：按目录解析并加入/复用成员。
+        let model = resolved
+        if (isVirtualSingerModel(model)) {
+          const unitHint = inferUnitFromText(instruction) ?? dominantCastUnit()
+          if (unitHint) {
+            const variant = view.resolveOutfitVariant(model, unitHint)
+            if (variant) model = variant
+          }
+        }
+        const existing = castMembers.find((member) => member.modelId === model.id)
+        if (existing) return existing
+        if (!patched.models.some((entry) => entry.id === model.id)) {
+          patched.models.push({
+            id: model.id,
+            model: model.path,
+            normal_scale: 2.1,
+            small_scale: 1.8,
+            anchor: 0.5
+          })
+        }
+        const member: StagedCastMember = {
+          modelId: model.id,
+          name: view.shortName(model),
+          fullName: model.name || view.shortName(model),
+          path: model.path,
+          role: '',
+          isVirtualSinger: isVirtualSingerModel(model)
+        }
+        castMembers.push(member)
+        modelNames.set(member.modelId, member.name)
+        return member
       }
-      const member: StagedCastMember = {
-        modelId: model.id,
-        name: view.shortName(model),
-        fullName: model.name || view.shortName(model),
-        path: model.path,
-        role: '',
-        isVirtualSinger: isVirtualSingerModel(model)
-      }
-      castMembers.push(member)
-      modelNames.set(member.modelId, member.name)
-      return member
+      return findCastMemberForText(castMembers, clean)
     }
 
     const findModelId = (name: string): number | null =>
@@ -1190,6 +1361,99 @@ ${JSON.stringify(examplePatch, null, 2)}
       castMembers.find((member) => member.modelId === id)?.name ??
       modelNames.get(id) ??
       `角色${id}`
+
+    let appliedChanges = 0
+    const containsModelId = (value: unknown, id: number): boolean => {
+      if (Array.isArray(value)) return value.some((item) => containsModelId(item, id))
+      if (!isPlainRecord(value)) return false
+      if (typeof value.modelId === 'number' && value.modelId === id) return true
+      return Object.values(value).some((item) => containsModelId(item, id))
+    }
+    const replaceModelIdInValue = (value: unknown, oldId: number, newId: number): unknown => {
+      if (Array.isArray(value)) {
+        let changed = false
+        const next = value.map((item) => {
+          const replaced = replaceModelIdInValue(item, oldId, newId)
+          if (replaced !== item) changed = true
+          return replaced
+        })
+        return changed ? next : value
+      }
+      if (!isPlainRecord(value)) return value
+      let changed = false
+      const next: Record<string, unknown> = {}
+      for (const [key, item] of Object.entries(value)) {
+        if (key === 'modelId' && typeof item === 'number' && item === oldId) {
+          next[key] = newId
+          changed = true
+          continue
+        }
+        const replaced = replaceModelIdInValue(item, oldId, newId)
+        if (replaced !== item) changed = true
+        next[key] = replaced
+      }
+      return changed ? next : value
+    }
+    const applyCastModelChange = (change: { from: string; to: string }): boolean => {
+      const fromMember = findCastMemberForText(castMembers, change.from)
+      if (!fromMember) return false
+      const targetModel = resolveModel(view, personas, change.to)
+      if (!targetModel) return false
+      const fromModel = view.modelById(fromMember.modelId)
+      const sameCharacter =
+        (typeof fromModel?.characterId === 'number' &&
+          typeof targetModel.characterId === 'number' &&
+          fromModel.characterId === targetModel.characterId) ||
+        fromMember.fullName === targetModel.name ||
+        fromMember.name === view.shortName(targetModel)
+      if (!sameCharacter) {
+        warnings.push(`角色「${change.from}」与目标「${change.to}」不是同一角色，未替换模型`)
+        return false
+      }
+      const oldId = fromMember.modelId
+      const newId = targetModel.id
+      if (oldId === newId) return false
+      if (!patched.models.some((entry) => entry.id === newId)) {
+        patched.models.push({
+          id: newId,
+          model: targetModel.path,
+          normal_scale: 2.1,
+          small_scale: 1.8,
+          anchor: 0.5
+        })
+      }
+      for (let i = 0; i < patched.snippets.length; i++) {
+        const replaced = replaceModelIdInValue(patched.snippets[i], oldId, newId)
+        if (replaced !== patched.snippets[i]) {
+          patched.snippets[i] = replaced as StoryData['snippets'][number]
+        }
+      }
+      const memberIndex = castMembers.findIndex((member) => member.modelId === oldId)
+      if (memberIndex >= 0) {
+        const updated: StagedCastMember = {
+          ...castMembers[memberIndex],
+          modelId: newId,
+          name: view.shortName(targetModel),
+          fullName: targetModel.name || view.shortName(targetModel),
+          path: targetModel.path
+        }
+        castMembers[memberIndex] = updated
+        modelNames.delete(oldId)
+        modelNames.set(newId, updated.name)
+      }
+      const stillReferenced = patched.snippets.some((snippet) => containsModelId(snippet, oldId))
+      if (!stillReferenced) {
+        patched.models = patched.models.filter((entry) => entry.id !== oldId)
+      }
+      warnings.push(
+        `角色「${fromMember.name}」的 Live2D 已切换为「${targetModel.outfitLabel || targetModel.name}」（modelId=${newId}）`
+      )
+      appliedChanges += 1
+      return true
+    }
+    for (const change of patch.castChanges) {
+      applyCastModelChange(change)
+    }
 
     type ResolvedInsertion = RevisionPatch['insertions'][number] & { modelId: number }
     const insertionByAfter = new Map<number, ResolvedInsertion[]>()
@@ -1207,7 +1471,6 @@ ${JSON.stringify(examplePatch, null, 2)}
     for (const replacement of patch.replacements) replacementByIndex.set(replacement.index, replacement)
     const deletionSet = new Set(patch.deletions)
 
-    let appliedChanges = 0
     const makeTalk = (
       insertion: RevisionPatch['insertions'][number],
       modelId: number

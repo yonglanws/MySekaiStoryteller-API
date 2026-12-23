@@ -39,8 +39,15 @@ const MODEL_IDS = {
   '14emu_normal': 1014,
   '15nene_normal': 1015,
   '16rui_normal': 1016,
+  '17kanade_normal': 1017,
   '18mafuyu_normal': 1018,
   '19ena_normal': 1019,
+  '20mizuki_normal': 1020,
+  '21miku_normal': 1021,
+  '21miku_night': 2390,
+  'v2_21miku_night': 2391,
+  '22rin_normal': 1022,
+  '26kaito_night': 2398,
   'v2_05minori_lesson': 2061,
   'v2_06haruka_lesson': 2063,
   'v2_07airi_lesson': 2102,
@@ -650,4 +657,221 @@ test('legacy background patch infers target place from instruction', async () =>
   assert.equal(byPlace['MORE MORE HOUSE'], 'cloud/bg_b003001')
   assert.equal(byPlace['日野森家'], 'cloud/bg_b000901')
   assert.equal(imageById.get(2), 'cloud/bg_f000601')
+})
+
+
+const mikuStory = () => ({
+  models: [
+    {
+      id: 1021,
+      model: 'cloud/21miku_normal/21miku_normal_3.0_f_t06/21miku_normal_3.0_f_t06.model3.json',
+      normal_scale: 2.1,
+      small_scale: 1.8,
+      anchor: 0.5
+    },
+    {
+      id: 2398,
+      model: 'cloud/26kaito_night/26kaito_night_t04/26kaito_night_t04.model3.json',
+      normal_scale: 2.1,
+      small_scale: 1.8,
+      anchor: 0.5
+    }
+  ],
+  images: [{ id: 1, image: 'cloud/bg_e000401' }],
+  snippets: [
+    { type: 'ChangeLayoutMode', wait: false, progressBehavior: 'Now', delay: 0, data: { mode: 'Normal' } },
+    {
+      type: 'ChangeBackgroundImage',
+      wait: true,
+      progressBehavior: 'WaitFinished',
+      delay: 0,
+      data: { imageId: 1 }
+    },
+    {
+      type: 'LayoutAppear',
+      wait: true,
+      progressBehavior: 'WaitFinished',
+      delay: 0,
+      data: {
+        modelId: 1021,
+        from: { side: 'Left', offset: 0 },
+        to: { side: 'Left', offset: 0 },
+        motion: 'w-normal-nod01',
+        facial: 'face_normal_01',
+        facialFirst: true,
+        moveSpeed: 'Normal',
+        hologram: false
+      }
+    },
+    {
+      type: 'Talk',
+      wait: true,
+      progressBehavior: 'WaitFinished',
+      delay: 0,
+      data: {
+        speaker: '初音',
+        content: '……欢迎，幸奏。',
+        modelId: 1021,
+        voice: '',
+        ttsText: '……ようこそ、幸奏。',
+        emotion: '平静',
+        ttsCaption: '',
+        motion: '',
+        facial: '',
+        actions: [
+          {
+            at: 0,
+            modelId: 1021,
+            motion: 'w-normal-nod01',
+            facial: 'face_normal_01'
+          }
+        ]
+      }
+    },
+    {
+      type: 'LayoutClear',
+      wait: true,
+      progressBehavior: 'WaitFinished',
+      delay: 0,
+      data: {
+        modelId: 1021,
+        from: { side: 'Left', offset: 0 },
+        to: { side: 'Left', offset: 0 },
+        motion: '',
+        facial: '',
+        moveSpeed: 'Normal'
+      }
+    },
+    {
+      type: 'LayoutAppear',
+      wait: true,
+      progressBehavior: 'WaitFinished',
+      delay: 0,
+      data: {
+        modelId: 2398,
+        from: { side: 'Right', offset: 0 },
+        to: { side: 'Right', offset: 0 },
+        motion: 'w-normal-nod01',
+        facial: 'face_normal_01',
+        facialFirst: true,
+        moveSpeed: 'Normal',
+        hologram: false
+      }
+    },
+    {
+      type: 'Talk',
+      wait: true,
+      progressBehavior: 'WaitFinished',
+      delay: 0,
+      data: {
+        speaker: 'KAITO',
+        content: '大家都在等你。',
+        modelId: 2398,
+        voice: '',
+        ttsText: 'みんな待ってるよ。',
+        emotion: '平静',
+        ttsCaption: '',
+        motion: '',
+        facial: '',
+        actions: []
+      }
+    },
+    {
+      type: 'LayoutClear',
+      wait: false,
+      progressBehavior: 'Now',
+      delay: 0,
+      data: {
+        modelId: 2398,
+        from: { side: 'Right', offset: 0 },
+        to: { side: 'Right', offset: 0 },
+        motion: '',
+        facial: '',
+        moveSpeed: 'Normal'
+      }
+    },
+    { type: 'BlackOut', wait: true, progressBehavior: 'WaitFinished', delay: 0, data: { duration: 600 } }
+  ]
+})
+
+function collectModelIds(value, acc = []) {
+  if (Array.isArray(value)) {
+    for (const item of value) collectModelIds(item, acc)
+    return acc
+  }
+  if (!value || typeof value !== 'object') return acc
+  for (const [key, item] of Object.entries(value)) {
+    if (key === 'modelId' && typeof item === 'number') acc.push(item)
+    else collectModelIds(item, acc)
+  }
+  return acc
+}
+
+async function reviseStoryWithPatch(story, patch, instruction) {
+  process.env.MSS_TEST_LLM_KEY = 'test-key'
+  const mock = await startMockLlm(patch)
+  try {
+    const settings = makeSettings(mock.baseUrl)
+    const writer = new StoryWriter(
+      new LlmClient(settings, new Logger({ type: 'hidden' })),
+      settings,
+      { get: () => view },
+      new Logger({ type: 'hidden' })
+    )
+    const result = await writer.revise({
+      story,
+      instruction,
+      translateForTts: false
+    })
+    return { result, requests: mock.requests }
+  } finally {
+    await mock.close()
+  }
+}
+
+test('revise swaps 初音未来 to 25时初音未来 across every model reference', async () => {
+  const { result, requests } = await reviseStoryWithPatch(
+    mikuStory(),
+    { summary: '把初音未来换成25时初音未来' },
+    '把初音未来换成25时初音未来'
+  )
+  const modelIds = result.story.models.map((entry) => entry.id)
+  assert.ok(modelIds.includes(2390), 'story.models should include 21miku_night (2390)')
+  assert.ok(!modelIds.includes(1021), 'old 21miku_normal should be removed')
+  assert.ok(modelIds.includes(2398), 'KAITO night model should remain')
+  const mikuModel = result.story.models.find((entry) => entry.id === 2390)
+  assert.match(mikuModel.model, /21miku_night/)
+  const refs = collectModelIds(result.story.snippets)
+  assert.ok(!refs.includes(1021), 'no snippet may still reference old Miku modelId')
+  assert.ok(refs.includes(2390), 'Talk/Appear/Clear/actions must reference night Miku')
+  assert.ok(refs.includes(2398), 'KAITO references must be untouched')
+  const mikuTalk = result.story.snippets.find(
+    (snippet) => snippet.type === 'Talk' && snippet.data.speaker === '初音'
+  )
+  assert.equal(mikuTalk.data.modelId, 2390)
+  assert.equal(mikuTalk.data.actions[0].modelId, 2390)
+  assert.ok(
+    result.meta.warnings.some((warning) => warning.includes('初音') && warning.includes('25时')),
+    `warnings should mention the Miku outfit swap, got ${JSON.stringify(result.meta.warnings)}`
+  )
+  assert.ok(
+    requests.some((request) =>
+      request.messages.some((message) => String(message.content).includes('可选造型'))
+    ),
+    'revise prompt should expose available outfit variants'
+  )
+})
+
+test('revise accepts explicit castChanges from the LLM patch', async () => {
+  const { result } = await reviseStoryWithPatch(
+    mikuStory(),
+    {
+      summary: '切换初音造型',
+      castChanges: [{ from: '初音未来', to: '25时初音未来' }]
+    },
+    '把初音未来换成25时初音未来'
+  )
+  assert.ok(result.story.models.some((entry) => entry.id === 2390))
+  assert.ok(!result.story.models.some((entry) => entry.id === 1021))
+  assert.ok(collectModelIds(result.story.snippets).every((id) => id !== 1021))
 })
