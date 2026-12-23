@@ -164,21 +164,17 @@ pub struct PipeEncodeResult {
 fn write_frames_loop(
     mut pipe: impl Write,
     rx: mpsc::Receiver<PipeBuf>,
-    recycle_tx: mpsc::Sender<Vec<u8>>,
+    recycle_tx: mpsc::SyncSender<Vec<u8>>,
 ) -> io::Result<u64> {
     let mut written_chunks: u64 = 0;
     for buf in rx {
         pipe.write_all(buf.as_slice())?;
         written_chunks += 1;
-        match buf {
-            PipeBuf::Owned(v) => {
-                let _ = recycle_tx.send(v);
-            }
-            PipeBuf::Shared { data, .. } => {
-                if let Ok(v) = Arc::try_unwrap(data) {
-                    let _ = recycle_tx.send(v);
-                }
-            }
+        // Only recycle Owned buffers into the bounded pool.
+        // Shared WS frames are never pulled via take_recycled_buf(); sending them to an
+        // unbounded channel leaked gigabytes of 3.11MB Vec<u8>s during export.
+        if let PipeBuf::Owned(v) = buf {
+            let _ = recycle_tx.try_send(v);
         }
     }
     pipe.flush()?;
@@ -346,7 +342,7 @@ impl PipeSession {
             .ok_or_else(|| "ffmpeg child stdin unavailable".to_owned())?;
 
         let (tx, rx) = mpsc::sync_channel::<PipeBuf>(QUEUED_FRAMES);
-        let (recycle_tx, recycle_rx) = mpsc::channel::<Vec<u8>>();
+        let (recycle_tx, recycle_rx) = mpsc::sync_channel::<Vec<u8>>(QUEUED_FRAMES + 2);
         let writer = std::thread::Builder::new()
             .name("mss-export-writer".into())
             .spawn(move || write_frames_loop(child_stdin, rx, recycle_tx))
@@ -1075,16 +1071,22 @@ mod tests {
 
     #[test]
     fn writer_loop_preserves_order_and_recycles_buffers() {
-        let (tx, rx) = mpsc::sync_channel(2);
-        let (rtx, rrx) = mpsc::channel();
+        let (tx, rx) = mpsc::sync_channel(4);
+        let (rtx, rrx) = mpsc::sync_channel(4);
         tx.send(PipeBuf::Owned(vec![1u8, 2])).unwrap();
         tx.send(PipeBuf::Owned(vec![3u8, 4])).unwrap();
+        tx.send(PipeBuf::Shared {
+            data: Arc::new(vec![9u8, 5, 6]),
+            offset: 1,
+        })
+        .unwrap();
         drop(tx);
         let mut sink = Vec::new();
         let count = write_frames_loop(&mut sink, rx, rtx).unwrap();
-        assert_eq!(count, 2);
-        assert_eq!(sink, vec![1, 2, 3, 4]);
+        assert_eq!(count, 3);
+        assert_eq!(sink, vec![1, 2, 3, 4, 5, 6]);
         let recycled: Vec<Vec<u8>> = rrx.iter().collect();
+        // Shared WS frame must NOT leak into recycle channel
         assert_eq!(recycled, vec![vec![1, 2], vec![3, 4]]);
     }
 
