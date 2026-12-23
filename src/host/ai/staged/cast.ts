@@ -69,6 +69,10 @@ const EXPLICIT_UNIT_NAME_RE =
 const EXPLICIT_OUTFIT_CONTEXT_RE =
   /练习室|练习服|練習服|校服|制服|私服|便服|演出服|队服|泳装|浴衣|和服|文化祭|女仆|执事|打工|礼服|睡衣/
 
+/** 明确需要同一角色以多套造型/两个版本同场出现的提示词（如「另一个世界的自己」）。 */
+const EXPLICIT_MULTI_VARIANT_CONTEXT_RE =
+  /另一个世界|另一个自己|另一世界|平行世界|不同世界|不同时间线|另一套|两套|两种造型|不同造型|换装|换上|变身|小时候|童年|幼年|长大后|成年后|两个.{0,6}(?:自己|世界|版本|时间线)|(?:过去|未来|回忆|闪回).{0,8}(?:造型|服装|校服|私服)/
+
 const MAX_CAST_MEMBERS = 8
 
 function asksForGroupScene(scene: string, mentionedCount = 0): boolean {
@@ -644,9 +648,9 @@ export function normalizeCastPlan(
         )
       : []
 
-  const castByChar = new Map<string, { member: StagedCastMember; model: CatalogModel }>()
+  type RawCastEntry = { model: CatalogModel; role: unknown }
+  const rawByChar = new Map<string, RawCastEntry[]>()
   for (const entry of entries) {
-    if (castByChar.size >= MAX_CAST_MEMBERS) break
     const item = typeof entry === 'string' ? { name: entry } : entry
     if (!isRecord(item)) continue
     let model = resolveFirstModel(view, options.personas, [
@@ -659,25 +663,44 @@ export function normalizeCastPlan(
     const outfitHint = str(item.outfit ?? item.costume ?? item.cloth ?? '').trim()
     if (model && outfitHint) {
       model = view.resolveOutfitVariant(model, outfitHint) ?? model
-    } else if (model && EXPLICIT_OUTFIT_CONTEXT_RE.test(options.scene)) {
-      model = view.resolveOutfitVariant(model, options.scene) ?? model
     }
     if (!model) continue
     const key = modelCharacterKey(model)
-    const existing = castByChar.get(key)
-    if (existing) {
-      // 同一角色出现多套服装时只保留一套：优先场景服装匹配的变体，否则保留先出现的模型。
-      const primary =
-        view.primaryModels().find((candidate) => modelCharacterKey(candidate) === key) ?? existing.model
+    const list = rawByChar.get(key) ?? []
+    list.push({ model, role: item.role })
+    rawByChar.set(key, list)
+  }
+  const multiVariantIntent = EXPLICIT_MULTI_VARIANT_CONTEXT_RE.test(options.scene)
+  const sceneOutfitContext = EXPLICIT_OUTFIT_CONTEXT_RE.test(options.scene)
+  const cast: StagedCastMember[] = []
+  for (const [key, groupRaw] of rawByChar) {
+    if (cast.length >= MAX_CAST_MEMBERS) break
+    const group: RawCastEntry[] = []
+    const seenModelIds = new Set<number>()
+    for (const raw of groupRaw) {
+      if (seenModelIds.has(raw.model.id)) continue
+      seenModelIds.add(raw.model.id)
+      group.push(raw)
+    }
+    const primary =
+      view.primaryModels().find((candidate) => modelCharacterKey(candidate) === key) ?? group[0].model
+    if (sceneOutfitContext && (group.length === 1 || !multiVariantIntent)) {
       const preferred = view.resolveOutfitVariant(primary, options.scene)
-      if (preferred && model.id === preferred.id && existing.model.id !== preferred.id) {
-        castByChar.set(key, { member: castMemberFor(view, model, item.role), model })
+      if (preferred) {
+        cast.push(castMemberFor(view, preferred, group[0].role))
+        continue
       }
+    }
+    if (group.length > 1 && !multiVariantIntent) {
+      // 未要求多套造型时，同角色多选视为重复：保留先出现的模型，避免出现幽灵在场角色。
+      cast.push(castMemberFor(view, group[0].model, group[0].role))
       continue
     }
-    castByChar.set(key, { member: castMemberFor(view, model, item.role), model })
+    for (const raw of group) {
+      if (cast.length >= MAX_CAST_MEMBERS) break
+      cast.push(castMemberFor(view, raw.model, raw.role))
+    }
   }
-  const cast: StagedCastMember[] = [...castByChar.values()].map((entry) => entry.member)
   if (cast.length === 0) return null
 
   // 用户点名的角色必须真的进 cast。模型偶发会把「瑞希和绘名」写成同组合其他成员，
@@ -696,6 +719,17 @@ export function normalizeCastPlan(
       return memberModel ? modelCharacterKey(memberModel) === key : false
     })
   }
+  const findAllExistingForModel = (model: CatalogModel): StagedCastMember[] => {
+    const key = modelCharacterKey(model)
+    return cast.filter((member) => {
+      const memberModel = view.modelById(member.modelId)
+      return memberModel ? modelCharacterKey(memberModel) === key : false
+    })
+  }
+  const memberCharacterKey = (member: StagedCastMember): string => {
+    const memberModel = view.modelById(member.modelId)
+    return memberModel ? modelCharacterKey(memberModel) : `id:${member.modelId}`
+  }
   const hasCharacter = (list: StagedCastMember[], model: CatalogModel): boolean => {
     const key = modelCharacterKey(model)
     return list.some((member) => {
@@ -708,13 +742,22 @@ export function normalizeCastPlan(
     cast.splice(0, cast.length, findExistingForModel(model) ?? castMemberFor(view, model, ''))
   } else if (mentionedModels.length >= 1) {
     const required = mentionedModels.slice(0, MAX_CAST_MEMBERS)
-    const requiredMembers = required.map(
-      (model) => findExistingForModel(model) ?? castMemberFor(view, model, '')
-    )
+    const requiredMembers: StagedCastMember[] = []
+    const seenRequiredIds = new Set<number>()
+    for (const model of required) {
+      const existing = findAllExistingForModel(model)
+      const list = existing.length > 0 ? existing : [castMemberFor(view, model, '')]
+      for (const member of list) {
+        if (seenRequiredIds.has(member.modelId)) continue
+        seenRequiredIds.add(member.modelId)
+        requiredMembers.push(member)
+      }
+    }
     if (asksForGroup) {
+      const requiredKeys = new Set(requiredMembers.map(memberCharacterKey))
       const extras = cast.filter(
         (member) =>
-          !requiredMembers.some((req) => req.modelId === member.modelId) &&
+          !requiredKeys.has(memberCharacterKey(member)) &&
           (!sceneUnitHint ||
             normalizeUnit(view.modelById(member.modelId)?.unit) === sceneUnitHint)
       )

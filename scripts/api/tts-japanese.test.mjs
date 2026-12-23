@@ -61,6 +61,14 @@ test('Japanese sentence with a leftover simplified-Chinese fragment is sent back
   assert.equal(isJapaneseSpeechText('……うん。那些は、もう聞かない。'), false)
   assert.equal(isJapaneseSpeechText('你们的歌をそのまま再現したいわけでもないんです'), false)
   assert.equal(isJapaneseSpeechText('お医者さんでも，其它でも、今は答えられません。'), false)
+  // 台词在讨论中文汉字时，日文译文会保留「吧」「呀」这类被引号括起的原字；
+  // 只要假名在引号外、且引号里是短中文词，不应被当成漏翻。
+  assert.equal(
+    isJapaneseSpeechText('KAITOの「唱」の字、すごくきれいだね。最後の「吧」の字は私が締めくくるよ。'),
+    true
+  )
+  assert.equal(isJapaneseSpeechText('「你们的歌をそのまま再現したい」'), false)
+  assert.equal(isJapaneseSpeechText('「你们今天去哪里呀」'), false)
   // 日文常用字形不能被误伤（写/真/対/聴/時/間/見/話/語/誰/謝/楽/動/場/気/様/両 等都是合法日文）
   for (const text of [
     '写真は消さないでね。',

@@ -90,6 +90,7 @@ import { isVirtualSingerModel } from './scenarioCues'
 import { sanitizeStorySekaiBgms } from './bgmGuard'
 import {
   lintDialogueFidelity,
+  repairAdjacentRepeatedLines,
   repairDialogueAddresses,
   reduceEllipsisOverload,
   stripStorySpokenParentheticals,
@@ -2738,6 +2739,17 @@ ${JSON.stringify(examplePatch, null, 2)}
       )
     }
     dialogue = cleanedDialogue
+
+    // 相邻复读确定性兜底：精修后常出现上一句被下一句完整复读再扩写的情况，
+    // 保留信息更完整的一句，避免成片里同角色把同一句话念两遍。
+    const repeatRepaired = repairAdjacentRepeatedLines(
+      dialogue,
+      (lintContext.understanding?.quotedLines ?? []).map((quote) => quote.trim()).filter(Boolean)
+    )
+    if (repeatRepaired.removed > 0) {
+      dialogue = repeatRepaired.dialogue
+      this.logger.info(`[AI] 相邻复读兜底合并了 ${repeatRepaired.removed} 句`)
+    }
 
     // 称呼确定性兜底：LLM 精修后仍可能把「类先生」写成「类桑」、把「小宁宁」写成
     // 「宁宁酱」。只替换称呼位置上的错误形式，不改普通名词。

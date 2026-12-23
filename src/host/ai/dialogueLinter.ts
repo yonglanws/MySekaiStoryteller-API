@@ -1246,6 +1246,60 @@ function adjacentRepeatIssues(dialogue: StagedDialogue): DialogueLintIssue[] {
   return issues
 }
 
+/**
+ * 确定性修复相邻同说话人的逐字/包含复读（如精修后一句短句被下一句完整复读并扩写）。
+ * 只处理 exact/contained 这种不会丢失独有信息的重复；高重叠但互不包含的交给 LLM 润色。
+ */
+export function repairAdjacentRepeatedLines(
+  dialogue: StagedDialogue,
+  protectedQuotes: string[] = []
+): { dialogue: StagedDialogue; removed: number } {
+  const quotes = protectedQuotes.map((quote) => quote.trim()).filter(Boolean)
+  const hasProtected = (line: StagedDialogueLine): boolean =>
+    quotes.some((quote) => line.content.includes(quote))
+  const out: StagedDialogueLine[] = []
+  let removed = 0
+  for (const line of dialogue.lines) {
+    const prev = out[out.length - 1]
+    if (!prev || prev.speaker !== line.speaker) {
+      out.push(line)
+      continue
+    }
+    const a = normalizeForRepeat(prev.content)
+    const b = normalizeForRepeat(line.content)
+    if (!a || !b) {
+      out.push(line)
+      continue
+    }
+    const shorter = Math.min(a.length, b.length)
+    const contained = shorter >= 8 && (a.includes(b) || b.includes(a))
+    const exactShort = a === b && a.length >= 4
+    if (!contained && !exactShort) {
+      out.push(line)
+      continue
+    }
+    if (exactShort) {
+      if (!hasProtected(prev) && hasProtected(line)) out[out.length - 1] = line
+      removed += 1
+      continue
+    }
+    if (a.includes(b)) {
+      // 上一句更长且包含当前句：丢当前句（若当前句独有必引台词则保留当前句）。
+      if (hasProtected(line) && !hasProtected(prev)) out[out.length - 1] = line
+      removed += 1
+      continue
+    }
+    // 当前句更长且包含上一句：保留信息更完整的当前句。
+    if (hasProtected(prev) && !hasProtected(line)) {
+      removed += 1
+      continue
+    }
+    out[out.length - 1] = line
+    removed += 1
+  }
+  return { dialogue: { ...dialogue, lines: out }, removed }
+}
+
 const NON_CAST_CALL_PREFIX_RE = /(?:喂|哎|嘿|那个|等等|我说|听好|叫|喊|找|对|向|跟|和|请|让)[，,、\s]*$/
 const NON_CAST_FOLLOW_RE =
   /^(?:[，,。！!？?、…~～\s」』”"）)]|你|您|快|别|这|那|过来|等等|听|看|怎么|干|也|还|呀|啊|呢|吧|说|道|问|来|去|走|君|酱|桑|亲|同学|前辈|学长|学姐|先生|小姐|老师)/

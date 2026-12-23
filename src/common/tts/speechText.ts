@@ -31,10 +31,22 @@ const SIMPLIFIED_CHINESE_MARKER =
  *
  * 含假名且没有混入简体中文字形即判为日文；纯汉字行只要不含高置信中文标记，也按日文处理。
  */
+function withoutQuotedForeignTerms(text: string): string {
+  const stripped = text.replace(/[「『“"]([^」』”"]{1,8})[」』”"]/g, (whole, inner: string) =>
+    !KANA.test(inner) &&
+    (SIMPLIFIED_CHINESE_MARKER.test(inner) || CHINESE_MARKER.test(inner))
+      ? ''
+      : whole
+  )
+  // 整句只有引号内容时不要剥空，避免把纯中文引语误判成日文。
+  return stripped.trim() ? stripped : text
+}
+
 export function isJapaneseSpeechText(text: string): boolean {
   const value = String(text ?? '')
-  if (KANA.test(value)) return !SIMPLIFIED_CHINESE_MARKER.test(value)
-  return HAN.test(value) && !CHINESE_MARKER.test(value)
+  const checked = withoutQuotedForeignTerms(value)
+  if (KANA.test(value)) return !SIMPLIFIED_CHINESE_MARKER.test(checked)
+  return HAN.test(checked) && !CHINESE_MARKER.test(checked)
 }
 
 export type TtsProvider = 'gpt-sovits' | 'irodori'

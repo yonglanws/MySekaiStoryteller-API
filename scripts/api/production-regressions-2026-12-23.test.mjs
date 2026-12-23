@@ -17,6 +17,7 @@ import { Logger } from 'tslog'
 import { LlmClient } from '../../out-host/host/ai/llm.js'
 import { CatalogView } from '../../out-host/host/ai/prompt.js'
 import { normalizeCastPlan } from '../../out-host/host/ai/staged/cast.js'
+import { repairAdjacentRepeatedLines } from '../../out-host/host/ai/dialogueLinter.js'
 import { normalizeStaging } from '../../out-host/host/ai/staged/staging.js'
 import { sanitizeStorySekaiBgms } from '../../out-host/host/ai/bgmGuard.js'
 import { StoryWriter } from '../../out-host/host/ai/storyWriter.js'
@@ -40,6 +41,7 @@ const MODEL_IDS = {
   '15nene_normal': 1015,
   '16rui_normal': 1016,
   '17kanade_normal': 1017,
+  'v2_17kanade_school': 2251,
   '18mafuyu_normal': 1018,
   '19ena_normal': 1019,
   '20mizuki_normal': 1020,
@@ -181,6 +183,53 @@ test('practice-room prompt dedupes outfits and picks lesson outfits consistently
   )
   assert.deepEqual(castIds(plan), [2061, 2063, 2102, 2120])
   assert.equal(new Set(plan.cast.map((member) => member.name)).size, 4)
+})
+
+test('intentional alternate-world outfits of the same character are preserved', () => {
+  const plan = normalizeCastPlan(
+    {
+      cast: [
+        { modelId: 1017, role: '现实世界的奏' },
+        { modelId: 2251, role: '另一个世界穿着校服的幸奏' }
+      ],
+      scenes: []
+    },
+    view,
+    {
+      scene: '另一个世界的幸奏穿着校服来到这边，和奏一起写歌',
+      personas: [],
+      targetMinutes: 3
+    }
+  )
+  const ids = castIds(plan)
+  assert.ok(ids.includes(1017), 'default Kanade should remain')
+  assert.ok(ids.includes(2251), 'school-uniform alternate Kanade should remain')
+})
+
+test('adjacent repeated line is merged deterministically while preserving protected quotes', () => {
+  const dialogue = {
+    title: '测试',
+    lines: [
+      { id: 'l1', speaker: '冬弥', content: '今天用的深烘豆子，带一点黑巧克力的味道。' },
+      {
+        id: 'l2',
+        speaker: '冬弥',
+        content:
+          '今天用的深烘豆子，带一点黑巧克力的味道。' +
+          String.fromCharCode(10) +
+          '水温压到九十度，闷蒸之后分两次注完。'
+      },
+      { id: 'l3', speaker: '司', content: '好喝。' },
+      { id: 'l4', speaker: '司', content: '「明天也来吧」' },
+      { id: 'l5', speaker: '司', content: '「明天也来吧」' }
+    ]
+  }
+  const { dialogue: repaired, removed } = repairAdjacentRepeatedLines(dialogue, ['「明天也来吧」'])
+  assert.equal(removed, 2)
+  assert.deepEqual(
+    repaired.lines.map((line) => line.id),
+    ['l2', 'l3', 'l4']
+  )
 })
 
 test('multi-background prompt is not locked and each scene uses its own placeInfo background', () => {
