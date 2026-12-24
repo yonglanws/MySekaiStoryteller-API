@@ -1,4 +1,4 @@
-import { Application, Assets, ColorMatrixFilter, Container, Filter, Sprite, Texture } from 'pixi.js'
+import { Application, Assets, Container, Filter, Sprite, Texture } from 'pixi.js'
 import { UI_GAUSSIAN_BLUR_DEFAULT_DISTANCE, UIGaussianBlurFilter } from '../effects/OfficialFilters'
 import AnimationManager from '../managers/AnimationManager'
 import { backgroundStageRect } from '../../../common/official/backgroundStage'
@@ -11,8 +11,8 @@ export default class BackgroundLayer extends BaseLayer {
   private blurGeneration = 0
   private changeGeneration = 0
   private blurActive = false
-  private ambientFilter: ColorMatrixFilter | null = null
   private ambientMode: 'normal' | 'evening' | 'night' = 'normal'
+  private ambientTint = 0xffffff
 
   constructor(app: Application) {
     super(app, -1)
@@ -34,41 +34,31 @@ export default class BackgroundLayer extends BaseLayer {
     return this.layerContainer
   }
 
-  /** 同步叠加背景滤镜（环境色 + 背景模糊），互不覆盖。 */
+  /** 同步背景滤镜（背景模糊）；环境色已改走 Sprite.tint，避免全屏离屏 FBO。 */
   private applyLayerFilters(): void {
-    const filters: Filter[] = []
-    if (this.ambientFilter) filters.push(this.ambientFilter)
-    if (this.blurActive) filters.push(this.blurFilter)
-    this.layerContainer.filters = filters.length > 0 ? filters : null
+    this.layerContainer.filters = this.blurActive ? [this.blurFilter] : null
   }
 
   /**
-   * 官方 AmbientColor 的背景联动：与人物层同步压暗/调色，避免出现人物压暗而背景高亮的撕裂。
-   * 白天默认观感不变；与既有 BackgroundBlur 滤镜叠加而不是互相覆盖。
+   * 官方 AmbientColor 的背景联动：直接写入 `sprite.tint` / `fadeSprite.tint`，
+   * 在单次背景绘制内完成 RGB 线性倍乘，省去每帧全屏 1920×1080 `ColorMatrixFilter` 离屏 FBO pass。
+   * 白天默认观感不变（`0xffffff`）；与既有 `BackgroundBlur` 滤镜天然叠加。
    */
   public setAmbientColor(mode: 'normal' | 'evening' | 'night'): void {
     this.ambientMode = mode
     if (mode === 'normal') {
-      this.ambientFilter = null
-      this.applyLayerFilters()
-      return
+      this.ambientTint = 0xffffff
+    } else {
+      const [r, g, b] = mode === 'evening' ? [0.9, 0.8, 0.66] : [0.62, 0.68, 0.82]
+      this.ambientTint =
+        (Math.round(r * 255) << 16) | (Math.round(g * 255) << 8) | Math.round(b * 255)
     }
-    const filter = this.ambientFilter ?? new ColorMatrixFilter()
-    const res = this.app?.renderer?.resolution
-    if (typeof res === 'number' && res > 0) {
-      filter.resolution = res
-    }
-    if (this.app?.screen) {
-      this.layerContainer.filterArea = this.app.screen
-    }
-    const [r, g, b] = mode === 'evening' ? [0.9, 0.8, 0.66] : [0.62, 0.68, 0.82]
-    filter.matrix = [r, 0, 0, 0, 0, 0, g, 0, 0, 0, 0, 0, b, 0, 0, 0, 0, 0, 1, 0]
-    this.ambientFilter = filter
-    this.applyLayerFilters()
+    this.sprite.tint = this.ambientTint
+    this.fadeSprite.tint = this.ambientTint
   }
 
   public resetAmbientColor(): void {
-    if (this.ambientMode !== 'normal' || this.ambientFilter !== null) {
+    if (this.ambientMode !== 'normal' || this.ambientTint !== 0xffffff) {
       this.setAmbientColor('normal')
     }
   }
@@ -277,8 +267,6 @@ export default class BackgroundLayer extends BaseLayer {
     this.changeGeneration++
     this.layerContainer.filters = null
     this.blurActive = false
-    this.ambientFilter?.destroy()
-    this.ambientFilter = null
     this.blurFilter.destroy()
   }
 }

@@ -381,7 +381,7 @@ test('OfficialFilters callers destroy filters and detach tickers cleanly on laye
       ],
       [
         path.join(root, 'src/common/official/timing'),
-        { MODEL_COLOR_EVENING: [1, 1, 1], MODEL_COLOR_NIGHT: [1, 1, 1] }
+        { MODEL_COLOR_EVENING: [0.95, 0.88, 0.8], MODEL_COLOR_NIGHT: [0.83, 0.86, 0.91] }
       ],
       ['../effects/Ease', { evaluateEase: (x) => x }],
       ['../effects/InappTextures', { loadInappTexture: async () => null }],
@@ -393,7 +393,10 @@ test('OfficialFilters callers destroy filters and detach tickers cleanly on laye
     ])
   ).default
   const ml = new MLayer(fakeApp)
+  // Fallback path (non-Cubism4 child lacking renderer.setModelColor) creates & destroys ColorMatrixFilter
+  ml.getContainer().children.push({ destroyed: false })
   ml.setAmbientColor('night')
+  assert.equal(ml.getContainer().filters.length, 1)
   ml.destroy()
 
   // UIGaussianBlurFilter (1) + FlashbackFilter (1) + SepiaFilter (1) + CameraBlurFilter (1) + ColorMatrixFilter (1)

@@ -280,6 +280,182 @@ test('CubismWebGL2Optimizer caches VAOs, uploads shared VBO once per frame, and 
   assert.equal(counts.deleteVertexArray, 1)
 })
 
+test('CubismWebGL2Optimizer skips zero-opacity drawables and batches consecutive runs via WEBGL_multi_draw', () => {
+  const multiCalls = []
+  let drawElementsCalls = 0
+  const gl = {
+    VERTEX_SHADER: 0x8b31,
+    FRAGMENT_SHADER: 0x8b30,
+    COMPILE_STATUS: 0x8b81,
+    LINK_STATUS: 0x8b82,
+    ARRAY_BUFFER: 0x8892,
+    ELEMENT_ARRAY_BUFFER: 0x8893,
+    DYNAMIC_DRAW: 0x88e8,
+    STATIC_DRAW: 0x88e4,
+    UNSIGNED_SHORT: 0x1403,
+    UNSIGNED_INT: 0x1405,
+    FLOAT: 0x1406,
+    TRIANGLES: 0x0004,
+    TEXTURE_2D: 0x0de1,
+    TEXTURE0: 0x84c0,
+    TEXTURE1: 0x84c1,
+    CULL_FACE: 0x0b44,
+    SCISSOR_TEST: 0x0c11,
+    STENCIL_TEST: 0x0b90,
+    DEPTH_TEST: 0x0b71,
+    BLEND: 0x0be2,
+    CW: 0x0900,
+    CCW: 0x0901,
+    ONE: 1,
+    ZERO: 0,
+    DST_COLOR: 0x0306,
+    ONE_MINUS_SRC_ALPHA: 0x0303,
+    ONE_MINUS_SRC_COLOR: 0x0301,
+    getExtension: (name) =>
+      name === 'WEBGL_multi_draw'
+        ? {
+            multiDrawElementsWEBGL: (mode, counts, countsOff, type, offsets, offsetsOff, count) => {
+              multiCalls.push({
+                mode,
+                counts: Array.from(counts.slice(countsOff, countsOff + count)),
+                type,
+                offsets: Array.from(offsets.slice(offsetsOff, offsetsOff + count)),
+                count
+              })
+            }
+          }
+        : null,
+    createShader: () => ({}),
+    shaderSource() {},
+    compileShader() {},
+    getShaderParameter: () => true,
+    deleteShader() {},
+    createProgram: () => ({}),
+    attachShader() {},
+    linkProgram() {},
+    getProgramParameter: () => true,
+    deleteProgram() {},
+    getAttribLocation: () => 0,
+    getUniformLocation: () => ({}),
+    createBuffer: () => ({}),
+    deleteBuffer() {},
+    bindBuffer() {},
+    bufferData() {},
+    createVertexArray: () => ({}),
+    deleteVertexArray() {},
+    bindVertexArray() {},
+    enableVertexAttribArray() {},
+    vertexAttribPointer() {},
+    disable() {},
+    enable() {},
+    frontFace() {},
+    colorMask() {},
+    useProgram() {},
+    activeTexture() {},
+    bindTexture() {},
+    uniform1i() {},
+    uniform4f() {},
+    uniformMatrix4fv() {},
+    blendFuncSeparate() {},
+    drawElements() {
+      drawElementsCalls++
+    }
+  }
+  class FakeInternalModel {
+    constructor(renderer) {
+      this.renderer = renderer
+    }
+    updateWebGLContext() {}
+  }
+  class FakeRenderer {
+    constructor(model) {
+      this.gl = gl
+      this._model = model
+      this._clippingManager = null
+      this._sortedDrawableIndexList = []
+      this._textures = { 0: { id: 'tex0' } }
+    }
+    getModel() {
+      return this._model
+    }
+    isUsingHighPrecisionMask() {
+      return false
+    }
+    isPremultipliedAlpha() {
+      return true
+    }
+    preDraw() {}
+    drawModel() {
+      this.doDrawModel()
+    }
+    doDrawModel() {}
+    release() {}
+    isCulling() {
+      return false
+    }
+    setIsCulling() {}
+    getModelColor() {
+      return { R: 1, G: 1, B: 1, A: 1 }
+    }
+    getMvpMatrix() {
+      return { getArray: () => new Float32Array(16) }
+    }
+    getClippingContextBufferForMask() {
+      return null
+    }
+    setClippingContextBufferForMask() {}
+    getClippingContextBufferForDraw() {
+      return null
+    }
+    setClippingContextBufferForDraw() {}
+  }
+  const opacities = [1, 0, 1, 1]
+  const fakeModel = {
+    getDrawableCount: () => 4,
+    getDrawableVertexCount: () => 4,
+    getDrawableVertexIndexCount: () => 6,
+    getDrawableVertexIndices: () => new Uint16Array([0, 1, 2, 0, 2, 3]),
+    getDrawableVertexUvs: () => new Float32Array(8),
+    getDrawableVertices: () => new Float32Array(8),
+    getDrawableDynamicFlagVertexPositionsDidChange: () => true,
+    getDrawableRenderOrders: () => [0, 1, 2, 3],
+    getDrawableDynamicFlagIsVisible: () => true,
+    getDrawableCulling: () => false,
+    getDrawableTextureIndex: () => 0,
+    getMultiplyColor: () => ({ R: 1, G: 1, B: 1, A: 1 }),
+    getScreenColor: () => ({ R: 0, G: 0, B: 0, A: 0 }),
+    getDrawableOpacity: (d) => opacities[d],
+    getDrawableBlendMode: () => 0,
+    getDrawableInvertedMaskBit: () => false
+  }
+  const shaderMock = {
+    vertexShaderSrcSetupMask: 'v0',
+    fragmentShaderSrcsetupMask: 'f0',
+    vertexShaderSrc: 'v1',
+    fragmentShaderSrcPremultipliedAlpha: 'f1',
+    vertexShaderSrcMasked: 'v2',
+    fragmentShaderSrcMaskPremultipliedAlpha: 'f2',
+    fragmentShaderSrcMaskInvertedPremultipliedAlpha: 'f3'
+  }
+  const { installCubismWebGL2Optimizer } = loadRendererModule(
+    'managers/video-export/CubismWebGL2Optimizer.ts',
+    new Map([
+      ['pixi-live2d-display-advanced', { Cubism4InternalModel: FakeInternalModel }],
+      ['pixi-live2d-display-advanced/cubism4', shaderMock]
+    ])
+  )
+  installCubismWebGL2Optimizer()
+  const renderer = new FakeRenderer(fakeModel)
+  new FakeInternalModel(renderer).updateWebGLContext(gl, 1)
+  renderer.drawModel()
+  assert.equal(drawElementsCalls, 0, 'all 3 visible opaque drawables must coalesce into 1 multiDraw')
+  assert.equal(multiCalls.length, 1)
+  assert.equal(multiCalls[0].count, 3)
+  assert.deepEqual(multiCalls[0].counts, [6, 6, 6])
+  assert.deepEqual(multiCalls[0].offsets, [0, 24, 36], 'zero-opacity slot 1 must be skipped')
+  renderer.release()
+})
+
 test('WebCodecsMp4Encoder streams chunks over binary WebSocket and encodes VideoFrame with alpha discard', async () => {
   const sentFrames = []
   const ctrlMessages = []

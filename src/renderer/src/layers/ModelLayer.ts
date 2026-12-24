@@ -39,6 +39,7 @@ export default class ModelLayer extends BaseLayer {
   public layoutMode: LayoutModes = LayoutModes.Normal
   private ambientFilter: ColorMatrixFilter | null = null
   private ambientMode: 'normal' | 'evening' | 'night' = 'normal'
+  private ambientRgb: [number, number, number] = [1, 1, 1]
   private ambientGen = 0
   /** 官方显示状态（ScenarioCharacterView 的 Appear/Hide），与 alpha 无关。 */
   private readonly shownModels = new Set<number>()
@@ -62,15 +63,49 @@ export default class ModelLayer extends BaseLayer {
     this.onModelReplacedCb = cb
   }
 
-  /** 官方 `AmbientColor`：直接对 Live2D 顶层施加 RGB 线性倍乘，无额外去饱和失真。 */
-  public setAmbientColor(mode: 'normal' | 'evening' | 'night'): void {
-    this.ambientGen++
-    this.ambientMode = mode
-    if (mode === 'normal') {
-      this.layerContainer.filters = null
+  private applyModelAmbientColor(model: AdvancedModel, rgb: [number, number, number]): boolean {
+    const renderer = (
+      model as unknown as {
+        internalModel?: {
+          renderer?: {
+            setModelColor?: (r: number, g: number, b: number, a: number) => void
+          }
+        }
+      }
+    )?.internalModel?.renderer
+    if (typeof renderer?.setModelColor === 'function') {
+      renderer.setModelColor(rgb[0], rgb[1], rgb[2], 1)
+      return true
+    }
+    return false
+  }
+
+  private syncAmbientColor(rgb: [number, number, number]): void {
+    this.ambientRgb = rgb
+    const isNormal = rgb[0] === 1 && rgb[1] === 1 && rgb[2] === 1
+    const children = this.layerContainer.children as AdvancedModel[]
+    const canApplyAllDirect = children.every(
+      (child) =>
+        typeof (
+          child as unknown as {
+            internalModel?: { renderer?: { setModelColor?: unknown } }
+          }
+        )?.internalModel?.renderer?.setModelColor === 'function'
+    )
+    if (isNormal || canApplyAllDirect) {
+      for (const model of children) {
+        this.applyModelAmbientColor(model, rgb)
+      }
+      if (this.layerContainer.filters) {
+        this.layerContainer.filters = null
+      }
       return
     }
-    const [r, g, b] = mode === 'evening' ? MODEL_COLOR_EVENING : MODEL_COLOR_NIGHT
+    // Mixed/legacy non-Cubism4 layer fallback: keep direct modelColor neutral to avoid double-darkening
+    for (const model of children) {
+      this.applyModelAmbientColor(model, [1, 1, 1])
+    }
+    const [r, g, b] = rgb
     const filter = this.ambientFilter ?? new ColorMatrixFilter()
     const res = this.app?.renderer?.resolution
     if (typeof res === 'number' && res > 0) {
@@ -84,8 +119,31 @@ export default class ModelLayer extends BaseLayer {
     this.layerContainer.filters = [filter]
   }
 
+  /**
+   * 官方 `AmbientColor`：优先直接写入 Cubism4 `renderer.setModelColor(r,g,b,1)`，
+   * 避免每帧额外的 1920×1080 全屏离屏 FBO 与 `ColorMatrixFilter` 着色器 pass；
+   * 含非 Cubism4 模型时自动回退到层容器 `ColorMatrixFilter`。
+   */
+  public setAmbientColor(mode: 'normal' | 'evening' | 'night'): void {
+    this.ambientGen++
+    this.ambientMode = mode
+    const rgb: [number, number, number] =
+      mode === 'normal'
+        ? [1, 1, 1]
+        : mode === 'evening'
+          ? [...MODEL_COLOR_EVENING]
+          : [...MODEL_COLOR_NIGHT]
+    this.syncAmbientColor(rgb)
+  }
+
   public resetAmbientColor(): void {
-    if (this.ambientMode !== 'normal' || this.ambientFilter !== null) {
+    if (
+      this.ambientMode !== 'normal' ||
+      this.ambientFilter !== null ||
+      this.ambientRgb[0] !== 1 ||
+      this.ambientRgb[1] !== 1 ||
+      this.ambientRgb[2] !== 1
+    ) {
       this.setAmbientColor('normal')
     }
   }
@@ -133,6 +191,7 @@ export default class ModelLayer extends BaseLayer {
     if (this.layerContainer.children.includes(model)) return
     this.applyModelScale(model)
     this.layerContainer.addChild(model)
+    this.syncAmbientColor(this.ambientRgb)
   }
 
   public getModelById(modelId: number): AdvancedModel | undefined {
@@ -371,6 +430,7 @@ export default class ModelLayer extends BaseLayer {
     } else {
       this.layerContainer.addChild(nextModel)
     }
+    this.syncAmbientColor(this.ambientRgb)
 
     if (activeShader) {
       this.setCharacterShader(modelId, activeShader.kind)
@@ -434,29 +494,17 @@ export default class ModelLayer extends BaseLayer {
     const gen = ++this.ambientGen
     const [r, g, b] =
       mode === 'normal' ? [1, 1, 1] : mode === 'evening' ? MODEL_COLOR_EVENING : MODEL_COLOR_NIGHT
-    const prev = this.ambientFilter?.matrix ?? [
-      1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0
-    ]
+    const prev = this.ambientRgb
     const fr = prev[0]
-    const fg = prev[6]
-    const fb = prev[12]
-    const filter = this.ambientFilter ?? new ColorMatrixFilter()
-    const res = this.app?.renderer?.resolution
-    if (typeof res === 'number' && res > 0) {
-      filter.resolution = res
-    }
-    if (this.app?.screen) {
-      this.layerContainer.filterArea = this.app.screen
-    }
-    this.ambientFilter = filter
-    this.layerContainer.filters = [filter]
+    const fg = prev[1]
+    const fb = prev[2]
     await AnimationManager.linear((raw) => {
       if (gen !== this.ambientGen) return
       const p = evaluateEase('Linear', raw)
       const cr = fr + (r - fr) * p
       const cg = fg + (g - fg) * p
       const cb = fb + (b - fb) * p
-      filter.matrix = [cr, 0, 0, 0, 0, 0, cg, 0, 0, 0, 0, 0, cb, 0, 0, 0, 0, 0, 1, 0]
+      this.syncAmbientColor([cr, cg, cb])
     }, durationMs)
     if (gen !== this.ambientGen) return
     this.setAmbientColor(mode)

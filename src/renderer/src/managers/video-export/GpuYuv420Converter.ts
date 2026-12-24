@@ -586,12 +586,12 @@ export class GpuYuv420Converter {
       gl.deleteSync(slot.sync)
       slot.sync = null
     }
-    const saved = this.isSharedContext ? GpuYuv420Converter.captureGlState(gl) : null
+    // readSlot() 仅绑定/解绑 PIXEL_PACK_BUFFER（enqueueTextureAsync 已始终将其归零），
+    // 无需执行 14 次同步 gl.getParameter() 快照与恢复。
     const out = target ?? new Uint8Array(this.frameByteLength)
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, slot.buffer)
     gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, out, 0, this.frameByteLength)
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null)
-    if (saved) GpuYuv420Converter.restoreGlState(gl, saved)
     slot.inUse = false
     return out
   }

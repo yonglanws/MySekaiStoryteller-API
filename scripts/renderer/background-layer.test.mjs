@@ -389,44 +389,46 @@ test('ChangeBackgroundImageSnippet recovers from missing imageId via fallback te
   await emptySnippet.runSnippet()
 })
 
-test('BackgroundLayer stacks ambient color matrix with blur and resets cleanly', async () => {
+test('BackgroundLayer applies ambient color via sprite tint, coexists with blur, and resets cleanly', async () => {
   const { BgLayer, fakeApp } = createPixiHarness()
   const bg = new BgLayer(fakeApp)
   const container = bg.getContainer()
+  const [sprite, fadeSprite] = container.children
   assert.equal(container.filters, null)
 
+  const expectedNight =
+    (Math.round(0.62 * 255) << 16) | (Math.round(0.68 * 255) << 8) | Math.round(0.82 * 255)
+  const expectedEvening =
+    (Math.round(0.9 * 255) << 16) | (Math.round(0.8 * 255) << 8) | Math.round(0.66 * 255)
+
   bg.setAmbientColor('night')
-  assert.equal(container.filters.length, 1)
-  const ambient = container.filters[0]
-  assert.equal(ambient.matrix[0], 0.62)
-  assert.equal(ambient.matrix[6], 0.68)
-  assert.equal(ambient.matrix[12], 0.82)
+  assert.equal(container.filters, null, 'ambient color must not attach an offscreen ColorMatrixFilter')
+  assert.equal(sprite.tint, expectedNight)
+  assert.equal(fadeSprite.tint, expectedNight)
 
   await bg.setBackgroundBlur(true, 1, 0)
-  assert.equal(container.filters.length, 2, 'ambient and blur filters must coexist')
-  assert.equal(container.filters[0], ambient)
+  assert.equal(container.filters.length, 1, 'blur filter remains active alongside tint')
+  assert.equal(sprite.tint, expectedNight)
 
   bg.setAmbientColor('evening')
-  assert.equal(container.filters.length, 2)
-  assert.equal(container.filters[0], ambient)
-  assert.equal(ambient.matrix[0], 0.9)
-  assert.equal(ambient.matrix[6], 0.8)
-  assert.equal(ambient.matrix[12], 0.66)
+  assert.equal(container.filters.length, 1)
+  assert.equal(sprite.tint, expectedEvening)
+  assert.equal(fadeSprite.tint, expectedEvening)
 
   await bg.setBackgroundBlur(false, 1, 0)
-  assert.equal(container.filters.length, 1)
-  assert.equal(container.filters[0], ambient)
+  assert.equal(container.filters, null)
+  assert.equal(sprite.tint, expectedEvening)
 
   bg.resetAmbientColor()
-  assert.equal(container.filters, null)
-  bg.setAmbientColor('night')
-  bg.setAmbientColor('normal')
-  assert.equal(container.filters, null)
+  assert.equal(sprite.tint, 0xffffff)
+  assert.equal(fadeSprite.tint, 0xffffff)
 
   bg.setAmbientColor('night')
-  const finalFilter = container.filters[0]
+  bg.setAmbientColor('normal')
+  assert.equal(sprite.tint, 0xffffff)
+  assert.equal(fadeSprite.tint, 0xffffff)
+
   bg.destroy()
-  assert.equal(finalFilter.destroyed, true)
 })
 
 test('AmbientColorSnippet applies the same ambient mode to model and background layers', async () => {

@@ -322,6 +322,7 @@ enum StreamTarget {
     Pipe {
         pipe_token: String,
         state: Arc<Mutex<SharedPipeState>>,
+        frame_bytes: usize,
         is_owner: bool,
     },
 }
@@ -683,6 +684,7 @@ fn handle_connection(
                                     StreamTarget::Pipe {
                                         pipe_token: pipe_token.clone(),
                                         state,
+                                        frame_bytes,
                                         is_owner: true,
                                     },
                                 );
@@ -722,6 +724,7 @@ fn handle_connection(
                                     StreamTarget::Pipe {
                                         pipe_token,
                                         state,
+                                        frame_bytes,
                                         is_owner: false,
                                     },
                                 );
@@ -771,6 +774,7 @@ fn handle_connection(
                             pipe_token,
                             state,
                             is_owner,
+                            ..
                         }) => {
                             if is_owner {
                                 registry
@@ -850,7 +854,7 @@ fn handle_connection(
                             Err("pipe stream closed".to_owned())
                         }
                     }
-                    (KIND_PIPE_FRAME_CHUNK, Some(StreamTarget::Pipe { state, .. })) => {
+                    (KIND_PIPE_FRAME_CHUNK, Some(StreamTarget::Pipe { state, frame_bytes, .. })) => {
                         let seq = offset_or_count;
                         let is_first = (flags & CHUNK_FLAG_FIRST) != 0;
                         let is_last = (flags & CHUNK_FLAG_LAST) != 0;
@@ -863,11 +867,9 @@ fn handle_connection(
                                 .unwrap_or_else(|e| e.into_inner())
                                 .push_ordered_frame(seq, Arc::new(buf))
                         } else {
-                            let frame_bytes =
-                                state.lock().unwrap_or_else(|e| e.into_inner()).frame_bytes;
                             let key = (stream_id, seq);
                             if is_first {
-                                let mut buf = Vec::with_capacity(frame_bytes.max(payload.len()));
+                                let mut buf = Vec::with_capacity((*frame_bytes).max(payload.len()));
                                 buf.extend_from_slice(payload);
                                 chunk_assemblies.insert(key, buf);
                                 Ok(())
@@ -921,6 +923,7 @@ fn handle_connection(
             pipe_token,
             state,
             is_owner,
+            ..
         } = target
             && is_owner
         {

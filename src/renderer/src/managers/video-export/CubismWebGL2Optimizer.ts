@@ -8,6 +8,18 @@ interface DrawableSlot {
   iCount: number
 }
 
+interface MultiDrawExt {
+  multiDrawElementsWEBGL(
+    mode: number,
+    countsList: Int32Array,
+    countsOffset: number,
+    type: number,
+    offsetsList: Int32Array,
+    offsetsOffset: number,
+    drawCount: number
+  ): void
+}
+
 interface RendererBatchState {
   gl: WebGL2RenderingContext
   drawableCount: number
@@ -21,6 +33,9 @@ interface RendererBatchState {
   idxBuf: WebGLBuffer
   vaos: Map<WebGLProgram, WebGLVertexArrayObject>
   syncedOnce: boolean
+  extMultiDraw: MultiDrawExt | null
+  multiCounts: Int32Array
+  multiOffsets: Int32Array
 }
 
 interface ProgramCache {
@@ -359,6 +374,13 @@ function createBatchState(
   gl.bindBuffer(gl.ARRAY_BUFFER, null)
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, null)
 
+  const rawMultiDraw =
+    typeof gl.getExtension === 'function' ? gl.getExtension('WEBGL_multi_draw') : null
+  const extMultiDraw =
+    rawMultiDraw && typeof (rawMultiDraw as MultiDrawExt).multiDrawElementsWEBGL === 'function'
+      ? (rawMultiDraw as MultiDrawExt)
+      : null
+
   return {
     gl,
     drawableCount,
@@ -371,7 +393,10 @@ function createBatchState(
     uvBuf,
     idxBuf,
     vaos: new Map(),
-    syncedOnce: true
+    syncedOnce: true,
+    extMultiDraw,
+    multiCounts: new Int32Array(drawableCount),
+    multiOffsets: new Int32Array(drawableCount)
   }
 }
 
@@ -532,6 +557,32 @@ function patchRendererPrototype(proto: Record<string, unknown>): boolean {
     // Sync changed vertices once into the shared dynamic VBO before mask + main passes
     syncVertexPositions(batch, model)
 
+    const mvpArray = this.getMvpMatrix().getArray()
+    const modelColor = this.getModelColor()
+    const premul = this.isPremultipliedAlpha()
+    const extMultiDraw = batch.extMultiDraw
+    const multiCounts = batch.multiCounts
+    const multiOffsets = batch.multiOffsets
+    let pendingDraws = 0
+
+    const flushDraws = (): void => {
+      if (pendingDraws === 0) return
+      if (pendingDraws === 1 || !extMultiDraw) {
+        gl.drawElements(gl.TRIANGLES, multiCounts[0], batch!.indexType, multiOffsets[0])
+      } else {
+        extMultiDraw.multiDrawElementsWEBGL(
+          gl.TRIANGLES,
+          multiCounts,
+          0,
+          batch!.indexType,
+          multiOffsets,
+          0,
+          pendingDraws
+        )
+      }
+      pendingDraws = 0
+    }
+
     // Per-draw-pass state elision trackers
     let lastProg: WebGLProgram | null = null
     let lastVao: WebGLVertexArrayObject | null = null
@@ -543,6 +594,7 @@ function patchRendererPrototype(proto: Record<string, unknown>): boolean {
     let lastFrontFace = -1
 
     const resetPassTracking = (): void => {
+      flushDraws()
       lastProg = null
       lastVao = null
       lastTex0 = undefined
@@ -569,33 +621,36 @@ function patchRendererPrototype(proto: Record<string, unknown>): boolean {
       const slot = batch!.slots[drawableIndex]
       if (!slot || slot.iCount <= 0) return
 
+      const clipMaskBuf = this.getClippingContextBufferForMask()
+      // Main-pass drawables with zero opacity are exact no-ops under Normal/Additive/Multiply blending
+      if (clipMaskBuf == null && opacity <= 0.0001) return
+
       const culling = Boolean(this.isCulling())
       if (lastCull !== culling) {
+        if (pendingDraws > 0) flushDraws()
         if (culling) gl.enable(gl.CULL_FACE)
         else gl.disable(gl.CULL_FACE)
         lastCull = culling
       }
 
-      const mvpArray = this.getMvpMatrix().getArray()
       if (culling) {
         const det = mvpArray[0] * mvpArray[5] - mvpArray[1] * mvpArray[4]
         const ff = det < 0 ? gl.CW : gl.CCW
         if (lastFrontFace !== ff) {
+          if (pendingDraws > 0) flushDraws()
           gl.frontFace(ff)
           lastFrontFace = ff
         }
       } else if (lastFrontFace !== gl.CCW) {
+        if (pendingDraws > 0) flushDraws()
         gl.frontFace(gl.CCW)
         lastFrontFace = gl.CCW
       }
 
-      const modelColor = this.getModelColor()
       let baseR = modelColor.R
       let baseG = modelColor.G
       let baseB = modelColor.B
       let baseA = modelColor.A
-      const clipMaskBuf = this.getClippingContextBufferForMask()
-      const premul = this.isPremultipliedAlpha()
       if (clipMaskBuf == null) {
         baseA *= opacity
         if (premul) {
@@ -631,17 +686,20 @@ function patchRendererPrototype(proto: Record<string, unknown>): boolean {
       const prog = shaderSet.shaderProgram
       const pCache = getProgramCache(prog)
       if (lastProg !== prog) {
+        if (pendingDraws > 0) flushDraws()
         gl.useProgram(prog)
         lastProg = prog
       }
 
       const vao = getOrCreateVao(batch!, shaderSet)
       if (lastVao !== vao) {
+        if (pendingDraws > 0) flushDraws()
         gl.bindVertexArray(vao)
         lastVao = vao
       }
 
       if (!pCache.samplersInit) {
+        if (pendingDraws > 0) flushDraws()
         gl.uniform1i(shaderSet.samplerTexture0Location, 0)
         if (shaderSet.samplerTexture1Location != null) {
           gl.uniform1i(shaderSet.samplerTexture1Location, 1)
@@ -650,6 +708,7 @@ function patchRendererPrototype(proto: Record<string, unknown>): boolean {
       }
 
       if (lastTex0 !== drawTexture) {
+        if (pendingDraws > 0) flushDraws()
         if (lastActiveTexUnit !== 0) {
           gl.activeTexture(gl.TEXTURE0)
           lastActiveTexUnit = 0
@@ -667,6 +726,7 @@ function patchRendererPrototype(proto: Record<string, unknown>): boolean {
           pCache.lastChanB !== colorChannel.B ||
           pCache.lastChanA !== colorChannel.A
         ) {
+          if (pendingDraws > 0) flushDraws()
           gl.uniform4f(
             shaderSet.uniformChannelFlagLocation!,
             colorChannel.R,
@@ -681,6 +741,7 @@ function patchRendererPrototype(proto: Record<string, unknown>): boolean {
         }
         const clipArr = clipMaskBuf._matrixForMask.getArray()
         if (!sameMatrix16(pCache.lastClipMatrix, clipArr)) {
+          if (pendingDraws > 0) flushDraws()
           gl.uniformMatrix4fv(shaderSet.uniformClipMatrixLocation!, false, clipArr)
           if (!pCache.lastClipMatrix) pCache.lastClipMatrix = new Float32Array(16)
           pCache.lastClipMatrix.set(clipArr)
@@ -696,6 +757,7 @@ function patchRendererPrototype(proto: Record<string, unknown>): boolean {
           pCache.lastBaseB !== bB ||
           pCache.lastBaseA !== bA
         ) {
+          if (pendingDraws > 0) flushDraws()
           gl.uniform4f(shaderSet.uniformBaseColorLocation, bR, bG, bB, bA)
           pCache.lastBaseR = bR
           pCache.lastBaseG = bG
@@ -709,6 +771,7 @@ function patchRendererPrototype(proto: Record<string, unknown>): boolean {
             clipDrawBuf._bufferIndex
           ]
           if (lastTex1 !== maskTex) {
+            if (pendingDraws > 0) flushDraws()
             if (lastActiveTexUnit !== 1) {
               gl.activeTexture(gl.TEXTURE1)
               lastActiveTexUnit = 1
@@ -718,6 +781,7 @@ function patchRendererPrototype(proto: Record<string, unknown>): boolean {
           }
           const clipArr = clipDrawBuf._matrixForDraw.getArray()
           if (!sameMatrix16(pCache.lastClipMatrix, clipArr)) {
+            if (pendingDraws > 0) flushDraws()
             gl.uniformMatrix4fv(shaderSet.uniformClipMatrixLocation!, false, clipArr)
             if (!pCache.lastClipMatrix) pCache.lastClipMatrix = new Float32Array(16)
             pCache.lastClipMatrix.set(clipArr)
@@ -731,6 +795,7 @@ function patchRendererPrototype(proto: Record<string, unknown>): boolean {
             pCache.lastChanB !== colorChannel.B ||
             pCache.lastChanA !== colorChannel.A
           ) {
+            if (pendingDraws > 0) flushDraws()
             gl.uniform4f(
               shaderSet.uniformChannelFlagLocation!,
               colorChannel.R,
@@ -745,6 +810,7 @@ function patchRendererPrototype(proto: Record<string, unknown>): boolean {
           }
         }
         if (pCache.lastMatrixFrame !== currentFrameId) {
+          if (pendingDraws > 0) flushDraws()
           gl.uniformMatrix4fv(shaderSet.uniformMatrixLocation!, false, mvpArray)
           pCache.lastMatrixFrame = currentFrameId
         }
@@ -754,6 +820,7 @@ function patchRendererPrototype(proto: Record<string, unknown>): boolean {
           pCache.lastBaseB !== baseB ||
           pCache.lastBaseA !== baseA
         ) {
+          if (pendingDraws > 0) flushDraws()
           gl.uniform4f(shaderSet.uniformBaseColorLocation, baseR, baseG, baseB, baseA)
           pCache.lastBaseR = baseR
           pCache.lastBaseG = baseG
@@ -768,6 +835,7 @@ function patchRendererPrototype(proto: Record<string, unknown>): boolean {
         pCache.lastMulB !== multiplyColor.B ||
         pCache.lastMulA !== multiplyColor.A
       ) {
+        if (pendingDraws > 0) flushDraws()
         gl.uniform4f(
           shaderSet.uniformMultiplyColorLocation,
           multiplyColor.R,
@@ -787,6 +855,7 @@ function patchRendererPrototype(proto: Record<string, unknown>): boolean {
         pCache.lastScrB !== screenColor.B ||
         pCache.lastScrA !== screenColor.A
       ) {
+        if (pendingDraws > 0) flushDraws()
         gl.uniform4f(
           shaderSet.uniformScreenColorLocation,
           screenColor.R,
@@ -801,6 +870,7 @@ function patchRendererPrototype(proto: Record<string, unknown>): boolean {
       }
 
       if (lastBlend !== blendKey) {
+        if (pendingDraws > 0) flushDraws()
         if (blendKey === 0) {
           gl.blendFuncSeparate(gl.ZERO, gl.ONE_MINUS_SRC_COLOR, gl.ZERO, gl.ONE_MINUS_SRC_ALPHA)
         } else if (blendKey === 2) {
@@ -813,9 +883,16 @@ function patchRendererPrototype(proto: Record<string, unknown>): boolean {
         lastBlend = blendKey
       }
 
-      gl.drawElements(gl.TRIANGLES, slot.iCount, batch!.indexType, slot.iFirst * batch!.indexSize)
-      this.setClippingContextBufferForDraw(null)
-      this.setClippingContextBufferForMask(null)
+      if (extMultiDraw && clipMaskBuf == null) {
+        multiCounts[pendingDraws] = slot.iCount
+        multiOffsets[pendingDraws] = slot.iFirst * batch!.indexSize
+        pendingDraws++
+        if (pendingDraws >= multiCounts.length) {
+          flushDraws()
+        }
+      } else {
+        gl.drawElements(gl.TRIANGLES, slot.iCount, batch!.indexType, slot.iFirst * batch!.indexSize)
+      }
     }
 
     ;(this as unknown as { drawMesh: (...args: unknown[]) => void }).drawMesh = (
@@ -862,12 +939,10 @@ function patchRendererPrototype(proto: Record<string, unknown>): boolean {
     try {
       if (this._clippingManager != null) {
         this.preDraw()
-        // Intercept setupClippingContext's drawable index via getDrawableTextureIndex or wrap clipping?
-        // Actually setupClippingContext calls model.getDrawableOpacity(clipDrawIndex) right before drawMesh!
-        const origGetOpacity = model.getDrawableOpacity.bind(model)
+        const origGetOpacity = model.getDrawableOpacity
         model.getDrawableOpacity = (idx: number): number => {
           activeDrawableIndex = idx
-          return origGetOpacity(idx)
+          return origGetOpacity.call(model, idx)
         }
         try {
           this._clippingManager.setupClippingContext(model, this)
@@ -875,6 +950,7 @@ function patchRendererPrototype(proto: Record<string, unknown>): boolean {
           model.getDrawableOpacity = origGetOpacity
           activeDrawableIndex = -1
         }
+        this.setClippingContextBufferForMask(null)
         resetPassTracking()
       }
 
@@ -884,29 +960,34 @@ function patchRendererPrototype(proto: Record<string, unknown>): boolean {
       for (let i = 0; i < drawableCount; ++i) {
         this._sortedDrawableIndexList[renderOrder[i]] = i
       }
+      const clipDrawList =
+        this._clippingManager != null ? this._clippingManager.getClippingContextListForDraw() : null
 
       for (let i = 0; i < drawableCount; ++i) {
         const drawableIndex = this._sortedDrawableIndexList[i]
         if (!model.getDrawableDynamicFlagIsVisible(drawableIndex)) {
           continue
         }
-        const clipContext =
-          this._clippingManager != null
-            ? this._clippingManager.getClippingContextListForDraw()[drawableIndex]
-            : null
-        this.setClippingContextBufferForDraw(clipContext)
+        const opacity = model.getDrawableOpacity(drawableIndex)
+        if (opacity <= 0.0001) {
+          continue
+        }
+        this.setClippingContextBufferForDraw(clipDrawList ? clipDrawList[drawableIndex] : null)
         this.setIsCulling(model.getDrawableCulling(drawableIndex))
         drawSlot(
           drawableIndex,
           model.getDrawableTextureIndex(drawableIndex),
           model.getMultiplyColor(drawableIndex),
           model.getScreenColor(drawableIndex),
-          model.getDrawableOpacity(drawableIndex),
+          opacity,
           model.getDrawableBlendMode(drawableIndex),
           model.getDrawableInvertedMaskBit(drawableIndex)
         )
       }
+      flushDraws()
+      this.setClippingContextBufferForDraw(null)
     } finally {
+      flushDraws()
       ;(this as unknown as { drawMesh: (...args: unknown[]) => void }).drawMesh = origDrawMesh
       gl.bindVertexArray(null)
       gl.useProgram(null)

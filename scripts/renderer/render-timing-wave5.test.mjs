@@ -807,6 +807,27 @@ test('ModelLayer cancels stale ambient color tweens via ambientGen and UIWaterma
     screen: { width: 1920, height: 1080 },
     renderer: { resolution: 1 }
   })
+  // Direct Cubism4 modelColor path: no offscreen ColorMatrixFilter created
+  const appliedColors = []
+  const c4Child = {
+    destroyed: false,
+    internalModel: { renderer: { setModelColor: (r, g, b, a) => appliedColors.push([r, g, b, a]) } }
+  }
+  layer.layerContainer.children.push(c4Child)
+  const staleDirect = layer.tweenAmbientColor('evening', 500)
+  await f.clock.tickAsync(200)
+  const finalDirect = layer.tweenAmbientColor('night', 200)
+  await f.clock.tickAsync(400)
+  await Promise.all([staleDirect, finalDirect])
+  assert.equal(layer.layerContainer.filters, null, 'Cubism4-only layer must skip ColorMatrixFilter')
+  const lastColor = appliedColors[appliedColors.length - 1]
+  assert.ok(
+    lastColor[0] < 0.86 && lastColor[1] < 0.89 && lastColor[2] > lastColor[0] && Math.abs(lastColor[2] - 0.91) < 0.02,
+    `Expected night modelColor, got [${lastColor}]`
+  )
+
+  // Legacy/non-Cubism4 fallback path: still configures filterArea and cancels stale tween
+  layer.layerContainer.children.push({ destroyed: false })
   const staleTask = layer.tweenAmbientColor('evening', 500)
   await f.clock.tickAsync(200)
   const finalTask = layer.tweenAmbientColor('night', 200)
