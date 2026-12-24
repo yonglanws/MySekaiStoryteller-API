@@ -173,6 +173,29 @@ let ws: WebSocket | null = null
 let wsClosed = false
 let wsEverConnected = false
 let wsReconnectTimer: ReturnType<typeof setTimeout> | null = null
+let cachedWebglRenderer: string | null = null
+
+function probeWebglRendererOnce(): string {
+  if (cachedWebglRenderer !== null) return cachedWebglRenderer
+  try {
+    const canvas = document.createElement('canvas')
+    const gl = canvas.getContext('webgl2') || canvas.getContext('webgl')
+    if (!gl) {
+      cachedWebglRenderer = 'NO_WEBGL'
+    } else {
+      const ext = gl.getExtension('WEBGL_debug_renderer_info')
+      cachedWebglRenderer = ext
+        ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || 'UNKNOWN')
+        : String(gl.getParameter(gl.RENDERER))
+      canvas.width = 0
+      canvas.height = 0
+      gl.getExtension('WEBGL_lose_context')?.loseContext()
+    }
+  } catch {
+    cachedWebglRenderer = 'UNKNOWN'
+  }
+  return cachedWebglRenderer
+}
 
 function clearWsReconnectTimer(): void {
   if (wsReconnectTimer !== null) {
@@ -215,6 +238,7 @@ function connectWs(): Promise<void> {
       settled = true
       wsEverConnected = true
       ws = socket
+      wsSend({ type: 'bridge:webgl-info', args: [probeWebglRendererOnce()] })
       resolve()
     }
 

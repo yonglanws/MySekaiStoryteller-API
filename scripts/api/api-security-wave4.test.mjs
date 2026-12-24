@@ -762,6 +762,12 @@ test('bridgeRoutes cleans FramesPipeSession on error, abort, worker recycle, idl
 })
 
 test('RenderPool prevents browser/page leaks on stop-during-launch, goto failure, and page crash', async (t) => {
+  const prevDirect = process.env.MSS_DIRECT_CHROMIUM
+  process.env.MSS_DIRECT_CHROMIUM = '0'
+  t.after(() => {
+    if (prevDirect === undefined) delete process.env.MSS_DIRECT_CHROMIUM
+    else process.env.MSS_DIRECT_CHROMIUM = prevDirect
+  })
   const clock = FakeTimers.install({
     now: 1_000_000,
     toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval']
@@ -1047,6 +1053,12 @@ test('Eager server.createAuthMiddleware() in registerExtraRoutes and host main.j
 })
 
 test('Cancelling active export immediately cleans mss-export-* and mss-hf-* temp dirs and blocks late writes', async (t) => {
+  const prevDirect = process.env.MSS_DIRECT_CHROMIUM
+  process.env.MSS_DIRECT_CHROMIUM = '0'
+  t.after(() => {
+    if (prevDirect === undefined) delete process.env.MSS_DIRECT_CHROMIUM
+    else process.env.MSS_DIRECT_CHROMIUM = prevDirect
+  })
   const workDir = await mkdtemp(path.join(tmpdir(), 'msst-cancel-temp-'))
   const outputDir = path.join(workDir, 'output')
   const bridgeToken = 'cancel-bridge-token'

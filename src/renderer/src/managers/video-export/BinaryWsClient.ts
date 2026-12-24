@@ -14,6 +14,7 @@ export interface BinaryStreamVideoConfig {
   codec?: string
   crf?: number
   preferredFormat?: 'yuv420p' | 'nv12' | string
+  preferWorkerPipe?: boolean
 }
 
 export interface BinaryStreamEndpointInfo {

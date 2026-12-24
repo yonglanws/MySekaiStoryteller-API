@@ -857,16 +857,19 @@ export class TTSService {
     try {
       const controller = new AbortController()
       const timeoutId = setTimeout(() => controller.abort(), timeoutMs)
-
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify(payload),
-        signal: controller.signal
-      })
-      clearTimeout(timeoutId)
+      let response: Response
+      try {
+        response = await fetch(url, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify(payload),
+          signal: controller.signal
+        })
+      } finally {
+        clearTimeout(timeoutId)
+      }
 
       if (!response.ok) {
         const errorData = await response.json().catch(() => null)
@@ -891,19 +894,26 @@ export class TTSService {
         `Direct fetch failed, trying IPC proxy: ${fetchError instanceof Error ? fetchError.message : String(fetchError)}`
       )
 
-      const ipcResult = (await Promise.race([
-        ipc.invoke('electron:tts-fetch', {
-          url,
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json'
-          },
-          body: JSON.stringify(payload)
-        }),
-        new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error('TTS IPC proxy timed out')), timeoutMs)
-        )
-      ])) as { ok: boolean; status: number; body: ArrayBuffer }
+      let ipcTimeoutId: ReturnType<typeof setTimeout> | undefined
+      const ipcResult = (await (async () => {
+        try {
+          return await Promise.race([
+            ipc.invoke('electron:tts-fetch', {
+              url,
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json'
+              },
+              body: JSON.stringify(payload)
+            }),
+            new Promise<never>((_, reject) => {
+              ipcTimeoutId = setTimeout(() => reject(new Error('TTS IPC proxy timed out')), timeoutMs)
+            })
+          ])
+        } finally {
+          if (ipcTimeoutId !== undefined) clearTimeout(ipcTimeoutId)
+        }
+      })()) as { ok: boolean; status: number; body: ArrayBuffer }
 
       if (!ipcResult.ok) {
         throw new Error(`TTS IPC error: HTTP ${ipcResult.status}`)

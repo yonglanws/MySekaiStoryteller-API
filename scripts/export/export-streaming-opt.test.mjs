@@ -679,7 +679,8 @@ test('bridgeRoutes /binary-stream-endpoint returns videoConfig and rejects remov
     encoder: 'vaapi',
     codec: 'hevc',
     crf: 24,
-    preferredFormat: 'nv12'
+    preferredFormat: 'nv12',
+    preferWorkerPipe: false
   })
 
   // Removed dead channel electron:api-export-video-from-files must be rejected

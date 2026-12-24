@@ -1042,6 +1042,12 @@ test('StoryWriter emits onAssetsPlanned at cast/staging before direction finishe
 // ============================================================================
 
 test('RenderPool launches workers in parallel batches, balances worker wear, and skips workerRecycleExports on segmentPrepareOnly', async (t) => {
+  const prevDirect = process.env.MSS_DIRECT_CHROMIUM
+  process.env.MSS_DIRECT_CHROMIUM = '0'
+  t.after(() => {
+    if (prevDirect === undefined) delete process.env.MSS_DIRECT_CHROMIUM
+    else process.env.MSS_DIRECT_CHROMIUM = prevDirect
+  })
   const clock = FakeTimers.install({
     now: 2_000_000,
     toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval']

@@ -58,6 +58,14 @@ impl SharedPipeState {
         }
     }
 
+    fn take_frame_buf(&mut self, min_capacity: usize) -> Vec<u8> {
+        if let Some(ref mut pipe) = self.pipe {
+            pipe.take_recycled_frame_buf(min_capacity)
+        } else {
+            Vec::with_capacity(min_capacity)
+        }
+    }
+
     fn flush_contiguous(&mut self) -> Result<(), String> {
         let Some(ref mut pipe) = self.pipe else {
             return Err("pipe stream closed".to_owned());
@@ -869,7 +877,10 @@ fn handle_connection(
                         } else {
                             let key = (stream_id, seq);
                             if is_first {
-                                let mut buf = Vec::with_capacity((*frame_bytes).max(payload.len()));
+                                let mut buf = state
+                                    .lock()
+                                    .unwrap_or_else(|e| e.into_inner())
+                                    .take_frame_buf((*frame_bytes).max(payload.len()));
                                 buf.extend_from_slice(payload);
                                 chunk_assemblies.insert(key, buf);
                                 Ok(())

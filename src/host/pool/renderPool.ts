@@ -7,6 +7,7 @@ import type { WsHub, WorkerMessage } from '../bridge/wsHub'
 import type { ExportDispatcher, ExportTask } from '../servers/VideoApiServer'
 import type { ExportDiagnostics } from '../../common/types/ExportDiagnostics'
 import { SegmentCoordinator } from '../export/segmentCoordinator'
+import { DirectBrowser, resolveDirectChromiumExecutable } from './directChromium'
 
 export interface PreparedSegmentPlan {
   totalFrames: number
@@ -361,7 +362,34 @@ export class RenderPool implements ExportDispatcher {
     }
   }
 
-  private async launchBrowser(launchArgs: string[]): Promise<{ browser: Browser; via: string }> {
+  private resolveDirectExecutable(): string | null {
+    return resolveDirectChromiumExecutable(
+      this.config.render.browserExecutablePath || '',
+      typeof chromium.executablePath === 'function' ? () => chromium.executablePath() : undefined
+    )
+  }
+
+  private async launchBrowser(
+    launchArgs: string[],
+    opts?: { remoteDebuggingPort?: boolean; initialUrl?: string }
+  ): Promise<{ browser: Browser; via: string }> {
+    if (process.env.MSS_DIRECT_CHROMIUM !== '0') {
+      const directExec = this.resolveDirectExecutable()
+      if (directExec) {
+        const directBrowser = await DirectBrowser.launch({
+          executablePath: directExec,
+          baseArgs: launchArgs,
+          remoteDebuggingPort: opts?.remoteDebuggingPort ?? true,
+          initialUrl: opts?.initialUrl,
+          disableDevShmUsage: shouldDisableDevShmUsage()
+        })
+        return {
+          browser: directBrowser as unknown as Browser,
+          via: opts?.remoteDebuggingPort ? 'direct-chromium-http' : 'direct-chromium'
+        }
+      }
+    }
+
     const channels = this.config.render.browserExecutablePath
       ? [null]
       : [...this.config.render.browserChannels, null]
@@ -408,7 +436,7 @@ export class RenderPool implements ExportDispatcher {
     if (this.sharedBrowserLaunching) {
       return await this.sharedBrowserLaunching
     }
-    const launching = this.launchBrowser(launchArgs)
+    const launching = this.launchBrowser(launchArgs, { remoteDebuggingPort: true })
       .then((res) => {
         if (this.stopping) {
           void this.terminateBrowser(res.browser)
@@ -496,11 +524,12 @@ export class RenderPool implements ExportDispatcher {
 
     const args = launchArgs || baseLaunchArgs(this.config)
     const useShared = this.isSharedBrowserEnabled()
+    const workerUrl = this.buildWorkerUrl(worker.workerId)
 
     try {
       const { browser, via } = useShared
         ? await this.acquireSharedBrowser(args)
-        : await this.launchBrowser(args)
+        : await this.launchBrowser(args, { remoteDebuggingPort: false, initialUrl: workerUrl })
       if (this.stopping) {
         if (!useShared) {
           await browser.close().catch(() => undefined)
@@ -561,6 +590,11 @@ export class RenderPool implements ExportDispatcher {
     void this.recoverWorker(worker)
   }
 
+  private buildWorkerUrl(workerId: string): string {
+    const tokenQuery = this.bridgeToken ? `&token=${encodeURIComponent(this.bridgeToken)}` : ''
+    return `http://127.0.0.1:${this.config.server.port}/?worker=${workerId}${tokenQuery}`
+  }
+
   private async openWorkerPage(worker: WorkerState): Promise<void> {
     // 先关旧页：WS flap 后重复 newPage 会累积多个带 WebGL 上下文的页面
     if (worker.page) {
@@ -590,14 +624,10 @@ export class RenderPool implements ExportDispatcher {
     const ready = this.waitForReady(worker.workerId)
 
     try {
-      const tokenQuery = this.bridgeToken ? `&token=${encodeURIComponent(this.bridgeToken)}` : ''
-      await page.goto(
-        `http://127.0.0.1:${this.config.server.port}/?worker=${worker.workerId}${tokenQuery}`,
-        {
-          waitUntil: 'domcontentloaded',
-          timeout: 30000
-        }
-      )
+      await page.goto(this.buildWorkerUrl(worker.workerId), {
+        waitUntil: 'domcontentloaded',
+        timeout: 30000
+      })
 
       await ready.promise
     } catch (err) {
@@ -676,8 +706,22 @@ export class RenderPool implements ExportDispatcher {
     }
   }
 
+  private logWebGLRenderer(workerId: string, renderer: string): void {
+    this.logger.info(`[Pool] Worker ${workerId} WebGL renderer: ${renderer}`)
+    if (renderer === 'NO_WEBGL' || /swiftshader|software|llvmpipe/i.test(renderer)) {
+      this.logger.warn(
+        `[Pool] Worker ${workerId} is NOT using hardware GPU acceleration (renderer: ${renderer})!`
+      )
+    }
+  }
+
   private async probeWebGL(worker: WorkerState): Promise<void> {
     if (!worker.page) return
+    if ((worker.page as unknown as { isDirect?: boolean }).isDirect) {
+      // Direct Chromium pages report their WebGL renderer over `/bridge/ws` (`bridge:webgl-info`)
+      // to avoid ever opening a CDP session for `page.evaluate()`.
+      return
+    }
     try {
       // 探测代码以字符串形式注入执行（宿主 TS 环境无 DOM 类型）
       const renderer = (await worker.page.evaluate(`(() => {
@@ -689,12 +733,7 @@ export class RenderPool implements ExportDispatcher {
         return String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || 'UNKNOWN')
       })()`)) as string
       worker.webglRenderer = renderer
-      this.logger.info(`[Pool] Worker ${worker.workerId} WebGL renderer: ${renderer}`)
-      if (renderer === 'NO_WEBGL' || /swiftshader|software|llvmpipe/i.test(renderer)) {
-        this.logger.warn(
-          `[Pool] Worker ${worker.workerId} is NOT using hardware GPU acceleration (renderer: ${renderer})!`
-        )
-      }
+      this.logWebGLRenderer(worker.workerId, renderer)
     } catch (err) {
       this.logger.warn(`[Pool] Worker ${worker.workerId} WebGL probe failed`, err)
     }
@@ -798,6 +837,16 @@ export class RenderPool implements ExportDispatcher {
         this.logger.warn(
           `[Pool] Export-result for unknown/mismatched task: worker=${workerId}, taskId=${result?.taskId}`
         )
+      }
+      return
+    }
+
+    if (message.type === 'bridge:webgl-info') {
+      const worker = this.workers.get(workerId)
+      if (worker) {
+        const renderer = String(message.args?.[0] ?? 'UNKNOWN')
+        worker.webglRenderer = renderer
+        this.logWebGLRenderer(workerId, renderer)
       }
       return
     }

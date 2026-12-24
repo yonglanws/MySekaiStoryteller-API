@@ -233,9 +233,12 @@ export class JpegFrameSink {
         throw new Error(ack?.error || 'Rust binary WS open-pipe rejected')
       }
 
-      // 优先启用 2× Web Worker + 32 KB 分片传输（Chromium 实测 33.9 -> 102.2 fps，3.0×）
+      // Direct Chromium has no CDP Network.enable sniffing, so single-WS FULL 3.11 MB frames are
+      // faster (291 vs 253 fps, zero Worker threads, 194x fewer WS packets). Keep 2x Worker 32 KB
+      // chunking only when the host asks for it (e.g. Playwright fallback or MSS_WORKER_PIPE=1).
+      const preferWorkerPipe = resolvedEndpoint.videoConfig?.preferWorkerPipe === true
       let workerTransport: WorkerPipeTransport | null = null
-      if (ack.pipeToken && WorkerPipeTransport.isSupported()) {
+      if (preferWorkerPipe && ack.pipeToken && WorkerPipeTransport.isSupported()) {
         try {
           workerTransport = await WorkerPipeTransport.create({
             wsUrl: resolvedEndpoint.wsUrl,

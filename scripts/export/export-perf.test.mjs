@@ -943,6 +943,12 @@ test('WebCodecsMp4Encoder.probeConfig warms up 2 frames before timing steady-sta
 })
 
 test('RenderPool preserves busy export across transient WS disconnect/reconnect and recovers after grace timeout', async (t) => {
+  const prevDirect = process.env.MSS_DIRECT_CHROMIUM
+  process.env.MSS_DIRECT_CHROMIUM = '0'
+  t.after(() => {
+    if (prevDirect === undefined) delete process.env.MSS_DIRECT_CHROMIUM
+    else process.env.MSS_DIRECT_CHROMIUM = prevDirect
+  })
   const { EventEmitter } = await import('node:events')
   const { chromium } = await import('playwright')
   const { Logger } = await import('tslog')

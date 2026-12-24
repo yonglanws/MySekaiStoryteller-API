@@ -216,7 +216,12 @@ impl Backend {
                 "-qp_p".into(),
                 qp_s,
             ]),
-            Self::Vaapi => args.extend(["-rc_mode".into(), "CQP".into(), "-qp".into(), qp_s]),
+            Self::Vaapi => {
+                if low_power {
+                    args.extend(["-low_power".into(), "1".into()]);
+                }
+                args.extend(["-rc_mode".into(), "CQP".into(), "-qp".into(), qp_s]);
+            }
         }
         if let Some(g) = gop.filter(|&v| v > 0) {
             args.extend(["-g".into(), g.to_string()]);
@@ -303,6 +308,12 @@ impl EncoderSpec {
                 low_power: true,
                 ..
             } => format!("{}_qsv_lp", codec.name()),
+            Self::Hardware {
+                backend: Backend::Vaapi,
+                codec,
+                low_power: true,
+                ..
+            } => format!("{}_vaapi_lp", codec.name()),
             Self::Hardware { backend, codec, .. } => backend.encoder_name(*codec),
         }
     }
@@ -436,6 +447,19 @@ impl EncoderSpec {
                 gop: *gop,
                 low_power: false,
             },
+            Self::Hardware {
+                backend: Backend::Vaapi,
+                codec,
+                crf,
+                gop,
+                low_power: true,
+            } => Self::Hardware {
+                backend: Backend::Vaapi,
+                codec: *codec,
+                crf: *crf,
+                gop: *gop,
+                low_power: false,
+            },
             _ => self.fallback_software(),
         }
     }
@@ -469,7 +493,7 @@ impl EncoderSpec {
 pub fn available_hardware_detailed(ffmpeg: &Path, codec: Codec) -> Vec<ProbedEncoder> {
     let mut out = Vec::new();
     for &b in Backend::candidates() {
-        if b == Backend::Qsv {
+        if b == Backend::Qsv || b == Backend::Vaapi {
             if b.works_with_low_power(ffmpeg, codec, true) {
                 out.push(ProbedEncoder {
                     backend: b.name(),
@@ -504,7 +528,7 @@ pub fn available_hardware(ffmpeg: &Path, codec: Codec) -> Vec<Backend> {
         .iter()
         .copied()
         .filter(|b| {
-            if *b == Backend::Qsv {
+            if *b == Backend::Qsv || *b == Backend::Vaapi {
                 b.works_with_low_power(ffmpeg, codec, true)
                     || b.works_with_low_power(ffmpeg, codec, false)
             } else {
@@ -554,7 +578,7 @@ pub fn resolve_encoder(
         };
     }
     if let Some(backend) = Backend::from_name(&lower) {
-        let lp = backend == Backend::Qsv
+        let lp = (backend == Backend::Qsv || backend == Backend::Vaapi)
             && prefer_low_power
             && backend.works_with_low_power(ffmpeg, codec, true);
         return EncoderSpec::Hardware {
@@ -566,7 +590,7 @@ pub fn resolve_encoder(
         };
     }
     for &backend in Backend::candidates() {
-        if backend == Backend::Qsv && prefer_low_power {
+        if (backend == Backend::Qsv || backend == Backend::Vaapi) && prefer_low_power {
             if backend.works_with_low_power(ffmpeg, codec, true) {
                 return EncoderSpec::Hardware {
                     backend,
@@ -646,6 +670,30 @@ mod tests {
         assert!(qsv_args.windows(2).any(|w| w == ["-g", "240"]));
         assert!(qsv_args.windows(2).any(|w| w == ["-tag:v", "hvc1"]));
         assert!(qsv_args.windows(2).any(|w| w == ["-pix_fmt", "nv12"]));
+
+        let vaapi_lp = EncoderSpec::Hardware {
+            backend: Backend::Vaapi,
+            codec: Codec::H264,
+            crf: 24,
+            gop: Some(120),
+            low_power: true,
+        };
+        assert_eq!(vaapi_lp.label(), "h264_vaapi_lp");
+        let vaapi_lp_args = vaapi_lp.output_args(&vaapi_lp.filter_chain(false, None));
+        assert!(vaapi_lp_args.windows(2).any(|w| w == ["-c:v", "h264_vaapi"]));
+        assert!(vaapi_lp_args.windows(2).any(|w| w == ["-low_power", "1"]));
+        assert!(vaapi_lp_args.windows(2).any(|w| w == ["-rc_mode", "CQP"]));
+        assert!(vaapi_lp_args.windows(2).any(|w| w == ["-qp", "24"]));
+        assert_eq!(
+            vaapi_lp.fallback_spec(),
+            EncoderSpec::Hardware {
+                backend: Backend::Vaapi,
+                codec: Codec::H264,
+                crf: 24,
+                gop: Some(120),
+                low_power: false,
+            }
+        );
     }
 
     #[test]

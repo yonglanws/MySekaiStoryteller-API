@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use crate::color;
 use crate::hardware::{Codec, EncoderSpec, resolve_encoder};
 
-const QUEUED_FRAMES: usize = 4;
+const QUEUED_FRAMES: usize = 8;
 
 enum PipeBuf {
     Owned(Vec<u8>),
@@ -170,11 +170,19 @@ fn write_frames_loop(
     for buf in rx {
         pipe.write_all(buf.as_slice())?;
         written_chunks += 1;
-        // Only recycle Owned buffers into the bounded pool.
-        // Shared WS frames are never pulled via take_recycled_buf(); sending them to an
-        // unbounded channel leaked gigabytes of 3.11MB Vec<u8>s during export.
-        if let PipeBuf::Owned(v) = buf {
-            let _ = recycle_tx.try_send(v);
+        // Recycle Owned buffers and solely-owned offset-0 Shared buffers into the bounded pool
+        // (try_send drops excess immediately when full, eliminating 3.11MB mmap/munmap churn without leaking).
+        match buf {
+            PipeBuf::Owned(v) => {
+                let _ = recycle_tx.try_send(v);
+            }
+            PipeBuf::Shared { data, offset: 0 } => {
+                if let Ok(mut v) = Arc::try_unwrap(data) {
+                    v.clear();
+                    let _ = recycle_tx.try_send(v);
+                }
+            }
+            PipeBuf::Shared { .. } => {}
         }
     }
     pipe.flush()?;
@@ -389,9 +397,22 @@ impl PipeSession {
 
     fn take_recycled_buf(&mut self) -> Vec<u8> {
         while let Ok(b) = self.recycle_rx.try_recv() {
-            self.spare.push(b);
+            if self.spare.len() < QUEUED_FRAMES + 2 {
+                self.spare.push(b);
+            }
         }
         self.spare.pop().unwrap_or_default()
+    }
+
+    /// Returns a cleared, pre-allocated frame buffer from the bounded recycle pool
+    /// (avoiding per-frame 3.11 MB `mmap`/`munmap` and zero-page faults under `MALLOC_MMAP_THRESHOLD_=131072`).
+    pub fn take_recycled_frame_buf(&mut self, min_capacity: usize) -> Vec<u8> {
+        let mut buf = self.take_recycled_buf();
+        buf.clear();
+        if buf.capacity() < min_capacity {
+            buf.reserve(min_capacity - buf.capacity());
+        }
+        buf
     }
 
     fn enqueue_out_buf(&mut self, buf: PipeBuf) -> Result<(), String> {
@@ -477,10 +498,17 @@ impl PipeSession {
             } else {
                 data.len() - frame_bytes
             };
-            self.last_out_buf = Some(PipeBuf::Shared {
-                data: Arc::clone(&data),
-                offset: last_offset,
-            });
+            if let Some(PipeBuf::Shared { data: prev_arc, offset: 0 }) = self.last_out_buf.replace(
+                PipeBuf::Shared {
+                    data: Arc::clone(&data),
+                    offset: last_offset,
+                },
+            ) && let Ok(mut v) = Arc::try_unwrap(prev_arc)
+                && self.spare.len() < QUEUED_FRAMES + 2
+            {
+                v.clear();
+                self.spare.push(v);
+            }
             for r in 0..repeat {
                 self.enqueue_out_buf(PipeBuf::Shared {
                     data: Arc::clone(&data),

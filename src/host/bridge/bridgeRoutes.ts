@@ -1230,7 +1230,11 @@ export function createBridgeRouter(deps: BridgeDeps): Router {
       encoder: config.video.encoder,
       codec: normalizeVideoCodec(config.video.codec),
       crf: config.video.crf,
-      preferredFormat: preferNv12 ? 'nv12' : 'yuv420p'
+      preferredFormat: preferNv12 ? 'nv12' : 'yuv420p',
+      // Playwright CDP base64-encodes WS frames on DevToolsPipeHan; only enable the 2x Worker
+      // 32 KB chunked workaround when running under Playwright or explicitly opted in.
+      preferWorkerPipe:
+        process.env.MSS_DIRECT_CHROMIUM === '0' || process.env.MSS_WORKER_PIPE === '1'
     }
     const rustInfo = ensureRustBridgeEndpoint()
     if (rustInfo?.running && rustInfo.wsUrl) {
