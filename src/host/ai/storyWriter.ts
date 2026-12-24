@@ -87,7 +87,8 @@ import {
 } from './staged'
 import { validateAndFixStory, normalizeDialogueLineBreaks, type ValidationResult } from './validate'
 import { isVirtualSingerModel } from './scenarioCues'
-import { sanitizeStorySekaiBgms } from './bgmGuard'
+import { findUserRequestedBgm, sanitizeStorySekaiBgms } from './bgmGuard'
+import { extractPromptCastIntent } from './castIntent'
 import {
   lintDialogueFidelity,
   repairAdjacentRepeatedLines,
@@ -467,23 +468,31 @@ interface BackgroundRevisionInstruction {
   background?: string
 }
 
-/** 从「日野森家改成雫房间的背景」「把 X 的背景换成 Y」里解析目标场景与目标背景。 */
-function parseBackgroundRevisionInstruction(instruction: string): BackgroundRevisionInstruction {
-  const text = instruction.trim()
+/** 从「日野森家改成雫房间的背景」「live那段的背景改成VBS的livehouse背景（就是我引用的这个）」里解析目标场景与目标背景。 */
+export function parseBackgroundRevisionInstruction(instruction: string): BackgroundRevisionInstruction {
+  const text = String(instruction ?? '')
+    .replace(/^.*?剧本修改\s*#\w+\s*/i, '')
+    .replace(/（[^）]*(?:引用|图片|如图|这个|那张|这张)[^）]*）/g, '')
+    .replace(/\([^)]*(?:引用|图片|如图|这个|那张|这张)[^)]*\)/g, '')
+    .trim()
+  if (!text) return {}
   const cleanTarget = (value: string): string =>
     value
       .replace(/^(?:把|将)/, '')
       .replace(/的?背景$/, '')
       .replace(/^[「『"']|[」』"']$/g, '')
       .trim()
-  const cleanBackground = (value: string): string =>
-    value
+  const cleanBackground = (value: string): string => {
+    const head = (value.split(/[，。；,;！？\n（(]/)[0] ?? '').trim()
+    return head
       .replace(/的?背景$/, '')
+      .replace(/^(?:背景|场景)?(?:是|为|用)/, '')
       .replace(/^[「『"']|[」』"']$/g, '')
       .trim()
+  }
   const patterns = [
-    /(?:把|将)?\s*([^，。；,;]{1,24}?)\s*的?\s*背景\s*(?:改成|换成|改为|换为|替换为|变为)\s*([^，。；,;]{1,24}?)\s*$/,
-    /(?:把|将)?\s*([^，。；,;]{1,24}?)\s*(?:改成|换成|改为|换为|替换为|变为)\s*([^，。；,;]{1,24}?)\s*$/
+    /(?:把|将)?\s*([^，。；,;！？\n]{1,24}?)\s*的?\s*背景\s*(?:改成|换成|改为|换为|替换为|变为|设为)\s*(.+)$/,
+    /(?:把|将)?\s*([^，。；,;！？\n]{1,24}?)\s*(?:改成|换成|改为|换为|替换为|变为|设为)\s*(.+)$/
   ]
   for (const pattern of patterns) {
     const match = pattern.exec(text)
@@ -491,13 +500,13 @@ function parseBackgroundRevisionInstruction(instruction: string): BackgroundRevi
     let target = cleanTarget(match[1] ?? '')
     const background = cleanBackground(match[2] ?? '')
     if (/^(?:背景|场景|画面)$/.test(target)) target = ''
-    if (background) return { ...(target ? { target } : {}), background }
+    if (background && background !== target) return { ...(target ? { target } : {}), background }
   }
   return {}
 }
 
 const EXPLICIT_VARIANT_DESCRIPTOR_RE =
-  /25时|25時|无人世界|night|教室世界|乐队|band|舞台世界|偶像|idol|街头世界|street|乐园世界|wonder|校服|制服|私服|便服|常服|演出服|队服|运动服|练习服|泳装|浴衣|和服|文化祭|女仆|执事|打工|礼服|睡衣|愚人节|联动|新立绘/i
+  /25时|25時|无人世界|空白世界|空无世界|night|教室世界|乐队|band|舞台世界|偶像|idol|街头世界|street|乐园世界|wonder|校服|制服|私服|便服|常服|演出服|队服|运动服|练习服|泳装|浴衣|和服|文化祭|女仆|执事|打工|礼服|睡衣|愚人节|联动|新立绘/i
 
 function hasExplicitVariantDescriptor(text: string): boolean {
   return EXPLICIT_VARIANT_DESCRIPTOR_RE.test(text)
@@ -623,6 +632,52 @@ function collectStoryBackgroundSegments(story: StoryData, view: CatalogView): St
     }
   }
   return segments
+}
+
+/** single/chat 一次成稿后应用用户点名的开场 BGM 与首场景背景（不改动后续剧情分段）。 */
+function applySingleUserAssetLocks(story: StoryData, view: CatalogView, prompt: string): void {
+  if (!story || !Array.isArray(story.snippets)) return
+  const bgLock = view.explicitBackgroundLock(prompt)
+  if (bgLock) {
+    let img = story.images.find((i) => i.image === bgLock)
+    if (!img) {
+      const nextId = story.images.reduce((max, i) => Math.max(max, Number(i.id) || 0), 0) + 1
+      img = { id: nextId, image: bgLock }
+      story.images.push(img)
+    }
+    const firstBgSnippet = story.snippets.find(
+      (s) => s.type === 'ChangeBackgroundImage'
+    ) as { data?: { imageId?: number } } | undefined
+    if (firstBgSnippet?.data) {
+      firstBgSnippet.data.imageId = img.id
+    } else {
+      story.snippets.unshift({
+        type: 'ChangeBackgroundImage',
+        wait: true,
+        progressBehavior: 'Now',
+        delay: 0,
+        data: { imageId: img.id }
+      } as StoryData['snippets'][number])
+    }
+  }
+
+  const userBgm = findUserRequestedBgm(view.bgmDetailsList(), prompt)
+  if (!userBgm || userBgm === 'silence') return
+  const firstBgm = story.snippets.find(
+    (s) => s.type === 'ChangeBgm' && !s.data.stop
+  ) as { data?: { file?: string; stop?: boolean } } | undefined
+  if (firstBgm?.data) {
+    firstBgm.data.file = userBgm
+    firstBgm.data.stop = false
+  } else {
+    story.snippets.unshift({
+      type: 'ChangeBgm',
+      wait: true,
+      progressBehavior: 'Now',
+      delay: 0,
+      data: { file: userBgm, stop: false, fadeMs: 1000, volume: 1 }
+    } as StoryData['snippets'][number])
+  }
 }
 
 const REPAIR_HINT = `上一次输出无法使用：{error}
@@ -896,24 +951,47 @@ export class StoryWriter {
       const picked = primary.map((m) => view.resolveOutfitVariant(m, prompt) ?? m)
       return view.withModels(picked)
     }
-    const maxFastCast = (options.mode ?? 'story') === 'chat' ? 2 : 4
+    const isChat = (options.mode ?? 'story') === 'chat'
+    const maxFastCast = isChat ? 6 : 10
+    const personas = this.getPersonas()
+    const intent = extractPromptCastIntent(view, prompt, personas)
 
-    const mentioned = primary.filter((model) => {
-      const fullName = model.name
-      const shortName = model.shortName ?? ''
-      return (
-        (fullName.length > 0 && prompt.includes(fullName)) ||
-        (shortName.length >= 2 && prompt.includes(shortName))
-      )
-    })
-    if (mentioned.length > 0) {
-      const picked = mentioned
-        .slice(0, maxFastCast)
-        .map((m) => view.resolveOutfitVariant(m, prompt) ?? m)
+    // 确定性先行：只要用户点名了角色、团名/SEKAI 群像或明确团名，就不再交给快速选角 LLM 盲猜
+    const hasGroupSignal =
+      intent.asksForGroupExpansion ||
+      intent.wantsAllCharacters ||
+      (intent.explicitUnitScope !== undefined &&
+        (intent.mentioned.length < 4 || /拉着|带着|全员|各位/.test(prompt)))
+    if (intent.mentioned.length > 0 && !hasGroupSignal) {
+      const picked = intent.mentioned.slice(0, Math.max(16, intent.mentioned.length))
       this.logger.info(
         `[AI] 场景点名角色：${picked.map((model) => view.shortName(model)).join('、')}`
       )
       return view.withModels(picked)
+    }
+    if (intent.mentioned.length > 0 || hasGroupSignal) {
+      const plan = fallbackCastPlan(view, {
+        scene: prompt,
+        personas,
+        targetMinutes: options.targetMinutes ?? 2
+      })
+      let picked: CatalogModel[] = []
+      for (const member of plan.cast) {
+        const model = view.modelById(member.modelId)
+        if (!model) continue
+        if (!picked.some((m) => m.id === model.id)) picked.push(model)
+      }
+      // 点名多个人时绝不截断点名单；只有模型自动补充的群像池在 chat 模式下收窄到前 6 人
+      if (picked.length > maxFastCast && intent.mentioned.length < picked.length) {
+        const cap = Math.max(maxFastCast, intent.mentioned.length, 2)
+        picked = picked.slice(0, cap)
+      }
+      if (picked.length > 0) {
+        this.logger.info(
+          `[AI] 确定性选角：${picked.map((model) => view.shortName(model)).join('、')}`
+        )
+        return view.withModels(picked)
+      }
     }
 
     const history = options.history ?? []
@@ -932,7 +1010,7 @@ export class StoryWriter {
     try {
       const messages = buildQuickCastPrompt(view, {
         scene: prompt,
-        personas: this.getPersonas(),
+        personas,
         history
       })
       const { data } = await this.llm.chatJson<Record<string, unknown> | unknown[]>(
@@ -1732,48 +1810,102 @@ ${JSON.stringify(examplePatch, null, 2)}
 
     const backgroundChanges = [...patch.backgroundChanges]
     if (patch.background) {
-      const parsed = parseBackgroundRevisionInstruction(instruction)
-      const target = patch.backgroundTarget || parsed.target
-      const background = parsed.background || patch.background
+      const parsedBg = parseBackgroundRevisionInstruction(instruction)
+      const target = patch.backgroundTarget || parsedBg.target
+      const background = parsedBg.background || patch.background
       backgroundChanges.push({ ...(target ? { target } : {}), background })
+    }
+    // 确定性指令兜底：即使 LLM 漏写 backgroundChanges（或 output []），用户明确写的「…改成…」也必须生效；
+    // 放在最后执行，若与 LLM 的条目指向同一场景则以用户原话为准。
+    const parsedBgInstruction = parseBackgroundRevisionInstruction(instruction)
+    if (parsedBgInstruction.background) {
+      const dup = backgroundChanges.some(
+        (item) =>
+          (item.target ?? '').replace(/\s+/g, '') ===
+            (parsedBgInstruction.target ?? '').replace(/\s+/g, '') &&
+          item.background.replace(/\s+/g, '') === parsedBgInstruction.background!.replace(/\s+/g, '')
+      )
+      if (!dup) {
+        backgroundChanges.push({
+          ...(parsedBgInstruction.target ? { target: parsedBgInstruction.target } : {}),
+          background: parsedBgInstruction.background
+        })
+      }
     }
     if (backgroundChanges.length > 0) {
       const segments = collectStoryBackgroundSegments(patched, view)
       const pendingInsertions: Array<{ index: number; imageId: number }> = []
       for (const change of backgroundChanges) {
-        const entry = view.canonicalImageEntry(change.background, instruction)
+        const bgQuery = change.background.replace(/的?背景$/, '').trim() || change.background
+        const entry =
+          view.canonicalImageEntry(bgQuery, instruction) ??
+          view.canonicalImageEntry(change.background, instruction)
         if (!entry) {
           warnings.push(`未识别的背景「${change.background}」，已忽略`)
           continue
         }
-        const target = change.target?.trim() ?? ''
+        const target = (change.target ?? '').trim()
         let matched = segments
         if (target) {
-          const sceneNumber = /^(?:场景|scene|s)?\s*(\d+)$/i.exec(target)
+          const sceneNumber = /^(?:场景|第|scene|s)?\s*(\d+)\s*(?:幕|段|个场景|场)?$/i.exec(target)
           if (sceneNumber) {
             const index = Number(sceneNumber[1])
             matched = segments.filter((segment) => segment.index === index)
           } else {
-            const norm = target.replace(/[「」『』"'\s]/g, '')
+            const norm = target.replace(/[「」『』"'\s]/g, '').toLowerCase()
+            const coreTarget = target
+              .replace(/的?(?:那一段|那段|这一段|这段|那段剧情|部分|剧情).*$/g, '')
+              .replace(/[「」『』"'\s]/g, '')
+              .trim()
+              .toLowerCase()
             const textMatches = (text: string): boolean => {
-              const compact = text.replace(/\s+/g, '')
+              const compact = text.replace(/\s+/g, '').toLowerCase()
               return (
                 compact.length >= 2 &&
-                (compact.includes(norm) || norm.includes(compact))
+                ((norm.length >= 2 && compact.includes(norm)) ||
+                  (coreTarget.length >= 2 && compact.includes(coreTarget)))
               )
             }
-            const placeMatches = segments.filter(
+            const strongMatches = segments.filter(
               (segment) =>
-                textMatches(segment.placeText) || textMatches(segment.telop)
+                textMatches(segment.placeText) ||
+                textMatches(segment.telop) ||
+                textMatches(segment.backgroundName) ||
+                textMatches(segment.backgroundFile)
             )
-            matched =
-              placeMatches.length > 0
-                ? placeMatches
-                : segments.filter(
-                    (segment) =>
-                      textMatches(segment.backgroundName) ||
-                      textMatches(segment.backgroundFile)
-                  )
+            if (strongMatches.length > 0) {
+              matched = strongMatches
+            } else {
+              // 像「live那段」这类靠剧情内容定位的指代：在台词与背景类别里找相关度最高的一段
+              const synonymRe =
+                /^(?:live|livehouse|演出|演唱|唱歌|舞台|表演)$/i.test(coreTarget)
+                  ? /live|演出|演唱|唱歌|舞台|表演|livehouse/i
+                  : coreTarget.length >= 1
+                    ? new RegExp(coreTarget.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i')
+                    : null
+              let bestSeg: StoryBackgroundSegment | null = null
+              let bestScore = 0
+              for (const segment of segments) {
+                let sc = 0
+                if (synonymRe) {
+                  if (synonymRe.test(segment.talkText)) sc += 30
+                  if (synonymRe.test(segment.backgroundName)) sc += 20
+                  if (synonymRe.test(segment.telop)) sc += 25
+                }
+                // 字符重合兜底（如「吃薯条那段」）
+                if (sc === 0 && coreTarget.length >= 2) {
+                  const t = segment.talkText
+                  for (let k = 0; k + 2 <= coreTarget.length; k++) {
+                    if (t.includes(coreTarget.slice(k, k + 2))) sc += 1
+                  }
+                }
+                if (sc > bestScore) {
+                  bestScore = sc
+                  bestSeg = segment
+                }
+              }
+              matched = bestSeg ? [bestSeg] : segments.length === 1 ? segments : []
+            }
           }
         }
         if (matched.length === 0) {
@@ -2067,6 +2199,7 @@ ${JSON.stringify(examplePatch, null, 2)}
         let validated = validateAndFixStory(parsed, view, this.logger, {
           emotionLabels: this.emotionLabels
         })
+        applySingleUserAssetLocks(validated.story, view, prompt)
         // 一次成稿同样只留说出口的话：括号里的内心独白与动作会被角色语音念出来
         stripStorySpokenParentheticals(validated.story)
         emitAssetsPlanned(options, extractAssetHintFromStory('single', validated.story))

@@ -591,7 +591,7 @@ function appearActors(
 
 function emitOpeningScene(ctx: ComposerContext, scene0: StagedStagingScene): void {
   const { view, plan, dialogue, direction, effectiveStaging, snippets } = ctx
-  let initialBgm = scene0.bgm || direction.bgm
+  let initialBgm = plan.userBgmLock ?? (scene0.bgm || direction.bgm)
   if (
     dialogue.lines.length >= 6 &&
     (!initialBgm || initialBgm === 'keep' || initialBgm === 'silence')
@@ -1774,15 +1774,28 @@ export function composeStory(
 
   // 用户在提示词里点名了背景：所有非回忆 / 非 SEKAI 幕次一律用这张图，
   // 不让分幕、direction.background2 或模型改掉。
+  const lockedBgFiles = new Set<string>()
+  const lockIsSekai = Boolean(
+    plan.backgroundLock &&
+      view.canonicalImageEntry(plan.backgroundLock)?.category === 'SEKAI世界'
+  )
   if (plan.backgroundLock) {
     for (const scene of effectiveStaging.scenes) {
-      if (scene.isFlashback || scene.isSekai) continue
+      if (scene.isFlashback || (scene.isSekai && !lockIsSekai)) continue
       scene.background = plan.backgroundLock
     }
+    lockedBgFiles.add(plan.backgroundLock)
   } else {
-    // 没有整场锁定时，逐幕用地点牌/字幕里的具体地点纠偏：
-    // 防止模型把「MORE MORE HOUSE 练习室」写成雫的房间、把「日野森家」写成 MORE MORE HOUSE。
-    for (const scene of effectiveStaging.scenes) {
+    // 没有整场锁定时，逐幕用地点牌/字幕里的具体地点纠偏（但用户逐幕点名的锁定背景绝不改）：
+    for (const [sceneIdx, scene] of effectiveStaging.scenes.entries()) {
+      const ps =
+        plan.scenes?.find((s) => s.id === scene.id) ?? plan.scenes?.[sceneIdx]
+      const perSceneLock = ps ? plan.sceneBackgroundLocks?.[ps.id] : undefined
+      if (perSceneLock) {
+        scene.background = perSceneLock
+        lockedBgFiles.add(perSceneLock)
+        continue
+      }
       if (scene.isFlashback || scene.isSekai) continue
       const sceneHint = [
         scene.placeInfo,
@@ -1798,11 +1811,19 @@ export function composeStory(
       if (placeBg) scene.background = placeBg
     }
   }
+  if (plan.backgroundLock) {
+    for (const scene of effectiveStaging.scenes) {
+      if (!scene.isFlashback && !scene.isSekai) lockedBgFiles.add(plan.backgroundLock)
+    }
+  }
 
   const imageMap = new Map<string, number>()
   const images: Array<{ id: number; image: string }> = []
   const registerImage = (file: string, contextHint = ''): number => {
-    const normalized = normalizeBackground(view, file, contextHint)
+    // 用户明确点名的背景文件直接登记原文件，不再让 contextHint 的学校/时段纠偏换掉它
+    const normalized = lockedBgFiles.has(file)
+      ? file
+      : normalizeBackground(view, file, contextHint)
     if (!normalized) return 1
     const existing = imageMap.get(normalized)
     if (existing !== undefined) return existing

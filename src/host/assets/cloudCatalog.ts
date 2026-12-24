@@ -314,7 +314,7 @@ async function cloudModelActions(
   }
 }
 
-function backgroundMetaOf(id: string): {
+export function backgroundMetaOf(id: string): {
   name: string
   aliases: string[]
   description: string
@@ -688,6 +688,14 @@ export class CloudCatalogService {
   loadFromCache(): CloudCatalogData | null {
     const cached = readCachedCatalog(this.cacheFile)
     if (cached) {
+      // 背景名/别名随构建内置的 background-names.json 修正而即时刷新，不等远端缓存过期
+      if (Array.isArray(cached.backgrounds)) {
+        cached.backgrounds = cached.backgrounds.map((b) =>
+          backgroundNames[b.id]
+            ? { ...b, ...backgroundMetaOf(b.id) }
+            : b
+        )
+      }
       this.snapshot = cached
       this.logger.info(
         `[Cloud] catalog cache loaded: ${cached.models.length} models, ${cached.backgrounds.length} backgrounds, ${cached.bgm.length} bgm (${cached.generatedAt})`

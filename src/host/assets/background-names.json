@@ -1945,7 +1945,10 @@
     },
     "bg_a000701": {
       "name": "神山高校 天台",
-      "aliases": [],
+      "aliases": [
+        "天台",
+        "神高天台"
+      ],
       "category": "校园",
       "timeOfDay": "白天",
       "indoor": "室外",
@@ -1993,9 +1996,8 @@
       ]
     },
     "bg_a000802": {
-      "name": "天台",
+      "name": "宫益坂女子学园 天台",
       "aliases": [
-        "宫益坂女子学园 天台",
         "宫益坂女子学园初中部 天台"
       ],
       "category": "校园",
@@ -3902,7 +3904,11 @@
     },
     "bg_b000901": {
       "name": "雫的房间",
-      "aliases": ["日野森家", "日野森家 客厅", "日野森家客厅"],
+      "aliases": [
+        "日野森家",
+        "日野森家 客厅",
+        "日野森家客厅"
+      ],
       "category": "住宅与房间",
       "timeOfDay": "白天",
       "indoor": "室内",
@@ -3916,7 +3922,11 @@
     },
     "bg_b000903": {
       "name": "雫的房间",
-      "aliases": ["日野森家", "日野森家 客厅", "日野森家客厅"],
+      "aliases": [
+        "日野森家",
+        "日野森家 客厅",
+        "日野森家客厅"
+      ],
       "category": "住宅与房间",
       "timeOfDay": "夜晚",
       "indoor": "室内",
@@ -4897,25 +4907,26 @@
     "bg_c001201": {
       "name": "小型LiveHouse",
       "aliases": [
-        "“STAY GOLD”现场"
+        "LiveHouse",
+        "livehouse",
+        "LIVE HOUSE",
+        "现场演出厅",
+        "STAY GOLD"
       ],
       "category": "演出与排练",
       "timeOfDay": "通用",
-      "indoor": "室外",
+      "indoor": "室内",
       "tags": [
         "演出与排练",
-        "室外",
+        "室内",
         "Vivid BAD SQUAD",
         "小型LiveHouse",
-        "“STAY",
-        "GOLD”现场"
+        "LiveHouse"
       ]
     },
     "bg_c001301": {
       "name": "后台",
-      "aliases": [
-        "小型LiveHouse"
-      ],
+      "aliases": [],
       "category": "演出与排练",
       "timeOfDay": "白天",
       "indoor": "室内",
@@ -4924,8 +4935,7 @@
         "室内",
         "白天",
         "Vivid BAD SQUAD",
-        "后台",
-        "小型LiveHouse"
+        "后台"
       ]
     },
     "bg_c001401": {

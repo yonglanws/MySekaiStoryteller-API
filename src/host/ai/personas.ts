@@ -121,7 +121,10 @@ const UNIT_CLOUD_TOKENS: Array<{ unit: string; token: string }> = [
 ]
 
 const UNIT_PREFIX_LABELS: Array<{ unit: string; prefixes: string[] }> = [
-  { unit: CANONICAL_UNITS.N25, prefixes: ['25时', '无人世界', '25时风'] },
+  {
+    unit: CANONICAL_UNITS.N25,
+    prefixes: ['25时', '无人世界', '空白世界', '空无世界', '25时风']
+  },
   { unit: CANONICAL_UNITS.LN, prefixes: ['LN', 'L/n', '教室世界'] },
   { unit: CANONICAL_UNITS.MMJ, prefixes: ['MMJ', '舞台世界'] },
   { unit: CANONICAL_UNITS.VBS, prefixes: ['VBS', '街头世界'] },
@@ -132,12 +135,12 @@ const UNIT_KEYWORD_PATTERNS: Array<{ unit: string; pattern: RegExp }> = [
   {
     unit: CANONICAL_UNITS.N25,
     pattern:
-      /25时|25点|25時|nightcord|ニーゴ|无人[的]?世界|没有人的世界|誰もいないセカイ|_night\b|night_/i
+      /25时|25点|25時|nightcord|ニーゴ|无人[的]?世界|没有人的世界|空无[人]?世界|空无一人的世界|空白世界|无人「世界」|空白「世界」|誰もいないセカイ|(?:^|[^0-9a-z])25(?=\s*(?:的|所有|全部|全员|全团|团|线|成员))|_night\b|night_/i
   },
   {
     unit: CANONICAL_UNITS.LN,
     pattern:
-      /leo[\s/_-]*need|l\/n|レオニ|教室[的]?世界|教室のセカイ|_band\b|band_|(?:^|[^a-z])ln(?:[^a-z]|$)|^ln[\u4e00-\u9fa5a-z]/i
+      /leo[\s/_-]*need|leoneed|l\/n|レオニ|雷欧尼|雷奥尼|教室[的]?世界|教室のセカイ|_band\b|band_|(?:^|[^a-z])ln(?:[^a-z]|$)|^ln[\u4e00-\u9fa5a-z]/i
   },
   {
     unit: CANONICAL_UNITS.MMJ,

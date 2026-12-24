@@ -862,14 +862,171 @@ export function pickSafeReplacementBgm(
   return best
 }
 
+const GENERIC_BGM_MOOD_WORD_RE =
+  /^(?:欢快|轻松|轻快|悲伤|伤感|忧郁|温馨|温暖|治愈|紧张|悬疑|恐怖|热血|激昂|平静|舒缓|柔和|安静|搞笑|沙雕|日常|深情|浪漫|孤独|阴森|空灵|神秘|元气|可爱)(?:一点|一些|的|的音乐|的歌|的曲子|的纯音乐|的配乐|配乐|音乐|bgm)*$/i
+
+function normalizeBgmLookupText(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/[《》「」『』“”"']/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+function stripTrailingBgmIdParen(name: string): string {
+  return name.replace(/\s*[（(]\s*bgm\d+(?:_\d+)?\s*[）)]\s*$/i, '').trim()
+}
+
+function candidateBgmNames(detail: Partial<CatalogBgm>): string[] {
+  const out = new Set<string>()
+  const full = stripTrailingBgmIdParen(String(detail.name ?? ''))
+  const add = (v: string): void => {
+    const n = normalizeBgmLookupText(v)
+    if (n.length >= 2) out.add(n)
+  }
+  add(full)
+  // 「A / B」「A、B」「区域主题曲（Title A / Title B）」拆分子曲名
+  const parts = full.split(/\s*[/／、]\s*|\s*[（(]\s*|\s*[）)]\s*/g)
+  for (const part of parts) {
+    const clean = part
+      .replace(/^.*?区域主题曲\s*/i, '')
+      .replace(/^(?:虚拟歌手|虚拟歌姬|25时，Nightcord de\.|Leo\/need|MORE MORE JUMP!|Vivid BAD SQUAD|Wonderlands\S*Showtime)\s*/i, '')
+      .trim()
+    if (clean.length >= 2 && !/主题曲$/.test(clean)) add(clean)
+  }
+  return [...out]
+}
+
+export function matchBgmDetailByName(
+  details: CatalogBgm[],
+  rawCandidate: string
+): string | null {
+  const candidateRaw = String(rawCandidate ?? '')
+    .trim()
+    .replace(/\.mp3$/i, '')
+    .trim()
+  if (!candidateRaw) return null
+  const lower = candidateRaw.toLowerCase()
+  const stem = lower.split('/').pop() ?? lower
+
+  // 1. 精确 id / 文件 stem / file
+  const byId = details.find(
+    (d) =>
+      d.file.toLowerCase() === lower ||
+      d.file.toLowerCase().endsWith(`/${lower}`) ||
+      (d.id ?? '').toLowerCase() === lower ||
+      (d.id ?? '').toLowerCase() === stem ||
+      (d.file.toLowerCase().split('/').pop() ?? '').replace(/\.[^.]+$/, '') === stem
+  )
+  if (byId) return byId.file
+
+  // 2. 精确曲名或子曲名
+  const normCandidate = normalizeBgmLookupText(stripTrailingBgmIdParen(candidateRaw))
+  if (!normCandidate) return null
+  const exact = details.filter((d) => candidateBgmNames(d).includes(normCandidate))
+  if (exact.length > 0) return exact[0].file
+
+  // 3. 明确的「曲名（bgmXXXX）」混排拆括号
+  const paren = /^(.*?)\s*[（(]\s*([^（）()]+?)\s*[）)]\s*$/.exec(candidateRaw)
+  if (paren) {
+    return (
+      matchBgmDetailByName(details, paren[2] ?? '') ??
+      matchBgmDetailByName(details, paren[1] ?? '')
+    )
+  }
+
+  // 4. 无歧义子串包含（如用户写 Lower 对应 name 含 Lower 的条目）
+  if (normCandidate.length >= 3 && !GENERIC_BGM_MOOD_WORD_RE.test(normCandidate)) {
+    const hits = details.filter((d) =>
+      candidateBgmNames(d).some(
+        (n) => n.includes(normCandidate) || (n.length >= 3 && normCandidate.includes(n))
+      )
+    )
+    if (hits.length === 1) return hits[0].file
+    if (hits.length > 1) {
+      // 若多条命中都是同一基础曲目的变体（_01 等），取最短的精确名；否则视为歧义不硬锁
+      const sorted = [...hits].sort(
+        (a, b) => String(a.name).length - String(b.name).length || a.file.localeCompare(b.file)
+      )
+      const topName = stripTrailingBgmIdParen(sorted[0].name).length
+      const sameTop = sorted.filter(
+        (d) => stripTrailingBgmIdParen(d.name).length === topName
+      )
+      if (sameTop.length === 1 && normCandidate.includes(normalizeBgmLookupText(stripTrailingBgmIdParen(sorted[0].name)))) {
+        return sorted[0].file
+      }
+    }
+  }
+  return null
+}
+
+/**
+ * 从用户原始提示词里识别明确指定的 BGM：
+ * - 返回具体曲目 file（用户指定曲目，优先级高于跨团/SEKAI 自动守卫）；
+ * - 用户明确不要 BGM 时返回 'silence'；
+ * - 只给情绪方向（如「BGM 欢快一点」）时返回 null，交由情绪匹配，不误锁到某条名字带「欢快」的曲目。
+ */
+export function findUserRequestedBgm(details: CatalogBgm[], text: string): string | null {
+  const source = String(text ?? '')
+  if (!source || details.length === 0) return null
+
+  if (/(?:不要|不用|不需要|无|不加|别开)\s*(?:任何)?\s*(?:bgm|背景音乐|配乐)|纯干音|只要干音/i.test(source)) {
+    return 'silence'
+  }
+
+  // 直接写了 bgm 编号（如 bgm00018）
+  const idMatch = /(?:^|[^a-z0-9_])(bgm\d{4,6}(?:_\d+)?)(?:[^a-z0-9_]|$)/i.exec(source)
+  if (idMatch) {
+    const hit = matchBgmDetailByName(details, idMatch[1])
+    if (hit) return hit
+  }
+
+  const rawCandidates: string[] = []
+  const bracketedRe =
+    /(?:bgm|背景音乐|配乐)\s*(?:用|放|选|点|来|播放|是|为|换成|换为)?\s*[:：]?\s*[《「『“"']+\s*([^》」』”"'，。；;\n]{1,60})\s*[》」』”"']+/gi
+  let m: RegExpExecArray | null
+  while ((m = bracketedRe.exec(source)) !== null) {
+    rawCandidates.push(m[1])
+  }
+  const verbRe =
+    /(?:bgm|背景音乐|配乐)\s*(?:用|放|选|点|播放|是|为|换成|换为)\s*[:：]?\s*([^，。；;！？!?\n《》「」『』“”"]{1,40})/gi
+  while ((m = verbRe.exec(source)) !== null) {
+    rawCandidates.push(m[1])
+  }
+  const colonRe = /(?:bgm|背景音乐|配乐)\s*[:：]\s*([^，。；;！？!?\n]{1,40})/gi
+  while ((m = colonRe.exec(source)) !== null) {
+    rawCandidates.push(m[1])
+  }
+
+  for (const raw of rawCandidates) {
+    const cleaned = raw
+      .replace(/[（(]\s*(?!\s*bgm)[^）)]*[）)]/gi, '')
+      .replace(/^(?:一首(?:叫)?|名叫|叫做|这首|那首|一个|首)\s*/i, '')
+      .replace(
+        /(?:\s*(?:来)?(?:当|作|作为)\s*(?:bgm|背景音乐|配乐)|\s*(?:这首歌|这首曲子|这首|纯音乐|的纯音乐|的伴奏|伴奏版|的版本|一版|当背景音乐|当bgm|作bgm|做bgm))+$/gi,
+        ''
+      )
+      .trim()
+    if (!cleaned || GENERIC_BGM_MOOD_WORD_RE.test(cleaned)) continue
+    const hit = matchBgmDetailByName(details, cleaned)
+    if (hit) return hit
+  }
+  return null
+}
+
 /**
  * 守卫单个场景的 BGM 选择：合法则原样放行；违规则替换为最贴合氛围的合法曲目。
+ * userRequested=true（用户原文明确点名此曲）时跳过跨团/SEKAI 限制，尊重用户点歌。
  */
 export function guardSceneBgmSelection(
   view: CatalogView,
   bgmFile: string,
   sceneInput: SceneContextInput,
-  options: { excludeFiles?: ReadonlySet<string>; allowedUnits?: ReadonlySet<string> } = {}
+  options: {
+    excludeFiles?: ReadonlySet<string>
+    allowedUnits?: ReadonlySet<string>
+    userRequested?: boolean
+  } = {}
 ): BgmGuardDecision {
   const trimmed = (bgmFile ?? '').trim()
   const sceneContext = detectSceneSekaiContext(sceneInput, view)
@@ -887,6 +1044,17 @@ export function guardSceneBgmSelection(
   }
 
   const canonical = view.canonicalBgm(trimmed) ?? trimmed
+  if (options.userRequested) {
+    return {
+      allowed: true,
+      originalFile: trimmed,
+      finalFile: canonical,
+      replaced: false,
+      reason: '用户明确点名的 BGM，优先于自动组合/SEKAI 过滤',
+      classification: buildClassification(null, '用户明确点名的 BGM'),
+      sceneContext
+    }
+  }
   const detail =
     view
       .bgmDetailsList()
@@ -985,6 +1153,11 @@ export function sanitizeStorySekaiBgms(
     if (unitKey) storyUnits.add(unitKey)
   }
 
+  const userBgmLock = options.promptText
+    ? findUserRequestedBgm(view.bgmDetailsList(), options.promptText)
+    : null
+  const userBgmLockStem = userBgmLock && userBgmLock !== 'silence' ? normalizeBgmStem(userBgmLock) : ''
+
   const snippets = story.snippets
   for (let i = 0; i < snippets.length; i++) {
     const snippet = snippets[i]
@@ -1015,6 +1188,19 @@ export function sanitizeStorySekaiBgms(
 
     const data = snippet.data
     if (data.stop || !data.file || !data.file.trim()) continue
+
+    // 用户明确不要 BGM：任何自动补的配乐一律关掉
+    if (userBgmLock === 'silence') {
+      data.file = ''
+      data.stop = true
+      warnings.push(`snippets[${i}] 用户要求不要 BGM，已关闭自动配乐`)
+      continue
+    }
+    // 用户明确点名的曲目：豁免跨团 / SEKAI 越界替换
+    if (userBgmLockStem && normalizeBgmStem(data.file) === userBgmLockStem) {
+      usedSafeBgms.add(normalizeBgmStem(data.file))
+      continue
+    }
 
     // 关键：开场或换幕时 ChangeBgm 常位于 ChangeBackgroundImage / PlaceInfo / SekaiIn 之前，
     // 向后前瞻直到第一条 Talk（最多 12 个非对话片段）即可准确绑定到它所服务的目标场景。

@@ -400,6 +400,27 @@ const BG_OVERRIDES = {
     name: '菲尼克斯奇幻乐园 摩天轮',
     aliases: ['摩天轮', '菲尼克斯奇幻乐园'],
     timeOfDay: '夜晚'
+  },
+  // 字幕残留导致的错名/错别名修正：后台不是 LiveHouse 本体；小型LiveHouse 在室内；天台统一冠校名避免泛名串校
+  bg_c001301: {
+    name: '后台',
+    aliases: [],
+    indoor: '室内'
+  },
+  bg_c001201: {
+    name: '小型LiveHouse',
+    aliases: ['LiveHouse', 'livehouse', 'LIVE HOUSE', '现场演出厅', 'STAY GOLD'],
+    indoor: '室内'
+  },
+  bg_a000701: {
+    name: '神山高校 天台',
+    aliases: ['天台', '神高天台'],
+    timeOfDay: '白天'
+  },
+  bg_a000802: {
+    name: '宫益坂女子学园 天台',
+    aliases: ['宫益坂女子学园初中部 天台'],
+    timeOfDay: '黄昏'
   }
 }
 

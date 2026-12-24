@@ -128,6 +128,10 @@ export interface StagedCastPlan {
   background: string
   /** 用户提示词里明确点名的背景；分幕不得改动（回忆 / SEKAI 场景除外）。 */
   backgroundLock?: string
+  /** 多场景提示词里用户逐幕指定的背景（key 为 scene.id）：对应幕次不得被模型/地点牌覆盖。 */
+  sceneBackgroundLocks?: Record<string, string>
+  /** 用户提示词里明确点名的 BGM（file 或 silence）：不跨团/SEKAI 守卫替换，开场优先使用。 */
+  userBgmLock?: string
   scenes?: StagedScenePlan[]
   /** 深度提示词理解（可选，向后兼容） */
   understanding?: StagedPromptUnderstanding

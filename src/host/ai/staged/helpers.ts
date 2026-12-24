@@ -26,6 +26,7 @@ export {
   type AmbientMode
 } from '../ambient'
 import { isVirtualSingerModel } from '../scenarioCues'
+import { extractPromptCastIntent, resolveAliasModelExact } from '../castIntent'
 import { normalizeDialogueLineBreaks } from '../validate'
 import type {
   CanonGroundingBriefOptions,
@@ -147,16 +148,19 @@ export function resolveModel(
     )
   if (directByName.length > 0) return directByName[0]
 
-  // 支持「角色名 服装」（如「星乃一歌 校服」「瑞希 私服」「25时KAITO」）
+  // 精确别名 / 粉丝罗马缩写（mzk、mfy、knd、tks、ick 等）/ 日文异体字名 / 带团前缀歌姬
+  const aliasExact = resolveAliasModelExact(view, text, personas)
+  if (aliasExact) return aliasExact
+
+  // 支持「角色名 服装」（如「星乃一歌 校服」「瑞希 私服」「25时KAITO」）；子串匹配只用 >=2 字名字，防止「新」撞上「更新」
   const lowerText = text.toLowerCase()
   for (const primary of view.primaryModels()) {
     const shortName = view.shortName(primary)
     const lowerName = (primary.name ?? '').toLowerCase()
     const lowerShort = shortName.toLowerCase()
-    if (
-      (lowerName && lowerText.includes(lowerName)) ||
-      (lowerShort && lowerText.includes(lowerShort))
-    ) {
+    const nameHit = lowerName.length >= 2 && lowerText.includes(lowerName)
+    const shortHit = lowerShort.length >= 2 && lowerText.includes(lowerShort)
+    if (nameHit || shortHit) {
       let rest = lowerText
       if (lowerName) rest = rest.replace(lowerName, '')
       if (lowerShort) rest = rest.replace(lowerShort, '')
@@ -438,8 +442,17 @@ const SINGLE_LINE_REQUEST_RE =
   /(?:只需要|只要|只需|仅需|仅要|只写|只说|只演|只讲|就)(?:这)?一句|一句话就行|一句就够|只来一句/
 
 export function isSingleLineRequest(text: string): boolean {
-  return SINGLE_LINE_REQUEST_RE.test(String(text ?? ''))
+  const value = String(text ?? '').trim()
+  if (SINGLE_LINE_REQUEST_RE.test(value)) return true
+  // 「宵崎奏说：没关系，我在这里」「XX独白：……」这类单句点单（无多拍换场）
+  return (
+    /^[^，。；\n]{1,12}(?:说|说道|独白)[：:][^\n]{1,90}$/.test(value) &&
+    !/然后|接着|随后|再后来|转场/.test(value)
+  )
 }
+
+/** 供 cast 阶段共用的意图抽取桥接，避免各处重复写单句/团正则。 */
+export { extractPromptCastIntent }
 
 /** 明确发生在当前场景之前的前情句（不是「想起小时候」这类本场演出内容）。 */
 const STRONG_BACKSTORY_RE =

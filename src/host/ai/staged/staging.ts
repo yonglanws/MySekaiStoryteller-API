@@ -599,6 +599,19 @@ function enrichStagingBaseline(
   // 确定性背景守卫：严禁 bg_a000000 等纯黑/纯色转场幕布或空背景泄漏到常规场景
   for (let sIdx = 0; sIdx < staging.scenes.length; sIdx++) {
     const scene = staging.scenes[sIdx]
+    const plannedMatch = plan.scenes?.find((ps) => ps.id === scene.id) ?? plan.scenes?.[sIdx]
+    const sceneLockedBg = plannedMatch ? plan.sceneBackgroundLocks?.[plannedMatch.id] : undefined
+    if (sceneLockedBg) {
+      scene.background = sceneLockedBg
+      const lockedDetail = view.canonicalImageEntry(sceneLockedBg)
+      if (lockedDetail?.category === 'SEKAI世界') scene.isSekai = true
+      scene.ambient = alignSceneAmbient(scene.ambient, {
+        telop: scene.telop,
+        backgroundEntry: lockedDetail,
+        isFlashback: scene.isFlashback
+      })
+      continue
+    }
     const ctxInput = sceneContextAt(sIdx)
     const sceneBgHint = [
       ctxInput.placeInfo,
@@ -617,9 +630,15 @@ function enrichStagingBaseline(
       !currentEntry ||
       (isSolidOrCurtainBackground(currentEntry) && !isExplicitDarkVoidContext(sceneBgHint))
     const placeBg =
-      !scene.isFlashback && !scene.isSekai && !plan.backgroundLock
+      !scene.isFlashback &&
+      !scene.isSekai &&
+      (!plan.backgroundLock ||
+        view.canonicalImageEntry(plan.backgroundLock)?.category !== 'SEKAI世界')
         ? resolveScenePlaceBackground(view, scene.placeInfo, scene.telop, sceneBgHint)
         : ''
+    if (plan.backgroundLock && sceneLockedBg && scene.background === sceneLockedBg) {
+      continue
+    }
     if (placeBg) {
       scene.background = placeBg
     } else if (forbiddenSolidOrMissing) {
@@ -650,7 +669,12 @@ function enrichStagingBaseline(
     if (scene.bgm && scene.bgm !== 'silence' && scene.bgm !== 'keep') {
       const decision = guardSceneBgmSelection(view, scene.bgm, sceneContextAt(sIdx), {
         excludeFiles: usedSafeBgms,
-        allowedUnits
+        allowedUnits,
+        userRequested: Boolean(
+          plan.userBgmLock &&
+            plan.userBgmLock !== 'silence' &&
+            scene.bgm === plan.userBgmLock
+        )
       })
       if (decision.replaced) {
         scene.bgm = decision.finalFile || undefined
@@ -1146,7 +1170,7 @@ export function normalizeStaging(
   const scenes: StagedStagingScene[] = []
   const usedStarts = new Set<number>()
 
-  for (let i = 0; i < rawScenes.slice(0, 4).length; i++) {
+  for (let i = 0; i < rawScenes.slice(0, 8).length; i++) {
     const item = rawScenes[i]
     if (!isRecord(item)) continue
     const idx = i === 0 ? 0 : resolveLineIndex(item.fromLineId ?? item.from ?? item.lineId, lines)
@@ -1156,24 +1180,28 @@ export function normalizeStaging(
     if (activeCast.length === 0) {
       activeCast = plan.cast.slice(0, Math.min(2, plan.cast.length)).map((c) => c.modelId)
     }
-    const isFlashback = toBool(item.isFlashback ?? item.flashback)
-    const isSekai = toBool(item.isSekai ?? item.sekai)
-    let transitionIn = normalizeTransitionKind(item.transitionIn ?? item.transition)
+    const plannedScene =
+      plan.scenes?.find((ps) => ps.id === str(item.id).trim()) ?? plan.scenes?.[i]
+    const lockedBg = plannedScene ? plan.sceneBackgroundLocks?.[plannedScene.id] : undefined
+    const isFlashback = toBool(item.isFlashback ?? item.flashback ?? plannedScene?.isFlashback)
+    let isSekai = toBool(item.isSekai ?? item.sekai ?? plannedScene?.isSekai)
+    let transitionIn = normalizeTransitionKind(item.transitionIn ?? item.transition ?? plannedScene?.transitionIn)
     if (isFlashback && transitionIn === 'black') transitionIn = 'flashback'
-    if (isSekai && transitionIn === 'black') transitionIn = 'sekaiIn'
-    const bgmRaw = str(item.bgm).trim()
-    const bgm =
+    if (isSekai && transitionIn === 'black' && !lockedBg) transitionIn = 'sekaiIn'
+    const bgmRaw = str(item.bgm ?? plannedScene?.bgm).trim()
+    let bgm =
       bgmRaw.toLowerCase() === 'keep'
         ? 'keep'
         : bgmRaw.toLowerCase() === 'silence' || bgmRaw.toLowerCase() === 'bgm00000'
           ? 'silence'
           : matchBgm(view, bgmRaw)
+    if (plan.userBgmLock === 'silence') bgm = 'silence'
+    else if (plan.userBgmLock && scenes.length === 0) bgm = plan.userBgmLock
     const hologramCast = resolveCastIds(item.hologramCast, plan, view)
     const effect = normalizeScenarioEffectName(item.scenarioEffect ?? item.effect)
 
-    const telop = oneLine(item.telop, 40)
-    const placeInfo = oneLine(item.placeInfo ?? item.place, 40)
-    const plannedScene = plan.scenes?.[i]
+    const telop = oneLine(item.telop, 40) || plannedScene?.telop || ''
+    const placeInfo = oneLine(item.placeInfo ?? item.place, 40) || plannedScene?.placeInfo || ''
     const sceneDialogueHint = lines
       .slice(idx, Math.min(lines.length, idx + 8))
       .map((l) => l.content)
@@ -1190,14 +1218,25 @@ export function normalizeStaging(
     ]
       .filter(Boolean)
       .join(' ')
-    const placeBg = !isFlashback && !isSekai
-      ? resolveScenePlaceBackground(view, placeInfo, telop, sceneBgHint)
-      : ''
-    const bg = placeBg || normalizeBackground(
-      view,
-      item.background ?? item.image ?? plan.background,
-      sceneBgHint
+    const placeBg =
+      !isFlashback && !isSekai && !lockedBg
+        ? resolveScenePlaceBackground(view, placeInfo, telop, sceneBgHint)
+        : ''
+    const planLock = plan.backgroundLock
+    const planLockIsSekai = Boolean(
+      planLock && view.canonicalImageEntry(planLock)?.category === 'SEKAI世界'
     )
+    const bg =
+      planLock && !isFlashback && (!isSekai || planLockIsSekai)
+        ? planLock
+        : lockedBg ||
+          placeBg ||
+          normalizeBackground(
+            view,
+            item.background ?? item.image ?? plannedScene?.background ?? plan.background,
+            sceneBgHint
+          )
+    if (lockedBg && view.canonicalImageEntry(lockedBg)?.category === 'SEKAI世界') isSekai = true
     const bgDetail = view.canonicalImageEntry(bg)
     const ambient = alignSceneAmbient(rawAmbient, {
       telop,
@@ -1205,7 +1244,7 @@ export function normalizeStaging(
       isFlashback
     })
     scenes.push({
-      id: str(item.id).trim() || `s${scenes.length + 1}`,
+      id: plannedScene?.id ?? (str(item.id).trim() || `s${scenes.length + 1}`),
       fromLineId: lines[idx].id,
       fromIndex: idx,
       background: bg,

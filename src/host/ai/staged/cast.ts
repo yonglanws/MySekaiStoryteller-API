@@ -7,12 +7,28 @@ import {
   type PersonaEntry
 } from '../personas'
 import {
+  entriesShareLocation,
   formatBgmPromptLine,
   formatImagePromptLine,
   isBackViewModel,
+  isSolidOrCurtainBackground,
   type CatalogView
 } from '../prompt'
 import { normalizeScenarioEffectName } from '../scenarioCues'
+import { findUserRequestedBgm } from '../bgmGuard'
+import {
+  EXPLICIT_OUTFIT_WORD_RE,
+  extractPromptCastIntent,
+  inferExplicitUnitsFromText,
+  isCatalogModelMentioned,
+  isVsCharacterModel,
+  modelUnitKey,
+  unitMainModels,
+  unitVirtualSingers,
+  vsUnitKeyOf,
+  type CastUnitKey,
+  type PromptCastIntent
+} from '../castIntent'
 import {
   alignSceneAmbient,
   ambientTimeHint,
@@ -59,11 +75,7 @@ import type {
   StagedScenePlan
 } from './types'
 
-const EXPLICIT_GROUP_INTENT_RE =
-  /大家|全员|全体|全团|全队|众人|成员们|其他成员|其余成员|队友们|各位|所有人|全員|みんな|三人|四人|五人|聚会|团建|live|演唱会|文化祭|ln线/i
 
-const EXPLICIT_UNIT_NAME_RE =
-  /leo\s*\/?\s*need|leoneed|more\s*more\s*jump|vivid\s*bad\s*squad|wonderlands|nightcord|25时|25時|(?:^|[^a-z])(?:mmj|vbs|wxs?|l\/n)(?:[^a-z]|$)/i
 
 /** 允许 6~8 人明确点名的群像；Normal 模式仍只同屏 2 人，由调度轮换上场。 */
 const EXPLICIT_OUTFIT_CONTEXT_RE =
@@ -74,13 +86,42 @@ const EXPLICIT_MULTI_VARIANT_CONTEXT_RE =
   /另一个世界|另一个自己|另一世界|平行世界|不同世界|不同时间线|另一套|两套|两种造型|不同造型|换装|换上|变身|小时候|童年|幼年|长大后|成年后|两个.{0,6}(?:自己|世界|版本|时间线)|(?:过去|未来|回忆|闪回).{0,8}(?:造型|服装|校服|私服)/
 
 const MAX_CAST_MEMBERS = 8
+const MAX_EXPLICIT_CAST_MEMBERS = 16
+const MAX_MULTI_UNIT_CAST_MEMBERS = 28
+const MAX_ALL_CHARACTERS = 30
+const MAX_PLAN_SCENES = 8
 
-function asksForGroupScene(scene: string, mentionedCount = 0): boolean {
-  const cleaned = scene.replace(META_EVENT_STYLE_RE, '')
-  if (EXPLICIT_GROUP_INTENT_RE.test(cleaned)) return true
-  if (!EXPLICIT_UNIT_NAME_RE.test(cleaned) || !inferUnitFromText(cleaned)) return false
-  // 只出现团名且没有把整团 4 人逐一写出来时按群像补全；已逐一写全 4 人则严格按点名角色。
-  return mentionedCount === 0 || mentionedCount < 4
+const META_EVENT_STYLE_RE = /活动风格|活动剧情|活动卡面|活动向|20\d\d\s*年活动/g
+
+function asksForGroupScene(scene: string, intent?: PromptCastIntent): boolean {
+  if (intent?.singleLine || isSingleLineRequest(scene)) return false
+  const baseGroup = intent
+    ? intent.asksForGroupExpansion
+    : /其他成员|其余成员|全团|全员|全体|所有成员|全部成员|大家|各位|众人|群像/.test(
+        scene.replace(META_EVENT_STYLE_RE, '')
+      )
+  const uScope = intent?.explicitUnitScope
+  // 「杏拉着vbs去猪圈」「带着mmj出门」：单成员 + 明确团名集体作宾语，按团群像处理
+  const dragsUnit =
+    Boolean(uScope) &&
+    /拉着\s*(?:vbs|mmj|ln|l\/n|ws|wonderlands|25时)|带着\s*(?:vbs|mmj|ln|l\/n|ws|25时)|叫上\s*(?:vbs|mmj|ln|ws)|喊上\s*(?:vbs|mmj|ln|ws)/i.test(
+      scene
+    )
+  const bareUnitOnly = Boolean(uScope) && (intent?.mentionedBase.length ?? 0) === 0
+  // 明确写出团名（如「mmj线」「Ln线」「25时」）但没逐一点齐 4 人：按整团群像补全（用显式团关键词而非姓名投票）
+  const namedUnitPartialGroup =
+    Boolean(uScope) && (intent?.mentionedBase.length ?? 0) < 4
+  // 「vbs四人 / ws四人」明确点出某团人数，即使后面还有配角名也按整团补齐
+  const unitSizeCue =
+    /(?:vbs|mmj|ws|ln|l\/n|25时|雷欧尼|leo\s*\/?\s*need)\s*(?:的)?\s*(?:四人|4人|五人|5人|三人|3人)/i.test(
+      scene
+    )
+  const multiUnitCast =
+    (intent?.explicitUnits.length ?? 0) >= 2 &&
+    ((intent?.mentionedBase.length ?? 0) < 4 || Boolean(intent?.asksForGroupExpansion))
+  return Boolean(
+    baseGroup || dragsUnit || bareUnitOnly || namedUnitPartialGroup || unitSizeCue || multiUnitCast
+  )
 }
 
 function modelCharacterKey(model: CatalogModel): string {
@@ -89,136 +130,227 @@ function modelCharacterKey(model: CatalogModel): string {
     : `name:${(model.name || model.shortName || String(model.id)).toLowerCase()}`
 }
 
-const META_EVENT_STYLE_RE = /活动风格|活动剧情|活动卡面|活动向|20\d\d\s*年活动/g
-
-const PERSON_LEFT_DELIM_RE = /[与和跟找对向把给连比让请由被、，。！？（）()“”"‘’'「」『』：:/\s]/
-
-const PERSON_RIGHT_DELIM_RE = /[与和跟对向把给、，。！？（）()“”"‘’'「」『』：:/\s]/
-
-const PERSON_HONORIFIC_SUFFIX_RE =
-  /^(?:前辈|学长|学姐|同学|君|桑|小姐|先生|老师|姐|哥|酱|亲|さん|ちゃん|くん)/
-
-function modelFamilyName(model: CatalogModel): string {
-  const full = (model.name ?? '').trim()
-  const short = (model.shortName ?? '').trim()
-  if (full && short && full.length > short.length && full.endsWith(short)) {
-    return full.slice(0, full.length - short.length)
-  }
-  return ''
-}
-
-function hasHonorificMention(scene: string, base: string): boolean {
-  if (!base || base.length < 2) return false
-  let idx = scene.indexOf(base)
-  while (idx !== -1) {
-    if (PERSON_HONORIFIC_SUFFIX_RE.test(scene.slice(idx + base.length))) return true
-    idx = scene.indexOf(base, idx + 1)
-  }
-  return false
-}
-
-const SINGLE_CHAR_NON_NAME_WORDS: Record<string, RegExp> = {
-  类: /类型|类似|种类|分类|人类|同类|这类|那类|此类|另类|肉类|酒类|鱼类|鸟类|门类|之类|各类|全类|品类|大类/,
-  司: /公司|司机|上司|司令|司仪|司法|司空|司职|司马|有司/,
-  遥: /遥远|遥望|遥控|逍遥|遥想|遥感|遥测|遥相|路遥/,
-  奏: /演奏|合奏|伴奏|前奏|间奏|节奏|独奏|重奏|奏效|奏章|奏折|奏鸣|先斩后奏/,
-  杏: /银杏|杏仁|杏花|杏色|杏黄|杏子|青杏/,
-  铃: /铃声|铃铛|门铃|电铃|响铃|风铃|闹铃|哑铃|铃兰/,
-  连: /连续|连线|连夜|连日|连同|连连|牵连|接连|连接|连带|连累|连衣|连忙|连载|连贯|连锁|连胜|连任|连长|连队|一连|连日|相连|流连/
-}
-
-function hasSingleCharNameMention(scene: string, shortName: string): boolean {
-  if (!scene || shortName.length !== 1) return false
-  const compoundRe = SINGLE_CHAR_NON_NAME_WORDS[shortName]
-  let idx = scene.indexOf(shortName)
-  while (idx !== -1) {
-    const prev = idx > 0 ? scene[idx - 1] : ''
-    const next = idx + 1 < scene.length ? scene[idx + 1] : ''
-    const leftOk = idx === 0 || PERSON_LEFT_DELIM_RE.test(prev)
-    const rightSepOk = idx + 1 === scene.length || PERSON_RIGHT_DELIM_RE.test(next)
-    const honorificOk = PERSON_HONORIFIC_SUFFIX_RE.test(scene.slice(idx + 1))
-    // 「连」作副词（如「连我都忘了」）高频误判，仅在明确人名并列/介词称谓且非后续代词时匹配
-    const particleGuard =
-      shortName !== '连' ||
-      ((prev === '' || /[与和跟对向把给、，：:「『（\s]/.test(prev)) &&
-        !/^[我你他她它这那谁也都很再]/.test(next))
-    let spansCompound = false
-    if (compoundRe) {
-      const window2Left = scene.slice(Math.max(0, idx - 1), idx + 1)
-      const window2Right = scene.slice(idx, Math.min(scene.length, idx + 2))
-      const window3 = scene.slice(Math.max(0, idx - 1), Math.min(scene.length, idx + 2))
-      const window4 = scene.slice(Math.max(0, idx - 2), Math.min(scene.length, idx + 3))
-      if (
-        compoundRe.test(window2Left) ||
-        compoundRe.test(window2Right) ||
-        compoundRe.test(window3) ||
-        compoundRe.test(window4)
-      ) {
-        spansCompound = true
-      }
-    }
-    if (!spansCompound && particleGuard && (leftOk || rightSepOk || honorificOk)) {
-      return true
-    }
-    idx = scene.indexOf(shortName, idx + 1)
-  }
-  return false
+function memberCharKey(view: CatalogView, member: Pick<StagedCastMember, 'modelId'>): string {
+  const model = view.modelById(member.modelId)
+  return model ? modelCharacterKey(model) : `id:${member.modelId}`
 }
 
 function isModelMentionedInScene(
   scene: string,
   model: CatalogModel,
-  familyCounts?: Map<string, number>
+  personas?: PersonaEntry[]
 ): boolean {
-  if (model.name && scene.includes(model.name)) return true
-  const short = (model.shortName ?? '').trim()
-  if (!short) return false
-  if (short.length >= 2 && scene.includes(short)) return true
-  if (short.length === 1 && hasSingleCharNameMention(scene, short)) return true
-  // 姓氏+敬语（如「神代前辈」）也要识别成点名；同姓多人时避免把两个都拉进 cast。
-  const family = modelFamilyName(model)
-  if (family.length >= 2) {
-    const count = familyCounts?.get(family) ?? 1
-    if (count <= 1 && hasHonorificMention(scene, family)) return true
-  }
-  return false
+  return isCatalogModelMentioned(scene, model, personas)
 }
 
-function findMentionedPrimaryModels(scene: string, models: CatalogModel[]): CatalogModel[] {
-  const familyCounts = new Map<string, number>()
-  for (const model of models) {
-    const family = modelFamilyName(model)
-    if (!family) continue
-    familyCounts.set(family, (familyCounts.get(family) ?? 0) + 1)
-  }
-  const seenChar = new Set<string>()
-  const picked: CatalogModel[] = []
-  for (const model of models) {
-    const key =
-      typeof model.characterId === 'number'
-        ? `char:${model.characterId}`
-        : `name:${model.name.toLowerCase()}`
-    if (seenChar.has(key)) continue
-    if (isModelMentionedInScene(scene, model, familyCounts)) {
-      seenChar.add(key)
-      picked.push(model)
-    }
-  }
-  return picked
-}
-
-function isGroupPrompt(scene: string, view: CatalogView): boolean {
+function isGroupPrompt(scene: string, view: CatalogView, personas: PersonaEntry[] = []): boolean {
   if (view.models.length < 3) return false
-  const mentionedCount = findMentionedPrimaryModels(scene, view.primaryModels()).length
-  if (mentionedCount >= 3) return true
-  const cleanedScene = scene.replace(META_EVENT_STYLE_RE, '')
-  if (mentionedCount >= 1) {
-    return EXPLICIT_GROUP_INTENT_RE.test(cleanedScene)
+  const intent = extractPromptCastIntent(view, scene, personas)
+  return asksForGroupScene(scene, intent) || intent.mentioned.length >= 3
+}
+
+/**
+ * 统一把 LLM 选出的 cast 与确定性点名/团群像意图合并收敛。
+ * normalizeCastPlan 与 fallbackCastPlan 共用，保证 LLM 截断/跑歪甚至完全失败时演员表也不跑偏。
+ */
+function assembleDeterministicCast(
+  view: CatalogView,
+  options: StagedPromptOptions,
+  llmCast: StagedCastMember[],
+  intent: PromptCastIntent
+): StagedCastMember[] {
+  const scene = options.scene
+  const isGroup = asksForGroupScene(scene, intent)
+  const outfitSceneContext =
+    EXPLICIT_OUTFIT_WORD_RE.test(scene) || /练习室|练习服|排练室/.test(scene)
+
+  const memberModel = (m: StagedCastMember): CatalogModel | null => view.modelById(m.modelId)
+
+  // 为某个被点名角色挑最终模型：优先保留 LLM 选的合适变体与 role；若用户明确指定了团版/服装则强制对齐
+  const memberForPreferred = (base: CatalogModel, preferred: CatalogModel): StagedCastMember => {
+    const existing = llmCast.find((c) => {
+      const cm = memberModel(c)
+      return cm ? modelCharacterKey(cm) === modelCharacterKey(base) : false
+    })
+    const existingModel = existing ? memberModel(existing) : null
+    let chosenModel = preferred
+    if (existingModel) {
+      const sameChar = modelCharacterKey(existingModel) === modelCharacterKey(preferred)
+      if (sameChar) {
+        if (isVsCharacterModel(preferred) && vsUnitKeyOf(preferred)) {
+          // 团版歌姬必须是对应世界线的变体（不能拿原皮 normal 糊弄 25 时/空白世界）
+          chosenModel = preferred
+        } else if (outfitSceneContext) {
+          const wanted = view.resolveOutfitVariant(base, scene) ?? preferred
+          chosenModel = wanted
+        } else {
+          chosenModel = existingModel
+        }
+      }
+    }
+    return castMemberFor(view, chosenModel, existing?.role ?? '')
   }
-  return (
-    EXPLICIT_GROUP_INTENT_RE.test(cleanedScene) ||
-    /社团|排练|25时|nightcord|leo\/need|mmj|vbs|ws|wxs|sekai/i.test(cleanedScene)
-  )
+
+  const requiredMembers: StagedCastMember[] = []
+  for (let i = 0; i < intent.mentioned.length; i++) {
+    const pref = intent.mentioned[i]
+    const base = intent.mentionedBase[i] ?? pref
+    if (intent.multiVariantIntent) {
+      const bck = modelCharacterKey(base)
+      const existingVariants = llmCast.filter((c) => {
+        const cm = memberModel(c)
+        return cm && modelCharacterKey(cm) === bck
+      })
+      if (existingVariants.length > 0) {
+        for (const ev of existingVariants) {
+          if (!requiredMembers.some((x) => x.modelId === ev.modelId)) requiredMembers.push(ev)
+        }
+        continue
+      }
+    }
+    const m = memberForPreferred(base, pref)
+    const isDup = requiredMembers.some((x) =>
+      intent.multiVariantIntent
+        ? x.modelId === m.modelId
+        : memberCharKey(view, x) === memberCharKey(view, m)
+    )
+    if (!isDup) requiredMembers.push(m)
+  }
+
+  const singleLine = intent.singleLine || isSingleLineRequest(scene)
+  if (singleLine && requiredMembers.length >= 1) {
+    return requiredMembers.slice(0, 1)
+  }
+  if (singleLine && llmCast.length > 0) {
+    return llmCast.slice(0, 1)
+  }
+
+  const multiUnitGroup = intent.explicitUnits.length >= 2 && isGroup
+  const hardCap = intent.wantsAllCharacters
+    ? MAX_ALL_CHARACTERS
+    : multiUnitGroup
+      ? MAX_MULTI_UNIT_CAST_MEMBERS
+      : isGroup
+        ? MAX_EXPLICIT_CAST_MEMBERS
+        : MAX_EXPLICIT_CAST_MEMBERS
+
+  const result: StagedCastMember[] = []
+  const pushMember = (m: StagedCastMember): void => {
+    if (result.length >= hardCap) return
+    const ck = memberCharKey(view, m)
+    if (result.some((x) => x.modelId === m.modelId || memberCharKey(view, x) === ck)) return
+    result.push(m)
+  }
+
+  if (intent.wantsAllCharacters) {
+    for (const m of requiredMembers) pushMember(m)
+    const allMain = view
+      .primaryModels()
+      .filter((m) => !m.isSubCharacter)
+      .sort((a, b) => (a.characterId ?? 99) - (b.characterId ?? 99) || a.id - b.id)
+    for (const base of allMain) {
+      const model = outfitSceneContext
+        ? (view.resolveOutfitVariant(base, scene) ?? base)
+        : base
+      pushMember(castMemberFor(view, model, ''))
+    }
+    return result
+  }
+
+  if (isGroup) {
+    for (const m of requiredMembers) pushMember(m)
+
+    if (multiUnitGroup) {
+      // 多团接力（先 Ln…然后 MMJ… VBS… WS… 25…）：每个明确提到的团都补齐本团 4 名成员
+      for (const unit of intent.explicitUnits) {
+        for (const base of unitMainModels(view, unit)) {
+          const model = outfitSceneContext
+            ? (view.resolveOutfitVariant(base, scene) ?? base)
+            : base
+          pushMember(castMemberFor(view, model, ''))
+        }
+      }
+      if (intent.wantsVirtualSingers) {
+        // 「包括歌姬」：补齐真实的虚拟歌姬模型（每个 VS 角色不重复堆人），绝不拿 NPC sub_diva 凑数
+        const vsAdded = new Set<number>()
+        for (const m of result) {
+          const cm = memberModel(m)
+          if (cm && isVsCharacterModel(cm) && typeof cm.characterId === 'number') {
+            vsAdded.add(cm.characterId)
+          }
+        }
+        for (const unit of intent.explicitUnits) {
+          for (const vs of unitVirtualSingers(view, unit)) {
+            if (result.length >= hardCap) break
+            if (typeof vs.characterId === 'number' && vsAdded.has(vs.characterId)) continue
+            if (typeof vs.characterId === 'number') vsAdded.add(vs.characterId)
+            pushMember(castMemberFor(view, vs, ''))
+          }
+        }
+      }
+      return result
+    } else if (intent.ensembleUnitScope) {
+      const unit = intent.ensembleUnitScope
+      const includeUnitVs =
+        intent.wantsVirtualSingers ||
+        (intent.mentionsSekai &&
+          (intent.mentionedBase.length === 0 ||
+            intent.mentionedBase.every((m) => modelUnitKey(m) === unit)))
+      const unitHumanModels = unitMainModels(view, unit)
+      const unitVsModels = includeUnitVs ? unitVirtualSingers(view, unit) : []
+      const unitTotalNeeded = requiredMembers.length + unitHumanModels.length + unitVsModels.length
+      // 若用户点名 10 人（含跨团）还要团群像，硬上限自动放大到能装下全部必入成员，绝不挤掉点名角色
+      const effectiveCap = Math.min(MAX_MULTI_UNIT_CAST_MEMBERS, Math.max(hardCap, Math.min(unitTotalNeeded, MAX_MULTI_UNIT_CAST_MEMBERS)))
+      const pushGroup = (m: StagedCastMember): void => {
+        if (result.length >= effectiveCap) return
+        pushMember(m)
+      }
+
+      for (const base of unitHumanModels) {
+        const model = outfitSceneContext
+          ? (view.resolveOutfitVariant(base, scene) ?? base)
+          : base
+        pushGroup(castMemberFor(view, model, ''))
+      }
+      for (const vs of unitVsModels) pushGroup(castMemberFor(view, vs, ''))
+      // 未逐一点名人名或明确要歌姬/SEKAI 语境时，允许保留 LLM 选的本团/无团歌姬（仍排除路人 sub_diva 与别团歌姬）
+      for (const extra of llmCast) {
+        if (result.length >= hardCap) break
+        const cm = memberModel(extra)
+        if (!cm || cm.cloudId === 'sub_diva' || cm.isSubCharacter) continue
+        if (!isVsCharacterModel(cm)) continue
+        if (intent.mentionedBase.length > 0 && !intent.wantsVirtualSingers && !intent.mentionsSekai) continue
+        const cu = modelUnitKey(cm)
+        if (!cu || cu === unit) pushGroup(extra)
+      }
+      void effectiveCap
+      return result
+    }
+
+    // 无明确单团作用域的群像（如「心羽和大家」但跨团）：只留 LLM 选出的、与点名角色不冲突的成员并保留点名角色
+    for (const extra of llmCast) {
+      if (result.length >= MAX_EXPLICIT_CAST_MEMBERS) break
+      pushMember(extra)
+    }
+    return result
+  }
+
+  // 非群像：严格尊重用户点名
+  if (requiredMembers.length >= 2) {
+    return requiredMembers.slice(0, MAX_EXPLICIT_CAST_MEMBERS)
+  }
+  if (requiredMembers.length === 1) {
+    if (/独白|单人|独自|一个人/.test(scene) && !/碰到|遇到|来找|搭档|和.{1,4}(?:聊天|一起)/.test(scene)) {
+      return requiredMembers.slice(0, 1)
+    }
+    // 单人点名未要群像：最多再配 1 名 LLM 选出的对手戏搭档（共 1~2 人），杜绝膨胀成 8 人
+    const first = requiredMembers[0]
+    const firstCk = memberCharKey(view, first)
+    const partner = llmCast.find((c) => memberCharKey(view, c) !== firstCk)
+    return partner ? [first, partner] : [first]
+  }
+
+  return llmCast.slice(0, MAX_CAST_MEMBERS)
 }
 
 // ---------------------------------------------------------------------------
@@ -257,10 +389,15 @@ function compactOutfitOptions(view: CatalogView, model: CatalogModel, scene: str
 
 export function buildCastPrompt(view: CatalogView, options: StagedPromptOptions): StagedMessages {
   const budget = lineBudget(options.targetMinutes)
+  const intent = extractPromptCastIntent(view, options.scene, options.personas)
   const primary = view.primaryModels()
   const mainRoster = primary.filter((m) => !m.isSubCharacter)
-  const subRosterAll = primary.filter((m) => m.isSubCharacter)
-  const subMentioned = subRosterAll.filter((m) => isModelMentionedInScene(options.scene, m))
+  const subRosterAll = primary.filter(
+    (m) => m.isSubCharacter && m.cloudId !== 'sub_diva'
+  )
+  const subMentioned = subRosterAll.filter((m) =>
+    isModelMentionedInScene(options.scene, m, options.personas)
+  )
   const subShown = [
     ...subMentioned,
     ...subRosterAll
@@ -268,12 +405,11 @@ export function buildCastPrompt(view: CatalogView, options: StagedPromptOptions)
       .slice(0, Math.max(0, 12 - subMentioned.length))
   ]
 
-  const mentionedModels = findMentionedPrimaryModels(options.scene, primary)
-  const mentionedSet = new Set(mentionedModels.map((m) => m.id))
-  const sceneUnitHint = inferUnitFromText(options.scene)
-  const cleanedSceneForGroup = options.scene.replace(META_EVENT_STYLE_RE, '')
-  const asksForGroup = asksForGroupScene(options.scene, mentionedModels.length)
-  const groupStyle = isGroupPrompt(options.scene, view)
+  const mentionedModels = intent.mentioned
+  const mentionedSet = new Set(intent.mentionedBase.map((m) => m.id))
+  const sceneUnitHint = intent.explicitUnitScope ?? inferUnitFromText(options.scene)
+  const asksForGroup = asksForGroupScene(options.scene, intent)
+  const groupStyle = isGroupPrompt(options.scene, view, options.personas)
   const richRoster = mainRoster.length <= 6
   const models = mainRoster
     .map((model) => {
@@ -289,10 +425,14 @@ export function buildCastPrompt(view: CatalogView, options: StagedPromptOptions)
         Boolean(sceneUnitHint && normalizeUnit(persona?.unit) === sceneUnitHint)
       const digest = personaSummary(
         persona,
-        mentionedSet.has(model.id) ? 2200 : isFocused ? 1100 : 260
+        mentionedSet.has(model.id) ? 1800 : isFocused ? 950 : 240
       )
       const outfits = compactOutfitOptions(view, model, options.scene)
-      return `- modelId=${model.id} ${view.shortName(model)}${group}${outfits}${
+      const displayLabel =
+        model.name && model.name !== view.shortName(model)
+          ? `${model.name}（简称${view.shortName(model)}）`
+          : view.shortName(model)
+      return `- modelId=${model.id} ${displayLabel}${group}${outfits}${
         digest ? `\n${digest}` : ''
       }`
     })
@@ -468,7 +608,8 @@ export function buildCastPrompt(view: CatalogView, options: StagedPromptOptions)
   const mentionedLabels = mentionedModels
     .map((m) => `${view.shortName(m)}(modelId=${m.id})`)
     .join('、')
-  const singleLine = isSingleLineRequest(options.scene)
+  const singleLine = isSingleLineRequest(options.scene) || intent.singleLine
+  const userBgmLock = findUserRequestedBgm(view.bgmDetailsList(), options.scene)
   const castRule =
     view.models.length <= 2
       ? '从角色池选 1~2 名角色（默认 2 人；仅明确要求独白时选 1 人）。'
@@ -488,10 +629,20 @@ export function buildCastPrompt(view: CatalogView, options: StagedPromptOptions)
                 }，用 scenes 或 stageGroup 安排每幕 1~2 人在场（官方 Normal 模式每次最多 2 人同台，通过 2 人交叠淡出淡入轮换上场）。`
               : '按场景需要选 **2~8 名角色**（双人对话选 2 人，日常同框为主、内心独白或思索时也允许切单人 Center 留白；团体/活动场景选 3~8 人并按场景或对话轮换保持每次最多 2 人在场；仅明确独白选 1 人），严禁擅自加入未提及的多余角色。'
 
+  const vsRule = intent.wantsVirtualSingers
+    ? '\n- **虚拟歌姬防坑**：用户说的「歌姬/虚拟歌姬」指 Project SEKAI 的虚拟歌手（初音未来/镜音铃/镜音连/巡音流歌/MEIKO/KAITO），**严禁选名叫「歌姬」的路人 NPC（sub_diva）**；若指定了某团世界线，选该世界线的虚拟歌姬造型。'
+    : ''
+  const bgmUserRule =
+    userBgmLock === 'silence'
+      ? '\n- **用户指定不要 BGM**：所有幕次的 `bgm` 写 `"silence"`，不要自行加配乐。'
+      : userBgmLock
+        ? `\n- **用户明确指定 BGM**：首幕 \`bgm\` 必须使用 \`${userBgmLock}\`（已从目录精确解析），不要擅自换成其他曲目。`
+        : ''
+
   return {
     system: [
       '你是 Project SEKAI 风格视觉小说的编剧兼总导演。',
-      '这是五阶段创作的第一轮（Episode Beat Sheet）：选角（1~8人）、设计小事件，并按剧情需要规划 1~3 幕节奏表（scenes；连续同时空对话只写 1 幕即可）。',
+      '这是五阶段创作的第一轮（Episode Beat Sheet）：选角（1~8人；用户点名或明确多团群像时可更多）、设计小事件，并按剧情需要规划 1~3 幕节奏表（scenes；连续同时空对话只写 1 幕，多团/多地点切换最多 8 幕）。',
       '用户原始要求是最高优先级的第一真相源：先逐字逐句读原文，再拆解本场事件、前情背景、知识边界、称呼设定、风格与禁忌；用户明确写出的设定不得改写、合并或降级成泛泛概括。',
       '不要写台词正文，不要写动作编号。只输出一个 JSON 对象。'
     ].join('\n'),
@@ -516,12 +667,12 @@ ${backgrounds || '（目录暂未提供背景）'}
 ${bgmList || '（可使用 keep 或 silence）'}
 
 ## 选角与分幕要求
-- ${castRule}
+- ${castRule}${vsRule}${bgmUserRule}
 - **服装贴合提示词**：用户点名了服装（演出服/队服/校服/私服/特定活动服）时，必须从该角色的 \`[服装: ...=ID]\` 里选对应的 modelId；同名服装不存在就选最接近的一档，并在 role 里注明，不能因为默认服装更熟就忽略。
 - 若用户描述涉及明确的三方关系冲突（例如「真冬 + 真冬母亲 + 25时 KAITO」），请勿删掉核心当事人导致其余两人隔空争执，应一并选入 \`cast\`（通过 Normal 每次最多 2 人同框轮换呈现）；非「世界」持有者不直接肉身进入 SEKAI，虚拟歌手介入现实场景优先使用手机全息投影或梦境/错觉包装。
 - 给每个角色标明本场功能（谁发起、谁回应、谁吐槽、谁压轴）。
-- **自然分幕（1~3 幕 scenes，不强制凑数）**：
-  - 同一地点、同一时段的连续对话只规划 **1 幕（s1）** 即可，切勿硬拆成 2~3 幕；仅当真正需要换地点、跳时间、插回忆或出入 SEKAI 时才拆出第 2~3 幕。
+- **自然分幕（1~3 幕 scenes，不强制凑数；多团/多地点明确切换时最多 8 幕）**：
+  - 同一地点、同一时段的连续对话只规划 **1 幕（s1）** 即可，切勿硬拆成 2~3 幕；仅当真正需要换地点、跳时间、插回忆、出入 SEKAI 或切换不同团体场景（如「先 Ln 再 MMJ」）时才拆出后续幕（id 依次 s1、s2、s3…，每个用户点名的地点/团体单元都要对应到一幕）。
   - 每幕写明 \`id\`（s1/s2/s3）、\`summary\`、\`background\`（必须来自可用背景清单中的真实场景背景，严禁使用纯黑/纯色过渡幕布如 \`bg_a000000\` 或 \`特效与纯色\`）、\`ambient\`（normal/evening/night）、\`activeCast\`（1~2 名本幕起手在场角色名，Normal 模式每次最多 2 人）。
   - 合理规划转场与标题条：首幕可用 \`telop\`（时间/气氛短标题，如「放学后」）或 \`placeInfo\`（左上角地点条）；后续幕次可用 \`transitionIn\`：\`sideFade\`（横向遮罩擦除）、\`flashback\`（白光闪入回忆：WhiteOut->FlashbackIn->WhiteIn）、\`sekaiIn\`/\`sekaiOut\`（出入 SEKAI）或 \`black\`。
   - 若场景涉及回忆，标注 \`isFlashback: true\`、\`transitionIn: "flashback"\`；若涉及出入 SEKAI，标注 \`isSekai: true\` 与 \`sekaiIn\`/\`sekaiOut\`。
@@ -542,13 +693,13 @@ ${bgmList || '（可使用 keep 或 silence）'}
 - **场景质感（sceneTexture）**：写清本场谁的手上在做什么、环境里有什么声音/光线/气味（如「司蹲在舞台边用胶带补道具，侧幕被风吹得沙沙响」）。台词要长在这个质感上，人物手上有事做，不要两个人在真空里对话。
 - **私人小习惯（characterHabits）**：给每个主要角色一个本场会露出的私人小习惯/小动作（转笔、拽袖口、把便当盒摆正、笑到一半收住），不是通用口头禅；后续台词与表演要自然用到，不要解释。
 - **情绪身体先行（emotionalTell）**：指出情绪最重的那一拍，角色身体先于台词做了什么（手指停在半空、把杯子放歪、笑到一半收住），供表演阶段选动作。
-- **两两称呼表（pairwiseAddress）**：列出入选角色彼此的准确官方中文称呼与日文称呼/敬语（如 zh/ja），供后续对白与日文配音翻译严格遵守；用户明确写出的称呼设定必须原样体现且优先级最高。
+- **两两称呼表（pairwiseAddress）**：只列用户原文明确指定的称呼或极特殊的非默认昵称，**最多 8 条**（普通两两称呼宿主会自动按人设库补全，严禁把 N×N 组合全部列一遍！）。
 - **多面检索查询（retrievalQueries）**：给出 2~3 条简短精准的检索短语（plot 剧情事件、voice 角色互动口吻、worldview 地点/设定），用于下一阶段检索官方参考语料。
 
 ## 输出 JSON
 ${JSON.stringify(example)}
 
-只输出 JSON 对象本身（紧凑写法，不要缩进或 markdown），不要解释。`
+只输出 JSON 对象本身（紧凑写法，不要缩进或 markdown），不要解释；字符串精炼（普通字段每条 <= 40 字），优先保证整个 JSON 完整闭合。`
   }
 }
 
@@ -561,9 +712,8 @@ export function buildQuickCastPrompt(view: CatalogView, options: QuickCastOption
   const roster = primary
     .filter(
       (m) =>
-        !m.isSubCharacter ||
-        (m.name && options.scene.includes(m.name)) ||
-        (m.shortName && options.scene.includes(m.shortName))
+        (!m.isSubCharacter && m.cloudId !== 'sub_diva') ||
+        isCatalogModelMentioned(options.scene, m, options.personas)
     )
     .map((model) => {
       const persona = personaFor(options.personas, model)
@@ -630,6 +780,342 @@ function appendPromptItem(target: string[], value: string, limit: number): void 
   if (!exists && target.length < limit) target.push(text)
 }
 
+function unitSekaiQuery(unit: CastUnitKey): string {
+  switch (unit) {
+    case '25时':
+      return '无人「世界」'
+    case 'Leo/need':
+      return '教室「世界」'
+    case 'MORE MORE JUMP!':
+      return '舞台「世界」'
+    case 'Vivid BAD SQUAD':
+      return '街头「世界」'
+    case 'Wonderlands x Showtime':
+      return '奇幻乐园「世界」'
+  }
+}
+
+function findUnitStageBackground(view: CatalogView, unit: CastUnitKey, sceneText: string): string {
+  // 若提示词在该团附近点名了地点（如「VBS的咖啡厅」「MMJ的舞台」「25的无人世界」），优先用该地点
+  const unitRe =
+    unit === '25时'
+      ? /25时|无人世界|空无世界|空白世界/i
+      : unit === 'Leo/need'
+        ? /leo[\s/_-]*need|l\/n|\bln\b|雷欧尼/i
+        : unit === 'MORE MORE JUMP!'
+          ? /mmj|more\s*more\s*jump/i
+          : unit === 'Vivid BAD SQUAD'
+            ? /vbs|vivid\s*bad\s*squad/i
+            : /\bws\b|wonderlands/i
+  const m = unitRe.exec(sceneText)
+  if (m && m.index !== undefined) {
+    // 只截取该团所在的子句，避免 +28 字窗口越过「然后/画面转到」串到下一个团的地点词
+    const afterRaw = sceneText.slice(m.index + m[0].length, m.index + m[0].length + 24)
+    const after = afterRaw.split(/[，。；、\n]|然后|接着|随后|画面|转到|切换到|切换到/)[0] ?? ''
+    const win = `${sceneText.slice(Math.max(0, m.index - 6), m.index + m[0].length)}${after}`
+    const locRe =
+      /(无人世界|空白世界|教室世界|舞台世界|街头世界|奇幻世界|奇幻乐园|咖啡厅|咖啡馆|咖啡店|舞台|LiveHouse|livehouse)/i.exec(
+        win
+      )
+    if (locRe) {
+      const kw = locRe[1]
+      if (/世界/.test(kw)) {
+        const se = view.canonicalImageEntry(kw)
+        if (se) return se.file
+      }
+      const query = /咖啡/.test(kw) ? '咖啡店' : /live/i.test(kw) ? 'LiveHouse' : kw
+      const hit = view.canonicalImageEntry(query, `${unit} ${win}`)
+      if (hit && !isSolidOrCurtainBackground(hit)) return hit.file
+    }
+  }
+  const se = view.canonicalImageEntry(unitSekaiQuery(unit))
+  if (se && !isSolidOrCurtainBackground(se)) return se.file
+  const fallback = view.pickScenicFallbackImage(`${unit} ${sceneText}`)
+  return fallback || view.defaultImage()
+}
+
+function rotatePairNames(cast: StagedCastMember[], index: number): string[] {
+  if (cast.length <= 2) return cast.map((c) => c.name)
+  const start = (index * 2) % cast.length
+  return [cast[start].name, cast[(start + 1) % cast.length].name]
+}
+
+function buildFinalizedScenes(
+  view: CatalogView,
+  options: StagedPromptOptions,
+  rawScenes: unknown[],
+  outline: string[],
+  cast: StagedCastMember[],
+  intent: PromptCastIntent,
+  fallbackDoc: { background?: unknown; image?: unknown; scene?: unknown; event?: unknown; logline?: unknown }
+): {
+  scenes: StagedScenePlan[]
+  defaultBg: string
+  backgroundLock?: string
+  sceneBackgroundLocks?: Record<string, string>
+  userBgmLock?: string
+} {
+  const backgroundLock = view.explicitBackgroundLock(options.scene) ?? undefined
+  const planBgHint = [
+    options.scene,
+    str(fallbackDoc.event),
+    str(fallbackDoc.logline),
+    cast.map((c) => c.name).join(' ')
+  ]
+    .filter(Boolean)
+    .join(' ')
+  const defaultBg =
+    backgroundLock ||
+    normalizeBackground(view, fallbackDoc.background ?? fallbackDoc.image ?? fallbackDoc.scene, planBgHint)
+  const scenes: StagedScenePlan[] = []
+
+  for (const [index, item] of rawScenes.slice(0, MAX_PLAN_SCENES).entries()) {
+    if (!isRecord(item)) continue
+    const active = resolveCastNameList(
+      item.activeCast ?? item.cast ?? item.speakers,
+      cast,
+      view,
+      options.personas
+    ).slice(0, 2)
+    const fallbackActive = rotatePairNames(cast, index)
+    const isFlashback = toBool(item.isFlashback ?? item.flashback)
+    let isSekai = toBool(item.isSekai ?? item.sekai)
+    let transitionIn = normalizeTransitionKind(item.transitionIn ?? item.transition)
+    if (isFlashback && transitionIn === 'black') transitionIn = 'flashback'
+    const bgmRaw = str(item.bgm).trim()
+    const bgm =
+      bgmRaw.toLowerCase() === 'keep'
+        ? 'keep'
+        : bgmRaw.toLowerCase() === 'silence' || bgmRaw.toLowerCase() === 'bgm00000'
+          ? 'silence'
+          : matchBgm(view, bgmRaw)
+    const effect = normalizeScenarioEffectName(item.scenarioEffect ?? item.effect)
+    const scenePlaceInfo = oneLine(item.placeInfo ?? item.place, 40)
+    const sceneTelop = oneLine(item.telop, 40)
+    const sceneSummary = oneLine(item.summary ?? item.description, 160) || outline[index] || ''
+    const rawAmbient = normalizeAmbient(item.ambient ?? item.timeOfDay)
+    const sceneBgHint = [
+      scenePlaceInfo,
+      sceneTelop,
+      ambientTimeHint(rawAmbient),
+      cast.map((c) => c.name).join(' '),
+      sceneSummary
+    ]
+      .filter(Boolean)
+      .join(' ')
+    const placeBackground =
+      !isFlashback && !isSekai
+        ? resolveScenePlaceBackground(view, scenePlaceInfo, sceneTelop, sceneBgHint)
+        : ''
+    const lockIsSekai = Boolean(
+      backgroundLock && view.canonicalImageEntry(backgroundLock)?.category === 'SEKAI世界'
+    )
+    let sceneBackground =
+      backgroundLock && !isFlashback && (!isSekai || lockIsSekai)
+        ? backgroundLock
+        : placeBackground ||
+          normalizeBackground(view, item.background ?? item.image ?? defaultBg, sceneBgHint)
+    // 若模型把非 SEKAI 背景填给了明确在 SEKAI 的幕（或反之用户没锁背景但场景发生在 SEKAI），按 SEKAI 名纠偏
+    if (!backgroundLock && isSekai && item.background) {
+      const se = view.canonicalImageEntry(scenePlaceInfo || str(item.background))
+      if (se && se.category === 'SEKAI世界') sceneBackground = se.file
+    }
+    const sceneBgDetail = view.canonicalImageEntry(sceneBackground)
+    if (sceneBgDetail?.category === 'SEKAI世界') isSekai = true
+    if (isSekai && isFlashback) isSekai = false
+    scenes.push({
+      id: str(item.id).trim() || `s${index + 1}`,
+      summary: sceneSummary,
+      background: sceneBackground,
+      ambient: alignSceneAmbient(rawAmbient, {
+        telop: sceneTelop,
+        backgroundEntry: sceneBgDetail,
+        isFlashback
+      }),
+      ...(sceneTelop ? { telop: sceneTelop } : {}),
+      ...(scenePlaceInfo ? { placeInfo: scenePlaceInfo } : {}),
+      transitionIn,
+      ...(isFlashback ? { isFlashback: true } : {}),
+      ...(isSekai ? { isSekai: true } : {}),
+      activeCast:
+        active.length > 0 ? active.slice(0, 2) : fallbackActive.length > 0 ? fallbackActive : cast.slice(0, 1).map((c) => c.name),
+      ...(bgm ? { bgm } : {}),
+      ...(effect ? { scenarioEffect: effect } : {})
+    })
+  }
+
+  if (scenes.length === 0) {
+    const initialPair = rotatePairNames(cast, 0)
+    scenes.push({
+      id: 's1',
+      summary: oneLine(fallbackDoc.event || fallbackDoc.logline || options.scene, 160),
+      background: defaultBg,
+      ambient: 'normal',
+      transitionIn: 'black',
+      activeCast: initialPair.length > 0 ? initialPair : []
+    })
+  }
+
+  // 多团接力提示词里模型漏写的团（或截断丢掉后半段 scenes）：按原文团序对齐/补齐分幕
+  const hasMultiSeqCue =
+    intent.explicitUnits.length >= 2 &&
+    /先|然后|接着|随后|还有|画面|切换|分别|最后|转到/.test(options.scene)
+  if (hasMultiSeqCue && intent.explicitUnits.length <= MAX_PLAN_SCENES) {
+    const usedOrig = new Set<number>()
+    const orderedScenes: StagedScenePlan[] = []
+    intent.explicitUnits.forEach((unit, ui) => {
+      // 找一个明确属于该团的原始分幕保留其 summary/bgm/transition 意图
+      let matchIdx = -1
+      scenes.forEach((s, si) => {
+        if (usedOrig.has(si)) return
+        const textUnits = inferExplicitUnitsFromText(`${s.placeInfo ?? ''} ${s.telop ?? ''} ${s.summary}`)
+        if (textUnits.includes(unit) && matchIdx === -1) matchIdx = si
+      })
+      let baseScene: StagedScenePlan | undefined
+      if (matchIdx >= 0) {
+        usedOrig.add(matchIdx)
+        baseScene = scenes[matchIdx]
+      } else if (!scenes.every((_, si) => usedOrig.has(si)) && scenes.length >= intent.explicitUnits.length) {
+        const candidateIdx = ui
+        if (!usedOrig.has(candidateIdx)) {
+          usedOrig.add(candidateIdx)
+          baseScene = scenes[candidateIdx]
+        }
+      }
+      const bgFile = findUnitStageBackground(view, unit, options.scene)
+      const bgEntry = view.canonicalImageEntry(bgFile)
+      const unitMembers = cast
+        .filter((c) => modelUnitKey(view.modelById(c.modelId)) === unit)
+        .map((c) => c.name)
+      const pair = unitMembers.slice(0, 2)
+      const id = `s${ui + 1}`
+      const fallbackPair = pair.length > 0 ? pair : rotatePairNames(cast, ui)
+      orderedScenes.push({
+        id,
+        summary: baseScene?.summary || `${unit} 全员登场`,
+        background: bgFile,
+        ambient: baseScene?.ambient ?? 'normal',
+        ...(baseScene?.telop ? { telop: baseScene.telop } : {}),
+        ...(baseScene?.placeInfo ? { placeInfo: baseScene.placeInfo } : {}),
+        transitionIn: ui === 0 ? 'black' : (baseScene?.transitionIn ?? 'sideFade') === 'black' ? 'sideFade' : (baseScene?.transitionIn ?? 'sideFade'),
+        ...(bgEntry?.category === 'SEKAI世界' ? { isSekai: true } : {}),
+        activeCast: fallbackPair,
+        ...(baseScene?.bgm ? { bgm: baseScene.bgm } : {})
+      })
+    })
+    scenes.splice(0, scenes.length, ...orderedScenes)
+  } else if (intent.explicitUnits.length >= 2 && scenes.length < MAX_PLAN_SCENES) {
+    const hasSeqCue = /先|然后|接着|随后|还有|画面|切换|分别|最后|转到/.test(options.scene)
+    if (hasSeqCue || scenes.length === 1) {
+      const covered = new Set<CastUnitKey>()
+      for (const s of scenes) {
+        const textUnits = inferExplicitUnitsFromText(`${s.placeInfo ?? ''} ${s.telop ?? ''} ${s.summary}`)
+        for (const u of textUnits) covered.add(u)
+        if (covered.size === intent.explicitUnits.length) break
+        const bgEntry = view.canonicalImageEntry(s.background)
+        if (bgEntry) {
+          for (const u of inferExplicitUnitsFromText(`${bgEntry.name} ${(bgEntry.tags ?? []).join(' ')}`)) {
+            covered.add(u)
+          }
+        }
+      }
+      let nextNum = scenes.length + 1
+      for (const unit of intent.explicitUnits) {
+        if (scenes.length >= MAX_PLAN_SCENES) break
+        if (covered.has(unit)) continue
+        const bgFile = findUnitStageBackground(view, unit, options.scene)
+        const bgEntry = view.canonicalImageEntry(bgFile)
+        const unitMembers = cast
+          .filter((c) => modelUnitKey(view.modelById(c.modelId)) === unit)
+          .map((c) => c.name)
+        const pair = unitMembers.slice(0, 2)
+        let id = `s${nextNum++}`
+        while (scenes.some((s) => s.id === id)) id = `s${nextNum++}`
+        scenes.push({
+          id,
+          summary: `${unit} 全员登场`,
+          background: bgFile,
+          ambient: 'normal',
+          ...(bgEntry?.category === 'SEKAI世界' ? { isSekai: true } : {}),
+          transitionIn: scenes.length === 0 ? 'black' : 'sideFade',
+          activeCast:
+            pair.length > 0 ? pair : cast.slice(0, Math.min(2, cast.length)).map((c) => c.name),
+          bgm: 'keep'
+        })
+        covered.add(unit)
+      }
+    }
+  }
+
+  // 用户逐处写明的背景指令：优先对齐到对应场景（优先保留已一致的地点牌细分背景），并写入逐幕背景锁
+  const sceneBackgroundLocks: Record<string, string> = {}
+  const directives = view.explicitBackgroundDirectives(options.scene)
+  if (directives.length > 0) {
+    const usedSceneIdx = new Set<number>()
+    directives.forEach((d, dirIdx) => {
+      let bestIdx = -1
+      let bestScore = -Infinity
+      scenes.forEach((s, sIdx) => {
+        if (usedSceneIdx.has(sIdx)) return
+        const hay = `${s.placeInfo ?? ''} ${s.telop ?? ''} ${s.summary}`.toLowerCase()
+        let score = 0
+        const labelLower = d.label.toLowerCase()
+        if (labelLower.length >= 2 && hay.includes(labelLower)) score += 50
+        for (const kw of ['weekend', 'garage', 'sekai', '街头', '世界', '咖啡', 'livehouse', 'live', '教室', '天台', '舞台', '医院', 'more']) {
+          if (labelLower.includes(kw) && hay.includes(kw)) score += 15
+          else if (d.entry.name.toLowerCase().includes(kw) && hay.includes(kw)) score += 10
+        }
+        if (d.entry.category === 'SEKAI世界' && (s.isSekai || /世界|sekai/i.test(hay))) score += 30
+        score += Math.max(0, 30 - Math.abs(sIdx - dirIdx) * 12)
+        if (score > bestScore) {
+          bestScore = score
+          bestIdx = sIdx
+        }
+      })
+      if (bestIdx < 0) return
+        usedSceneIdx.add(bestIdx)
+      const s = scenes[bestIdx]
+      if (s.isFlashback) return
+      const sceneBgHint = [s.placeInfo, s.telop, s.summary, options.scene].filter(Boolean).join(' ')
+      const placeBg =
+        !s.isSekai ? resolveScenePlaceBackground(view, s.placeInfo, s.telop, sceneBgHint) : ''
+      const placeEntry = placeBg ? view.canonicalImageEntry(placeBg) : null
+      if (
+        placeEntry &&
+        placeBg &&
+        (placeEntry.category === 'SEKAI世界') === (d.entry.category === 'SEKAI世界') &&
+        entriesShareLocation(placeEntry, d.entry)
+      ) {
+        // 模型地点牌已经指向用户要的同一地点（且可能更细分到具体房间/区域）：保留它并锁死，防后续 staging 改歪
+        s.background = placeBg
+        sceneBackgroundLocks[s.id] = placeBg
+        return
+      }
+      s.background = d.entry.file
+      if (d.entry.category === 'SEKAI世界') {
+        s.isSekai = true
+      }
+      if (!s.placeInfo && d.label.length <= 30) s.placeInfo = d.label
+      sceneBackgroundLocks[s.id] = d.entry.file
+    })
+  }
+
+  const userBgmLock = findUserRequestedBgm(view.bgmDetailsList(), options.scene)
+  if (userBgmLock === 'silence') {
+    for (const s of scenes) s.bgm = 'silence'
+  } else if (userBgmLock && scenes[0]) {
+    scenes[0].bgm = userBgmLock
+  }
+
+  return {
+    scenes,
+    defaultBg,
+    ...(backgroundLock ? { backgroundLock } : {}),
+    ...(Object.keys(sceneBackgroundLocks).length > 0 ? { sceneBackgroundLocks } : {}),
+    ...(userBgmLock ? { userBgmLock } : {})
+  }
+}
+
 export function normalizeCastPlan(
   raw: unknown,
   view: CatalogView,
@@ -648,9 +1134,10 @@ export function normalizeCastPlan(
         )
       : []
 
+  const intent = extractPromptCastIntent(view, options.scene, options.personas)
   type RawCastEntry = { model: CatalogModel; role: unknown }
   const rawByChar = new Map<string, RawCastEntry[]>()
-  for (const entry of entries) {
+  for (const entry of entries.slice(0, MAX_MULTI_UNIT_CAST_MEMBERS * 2)) {
     const item = typeof entry === 'string' ? { name: entry } : entry
     if (!isRecord(item)) continue
     let model = resolveFirstModel(view, options.personas, [
@@ -670,11 +1157,12 @@ export function normalizeCastPlan(
     list.push({ model, role: item.role })
     rawByChar.set(key, list)
   }
-  const multiVariantIntent = EXPLICIT_MULTI_VARIANT_CONTEXT_RE.test(options.scene)
-  const sceneOutfitContext = EXPLICIT_OUTFIT_CONTEXT_RE.test(options.scene)
-  const cast: StagedCastMember[] = []
+  const multiVariantIntent = intent.multiVariantIntent || EXPLICIT_MULTI_VARIANT_CONTEXT_RE.test(options.scene)
+  const sceneOutfitContext =
+    EXPLICIT_OUTFIT_WORD_RE.test(options.scene) || EXPLICIT_OUTFIT_CONTEXT_RE.test(options.scene)
+  const llmCast: StagedCastMember[] = []
   for (const [key, groupRaw] of rawByChar) {
-    if (cast.length >= MAX_CAST_MEMBERS) break
+    if (llmCast.length >= MAX_MULTI_UNIT_CAST_MEMBERS) break
     const group: RawCastEntry[] = []
     const seenModelIds = new Set<number>()
     for (const raw of groupRaw) {
@@ -687,224 +1175,41 @@ export function normalizeCastPlan(
     if (sceneOutfitContext && (group.length === 1 || !multiVariantIntent)) {
       const preferred = view.resolveOutfitVariant(primary, options.scene)
       if (preferred) {
-        cast.push(castMemberFor(view, preferred, group[0].role))
+        llmCast.push(castMemberFor(view, preferred, group[0].role))
         continue
       }
     }
     if (group.length > 1 && !multiVariantIntent) {
-      // 未要求多套造型时，同角色多选视为重复：保留先出现的模型，避免出现幽灵在场角色。
-      cast.push(castMemberFor(view, group[0].model, group[0].role))
+      llmCast.push(castMemberFor(view, group[0].model, group[0].role))
       continue
     }
     for (const raw of group) {
-      if (cast.length >= MAX_CAST_MEMBERS) break
-      cast.push(castMemberFor(view, raw.model, raw.role))
+      if (llmCast.length >= MAX_MULTI_UNIT_CAST_MEMBERS) break
+      llmCast.push(castMemberFor(view, raw.model, raw.role))
     }
   }
+
+  const cast = assembleDeterministicCast(view, options, llmCast, intent)
   if (cast.length === 0) return null
 
-  // 用户点名的角色必须真的进 cast。模型偶发会把「瑞希和绘名」写成同组合其他成员，
-  // 或把「WS 四人」这类群像请求缩成一个人；这里做确定性兜底：
-  // - 点名角色全部保留（不再按 5 人截断，明确点名的 6~8 人也全部入选）；
-  // - 群像请求时在 8 人上限内补充同团成员（点名角色绝不被挤掉）；
-  // - 非群像点名 >=2 时严格只留点名角色。
-  const mentionedModels = findMentionedPrimaryModels(options.scene, view.primaryModels())
-  const asksForGroup = asksForGroupScene(options.scene, mentionedModels.length)
-  const sceneUnitHint = inferUnitFromText(options.scene)
-  const singleLineScene = isSingleLineRequest(options.scene)
-  const findExistingForModel = (model: CatalogModel): StagedCastMember | undefined => {
-    const key = modelCharacterKey(model)
-    return cast.find((member) => {
-      const memberModel = view.modelById(member.modelId)
-      return memberModel ? modelCharacterKey(memberModel) === key : false
-    })
-  }
-  const findAllExistingForModel = (model: CatalogModel): StagedCastMember[] => {
-    const key = modelCharacterKey(model)
-    return cast.filter((member) => {
-      const memberModel = view.modelById(member.modelId)
-      return memberModel ? modelCharacterKey(memberModel) === key : false
-    })
-  }
-  const memberCharacterKey = (member: StagedCastMember): string => {
-    const memberModel = view.modelById(member.modelId)
-    return memberModel ? modelCharacterKey(memberModel) : `id:${member.modelId}`
-  }
-  const hasCharacter = (list: StagedCastMember[], model: CatalogModel): boolean => {
-    const key = modelCharacterKey(model)
-    return list.some((member) => {
-      const memberModel = view.modelById(member.modelId)
-      return memberModel ? modelCharacterKey(memberModel) === key : false
-    })
-  }
-  if (singleLineScene && mentionedModels.length >= 1) {
-    const model = mentionedModels[0]
-    cast.splice(0, cast.length, findExistingForModel(model) ?? castMemberFor(view, model, ''))
-  } else if (mentionedModels.length >= 1) {
-    const required = mentionedModels.slice(0, MAX_CAST_MEMBERS)
-    const requiredMembers: StagedCastMember[] = []
-    const seenRequiredIds = new Set<number>()
-    for (const model of required) {
-      const existing = findAllExistingForModel(model)
-      const list = existing.length > 0 ? existing : [castMemberFor(view, model, '')]
-      for (const member of list) {
-        if (seenRequiredIds.has(member.modelId)) continue
-        seenRequiredIds.add(member.modelId)
-        requiredMembers.push(member)
-      }
-    }
-    if (asksForGroup) {
-      const requiredKeys = new Set(requiredMembers.map(memberCharacterKey))
-      const extras = cast.filter(
-        (member) =>
-          !requiredKeys.has(memberCharacterKey(member)) &&
-          (!sceneUnitHint ||
-            normalizeUnit(view.modelById(member.modelId)?.unit) === sceneUnitHint)
-      )
-      const merged = [...requiredMembers, ...extras]
-      if (sceneUnitHint) {
-        const unitModels = view
-          .primaryModels()
-          .filter(
-            (model) => !model.isSubCharacter && normalizeUnit(model.unit) === sceneUnitHint
-          )
-        for (const model of unitModels) {
-          if (merged.length >= MAX_CAST_MEMBERS) break
-          if (hasCharacter(merged, model)) continue
-          merged.push(findExistingForModel(model) ?? castMemberFor(view, model, ''))
-        }
-      }
-      cast.splice(0, cast.length, ...merged.slice(0, MAX_CAST_MEMBERS))
-    } else if (mentionedModels.length >= 2) {
-      cast.splice(0, cast.length, ...requiredMembers)
-    } else if (!findExistingForModel(mentionedModels[0])) {
-      cast.unshift(requiredMembers[0])
-    }
-  } else if (asksForGroup && sceneUnitHint) {
-    // 用户只写了「Ln线 / 25时团建」这类组合名，没逐一点名：按组合名补齐整团成员。
-    const unitModels = view
-      .primaryModels()
-      .filter((model) => !model.isSubCharacter && normalizeUnit(model.unit) === sceneUnitHint)
-    if (unitModels.length >= 2) {
-      cast.splice(
-        0,
-        cast.length,
-        ...unitModels
-          .slice(0, MAX_CAST_MEMBERS)
-          .map((model) => findExistingForModel(model) ?? castMemberFor(view, model, ''))
-      )
-    }
-  } else if (cast.length > MAX_CAST_MEMBERS) {
-    cast.splice(MAX_CAST_MEMBERS)
-  }
   const outline = Array.isArray(doc.outline)
     ? doc.outline
         .map((item) => oneLine(item, 200))
         .filter(Boolean)
-        .slice(0, 8)
+        .slice(0, 10)
     : []
 
-  const planBgHint = [
-    options.scene,
-    str(doc.event),
-    str(doc.logline),
-    cast.map((c) => c.name).join(' ')
-  ]
-    .filter(Boolean)
-    .join(' ')
-  const backgroundLock = view.explicitBackgroundLock(options.scene)
-  const defaultBg =
-    backgroundLock ||
-    normalizeBackground(view, doc.background ?? doc.image ?? doc.scene, planBgHint)
   const rawScenes = Array.isArray(doc.scenes) ? doc.scenes : []
-  const scenes: StagedScenePlan[] = []
-  for (const [index, item] of rawScenes.slice(0, 4).entries()) {
-    if (!isRecord(item)) continue
-    const active = resolveCastNameList(
-      item.activeCast ?? item.cast ?? item.speakers,
-      cast,
-      view,
-      options.personas
-    ).slice(0, 2)
-    const fallbackActive =
-      cast.length === 2
-        ? cast.map((c) => c.name)
-        : cast.slice(0, Math.min(2, cast.length)).map((c) => c.name)
-    const isFlashback = toBool(item.isFlashback ?? item.flashback)
-    const isSekai = toBool(item.isSekai ?? item.sekai)
-    let transitionIn = normalizeTransitionKind(item.transitionIn ?? item.transition)
-    if (isFlashback && transitionIn === 'black') transitionIn = 'flashback'
-    if (isSekai && transitionIn === 'black') transitionIn = 'sekaiIn'
-    const bgmRaw = str(item.bgm).trim()
-    const bgm =
-      bgmRaw.toLowerCase() === 'keep'
-        ? 'keep'
-        : bgmRaw.toLowerCase() === 'silence' || bgmRaw.toLowerCase() === 'bgm00000'
-          ? 'silence'
-          : matchBgm(view, bgmRaw)
-    const effect = normalizeScenarioEffectName(item.scenarioEffect ?? item.effect)
-    const scenePlaceInfo = oneLine(item.placeInfo ?? item.place, 40)
-    const sceneTelop = oneLine(item.telop, 40)
-    const sceneSummary = oneLine(item.summary ?? item.description, 160) || outline[index] || ''
-    const rawAmbient = normalizeAmbient(item.ambient ?? item.timeOfDay)
-    const castNameHint = cast.map((c) => c.name).join(' ')
-    const sceneBgHint = [
-      scenePlaceInfo,
-      sceneTelop,
-      ambientTimeHint(rawAmbient),
-      castNameHint,
-      sceneSummary
-    ]
-      .filter(Boolean)
-      .join(' ')
-    const placeBackground =
-      !isFlashback && !isSekai
-        ? resolveScenePlaceBackground(view, scenePlaceInfo, sceneTelop, sceneBgHint)
-        : ''
-    const sceneBackground =
-      backgroundLock && !isFlashback && !isSekai
-        ? backgroundLock
-        : placeBackground ||
-          normalizeBackground(view, item.background ?? item.image ?? defaultBg, sceneBgHint)
-    const sceneBgDetail = view.canonicalImageEntry(sceneBackground)
-    scenes.push({
-      id: str(item.id).trim() || `s${index + 1}`,
-      summary: sceneSummary,
-      background: sceneBackground,
-      ambient: alignSceneAmbient(rawAmbient, {
-        telop: sceneTelop,
-        backgroundEntry: sceneBgDetail,
-        isFlashback
-      }),
-      ...(sceneTelop ? { telop: sceneTelop } : {}),
-      ...(scenePlaceInfo ? { placeInfo: scenePlaceInfo } : {}),
-      transitionIn,
-      ...(isFlashback ? { isFlashback: true } : {}),
-      ...(isSekai ? { isSekai: true } : {}),
-      activeCast:
-        active.length > 0
-          ? active.slice(0, 2)
-          : cast.length === 2
-            ? cast.map((c) => c.name)
-            : fallbackActive,
-      ...(bgm ? { bgm } : {}),
-      ...(effect ? { scenarioEffect: effect } : {})
-    })
-  }
-
-  if (scenes.length === 0) {
-    scenes.push({
-      id: 's1',
-      summary: oneLine(doc.event || doc.logline || options.scene, 160),
-      background: defaultBg,
-      ambient: 'normal',
-      transitionIn: 'black',
-      activeCast:
-        cast.length === 2
-          ? cast.map((c) => c.name)
-          : cast.slice(0, Math.min(2, cast.length)).map((c) => c.name)
-    })
-  }
+  const finalized = buildFinalizedScenes(
+    view,
+    options,
+    rawScenes,
+    outline,
+    cast,
+    intent,
+    doc as { background?: unknown; image?: unknown; scene?: unknown; event?: unknown; logline?: unknown }
+  )
+  const { scenes, defaultBg, backgroundLock, sceneBackgroundLocks, userBgmLock } = finalized
 
   const parseStringList = (val: unknown, limit = 6): string[] =>
     Array.isArray(val)
@@ -919,7 +1224,7 @@ export function normalizeCastPlan(
   // 重复条目只保留一次。
   const sourceQuotes = extractRequiredSpokenLines(options.scene)
   const sourceQuoteSet = new Set(sourceQuotes)
-  const singleLine = isSingleLineRequest(options.scene)
+  const singleLine = isSingleLineRequest(options.scene) || intent.singleLine
   const parseQuotedLines = (val: unknown): string[] => {
     const out: string[] = []
     if (!Array.isArray(val)) return out
@@ -1167,6 +1472,8 @@ export function normalizeCastPlan(
     cast,
     background: scenes[0]?.background || defaultBg,
     ...(backgroundLock ? { backgroundLock } : {}),
+    ...(sceneBackgroundLocks ? { sceneBackgroundLocks } : {}),
+    ...(userBgmLock ? { userBgmLock } : {}),
     scenes,
     ...(understanding ? { understanding } : {}),
     ...(pairwiseAddress ? { pairwiseAddress } : {}),
@@ -1174,50 +1481,45 @@ export function normalizeCastPlan(
   }
 }
 
-/** 选角失败时的退路：优先匹配台词里点名的角色（按角色去重且优先正面模型），否则按目录顺序取前两名。 */
+/** 选角失败时的确定性退路：与 normalizeCastPlan 完全共用点名/群像/逐幕背景/BGM 收敛规则。 */
 export function fallbackCastPlan(view: CatalogView, options: StagedPromptOptions): StagedCastPlan {
-  const sorted = [...view.models].sort(
-    (a, b) =>
-      Number(isBackViewModel(a)) - Number(isBackViewModel(b)) ||
-      Number(Boolean(b.isDefault)) - Number(Boolean(a.isDefault)) ||
-      a.id - b.id
+  const intent = extractPromptCastIntent(view, options.scene, options.personas)
+  const singleLine = isSingleLineRequest(options.scene) || intent.singleLine
+  const defaultPrimary = view
+    .primaryModels()
+    .filter((m) => !m.isSubCharacter && !isBackViewModel(m))
+  const seedModels =
+    defaultPrimary.length >= 2
+      ? defaultPrimary.slice(0, 2)
+      : defaultPrimary.length === 1
+        ? defaultPrimary
+        : view.models.slice(0, 2)
+  const seedLlmCast: StagedCastMember[] = seedModels.map((m) => {
+    const model = view.resolveOutfitVariant(m, options.scene) ?? m
+    return castMemberFor(view, model)
+  })
+  const cast = assembleDeterministicCast(view, options, seedLlmCast, intent)
+  const bgHint = `${options.scene} ${cast.map((c) => c.name).join(' ')}`
+  const scenicBg =
+    view.pickScenicFallbackImage(bgHint) ||
+    view.defaultImage() ||
+    cast[0]?.path ||
+    ''
+  const finalized = buildFinalizedScenes(
+    view,
+    options,
+    [],
+    [],
+    cast,
+    intent,
+    { background: scenicBg, event: options.scene }
   )
-  const pool: CatalogModel[] = []
-  const seenChar = new Set<string>()
-  for (const model of sorted) {
-    const key =
-      typeof model.characterId === 'number'
-        ? `char:${model.characterId}`
-        : `name:${model.name.toLowerCase()}`
-    if (seenChar.has(key)) continue
-    seenChar.add(key)
-    pool.push(model)
-  }
-  const mentioned = findMentionedPrimaryModels(options.scene, pool)
-  const singleLine = isSingleLineRequest(options.scene)
-  const fallbackUnitHint = inferUnitFromText(options.scene)
-  const mentionedModels = singleLine
-    ? mentioned.slice(0, 1)
-    : mentioned.length >= 2
-      ? mentioned.slice(0, MAX_CAST_MEMBERS)
-      : mentioned.length === 1 && asksForGroupScene(options.scene, mentioned.length)
-        ? (() => {
-            const unitModels = pool.filter(
-              (model) =>
-                model.id !== mentioned[0].id && normalizeUnit(model.unit) === fallbackUnitHint
-            )
-            return [mentioned[0], ...unitModels].slice(0, MAX_CAST_MEMBERS)
-          })()
-        : pool.slice(0, Math.min(2, pool.length))
-  const models = mentionedModels.length > 0 ? mentionedModels : pool.slice(0, Math.min(2, pool.length))
-  const cast = models.map((model) => castMemberFor(view, model))
-  const backgroundLock = view.explicitBackgroundLock(options.scene)
-  const bg =
-    backgroundLock ||
-    view.pickScenicFallbackImage(`${options.scene} ${cast.map((c) => c.name).join(' ')}`) ||
-    view.defaultImage()
+  const { scenes, defaultBg, backgroundLock, sceneBackgroundLocks, userBgmLock } = finalized
+  const bg = scenes[0]?.background || defaultBg || scenicBg
+
   const promptStructure = extractPromptStructure(options.scene)
   const promptAddressRules = extractPromptAddressRules(options.scene, cast)
+  const fallbackUnitHint = intent.explicitUnitScope ?? inferUnitFromText(options.scene)
   const pairwiseAddress = mergePairwiseAddresses(
     options.personas,
     cast.map((c) => c.name),
@@ -1250,6 +1552,8 @@ export function fallbackCastPlan(view: CatalogView, options: StagedPromptOptions
     cast,
     background: bg,
     ...(backgroundLock ? { backgroundLock } : {}),
+    ...(sceneBackgroundLocks ? { sceneBackgroundLocks } : {}),
+    ...(userBgmLock ? { userBgmLock } : {}),
     ...(hasUnderstanding
       ? {
           understanding: {
@@ -1276,15 +1580,6 @@ export function fallbackCastPlan(view: CatalogView, options: StagedPromptOptions
         }
       : {}),
     ...(pairwiseAddress ? { pairwiseAddress } : {}),
-    scenes: [
-      {
-        id: 's1',
-        summary: oneLine(options.scene, 160),
-        background: bg,
-        ambient: 'normal',
-        transitionIn: 'black',
-        activeCast: cast.slice(0, Math.min(2, cast.length)).map((c) => c.name)
-      }
-    ]
+    scenes
   }
 }
