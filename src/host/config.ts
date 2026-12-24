@@ -140,6 +140,11 @@ const RenderSchema = z.object({
    */
   maxConcurrentExports: z.number().default(0),
   workerRecycleExports: z.number().default(5),
+  /**
+   * 共享浏览器模式（sharedBrowser: true）下，每累计完成 N 次真实导出且所有 worker 均空闲时
+   * 优雅重启一次共享 Chromium 浏览器以释放 Mesa Vulkan / ANGLE 常驻 DRM 显存（约 350+ MiB）；0 = 禁用。
+   */
+  sharedBrowserRecycleExports: z.number().int().min(0).default(30),
   browserChannels: z.array(z.string()).default(['msedge', 'chrome', 'chromium']),
   browserExecutablePath: z.string().default(''),
   extraChromeArgs: z.string().default(''),

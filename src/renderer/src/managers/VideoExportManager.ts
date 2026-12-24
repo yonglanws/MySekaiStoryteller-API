@@ -2226,6 +2226,12 @@ export default class VideoExportManager {
               body: JSON.stringify({
                 durationMs: totalDurationMs,
                 ...(targetMixPath ? { outputPath: targetMixPath } : {}),
+                ...(!segmentPrepareOnly
+                  ? {
+                      encodeAac: true,
+                      audioBitrate: options.apiAudioBitrate ?? '128k'
+                    }
+                  : {}),
                 ...(bgmActive || bgmPlan.hasChanges
                   ? {
                       bgm: {

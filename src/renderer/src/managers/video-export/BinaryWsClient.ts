@@ -29,6 +29,8 @@ export interface BinaryControlReply {
   error?: string
   op?: string
   streamId?: number
+  pipeToken?: string
+  frameBytes?: number
   fileSize?: number
   frames?: number
   dedupedFrames?: number

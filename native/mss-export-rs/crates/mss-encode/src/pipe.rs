@@ -918,7 +918,15 @@ pub fn run_remux(opts: &RemuxOptions) -> Result<RemuxResult, String> {
                         cmd.args(["-tag:v", "hvc1"]);
                     }
                 }
-                cmd.args(["-c:a", "aac", "-b:a", &opts.audio_bitrate]);
+                let audio_is_aac = audio_path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "m4a" | "aac"));
+                if audio_is_aac && opts.start_frame == 0 {
+                    cmd.args(["-c:a", "copy"]);
+                } else {
+                    cmd.args(["-c:a", "aac", "-b:a", &opts.audio_bitrate]);
+                }
             } else {
                 cmd.args(["-c:v", "copy"]);
                 if with_bsf && let Some(stream_codec) = detected_codec {

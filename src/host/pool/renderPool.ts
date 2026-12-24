@@ -162,6 +162,9 @@ export class RenderPool implements ExportDispatcher {
   private sharedBrowser: Browser | null = null
   private sharedBrowserVia: string | null = null
   private sharedBrowserLaunching: Promise<{ browser: Browser; via: string }> | null = null
+  private sharedBrowserExportsSinceRecycle = 0
+  private sharedBrowserRecycleCount = 0
+  private sharedBrowserRecycling = false
   private stopping = false
   private watchdogInterval: ReturnType<typeof setInterval> | null = null
 
@@ -218,6 +221,11 @@ export class RenderPool implements ExportDispatcher {
       this.checkWatchdog()
       if (this.bufferedTasks.length > 0) {
         this.flushBufferedTasks()
+      }
+      if (this.shouldRecycleSharedBrowser()) {
+        void this.recycleSharedBrowser().catch((err) =>
+          this.logger.error('[Pool] Shared browser idle recycle failed', err)
+        )
       }
     }, WATCHDOG_INTERVAL_MS)
     this.watchdogInterval.unref?.()
@@ -280,6 +288,8 @@ export class RenderPool implements ExportDispatcher {
       bufferedTasks: this.bufferedTasks.length,
       webglRenderers: all.map((w) => ({ workerId: w.workerId, renderer: w.webglRenderer })),
       exportsCompleted: all.reduce((sum, w) => sum + w.exportsCompleted, 0),
+      sharedBrowserExportsSinceRecycle: this.sharedBrowserExportsSinceRecycle,
+      sharedBrowserRecycleCount: this.sharedBrowserRecycleCount,
       ...(availMb !== null ? { availableMemoryMb: Math.round(availMb) } : {})
     }
   }
@@ -869,6 +879,15 @@ export class RenderPool implements ExportDispatcher {
     if (!isSubTask) {
       worker.exportsCompleted++
       worker.exportsSinceRecycle++
+      if (this.isSharedBrowserEnabled()) {
+        this.sharedBrowserExportsSinceRecycle++
+        if (this.shouldRecycleSharedBrowser()) {
+          void this.recycleSharedBrowser().catch((err) =>
+            this.logger.error('[Pool] Shared browser recycle failed', err)
+          )
+          return
+        }
+      }
       // 页面回收：按导出次数重建，防止 Live2D/Cubism 内存累积
       const recycleAt = this.config.render.workerRecycleExports
       if (recycleAt > 0 && worker.exportsSinceRecycle >= recycleAt) {
@@ -885,6 +904,67 @@ export class RenderPool implements ExportDispatcher {
     }
 
     this.flushBufferedTasks()
+  }
+
+  private shouldRecycleSharedBrowser(): boolean {
+    if (!this.isSharedBrowserEnabled() || this.stopping || this.sharedBrowserRecycling) {
+      return false
+    }
+    const threshold = this.config.render.sharedBrowserRecycleExports
+    if (!threshold || threshold <= 0 || !this.sharedBrowser) return false
+    if (this.sharedBrowserExportsSinceRecycle < threshold) return false
+    if (this.bufferedTasks.length > 0) return false
+    for (const w of this.workers.values()) {
+      if (w.busy || w.launching || w.recovering) return false
+    }
+    return true
+  }
+
+  private async recycleSharedBrowser(): Promise<void> {
+    if (this.stopping || this.sharedBrowserRecycling || !this.sharedBrowser) return
+    this.sharedBrowserRecycling = true
+    const count = this.sharedBrowserExportsSinceRecycle
+    this.sharedBrowserExportsSinceRecycle = 0
+    this.sharedBrowserRecycleCount++
+    this.logger.info(
+      `[Pool] Recycling shared browser after ${count} exports to release GPU DRM memory (recycle #${this.sharedBrowserRecycleCount})`
+    )
+    const allWorkers = Array.from(this.workers.values())
+    for (const w of allWorkers) {
+      w.recovering = true
+      w.ready = false
+      w.exportsSinceRecycle = 0
+      this.clearWsReconnectTimer(w)
+      this.cancelReadyWaiters(w.workerId)
+      this.onWorkerCleanup?.(w.workerId)
+    }
+    const oldBrowser = this.sharedBrowser
+    this.sharedBrowser = null
+    this.sharedBrowserVia = null
+    for (const w of allWorkers) {
+      const p = w.page
+      w.browser = null
+      w.page = null
+      w.wsConnected = false
+      if (p) {
+        await p.close().catch(() => undefined)
+      }
+    }
+    await this.terminateBrowser(oldBrowser)
+    try {
+      const args = baseLaunchArgs(this.config)
+      const LAUNCH_CONCURRENCY = 2
+      for (let i = 0; i < allWorkers.length; i += LAUNCH_CONCURRENCY) {
+        const batch = allWorkers.slice(i, i + LAUNCH_CONCURRENCY)
+        await Promise.all(batch.map((w) => this.launchWorker(w, args)))
+      }
+    } finally {
+      for (const w of allWorkers) {
+        w.recovering = false
+      }
+      this.sharedBrowserRecycling = false
+      this.flushBufferedTasks()
+    }
   }
 
   dispatch(task: ExportTask): void {
@@ -1122,6 +1202,7 @@ export class RenderPool implements ExportDispatcher {
    * 使多 worker 均匀分摊内存与回收节奏，避免所有 worker 同时进入回收或单个 worker 过载。
    */
   private pickIdleWorker(): WorkerState | null {
+    if (this.sharedBrowserRecycling) return null
     let idle: WorkerState | null = null
     let bestExports = Number.MAX_SAFE_INTEGER
 

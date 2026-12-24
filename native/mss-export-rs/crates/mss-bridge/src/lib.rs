@@ -2,15 +2,15 @@
 //! allowing renderer pages to stream MP4 muxer chunks (`WRITE_FILE_AT`) or raw/MJPEG frames
 //! (`PIPE_FRAME` / `REPEAT_FRAME`) directly into Rust without Express/Node Buffer overhead.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Seek, SeekFrom, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Component, Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use mss_encode::{Codec, PipeEncodeOptions, PipeFormat, PipeSession};
 use serde::{Deserialize, Serialize};
@@ -21,6 +21,130 @@ use tungstenite::http::StatusCode;
 const KIND_WRITE_FILE_AT: u8 = 1;
 const KIND_PIPE_FRAME: u8 = 2;
 const KIND_REPEAT_FRAME: u8 = 3;
+const KIND_PIPE_FRAME_CHUNK: u8 = 4;
+const CHUNK_FLAG_LAST: u8 = 1;
+const CHUNK_FLAG_FIRST: u8 = 2;
+
+static PIPE_TOKEN_COUNTER: AtomicU64 = AtomicU64::new(1);
+
+fn generate_pipe_token() -> String {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0);
+    let seq = PIPE_TOKEN_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let pid = u64::from(std::process::id());
+    format!("{nanos:016x}{seq:08x}{pid:08x}")
+}
+
+struct SharedPipeState {
+    pipe: Option<PipeSession>,
+    frame_bytes: usize,
+    next_seq: u64,
+    ready: BTreeMap<u64, Arc<Vec<u8>>>,
+    closed: bool,
+    aborted: bool,
+}
+
+impl SharedPipeState {
+    fn new(pipe: PipeSession, frame_bytes: usize) -> Self {
+        Self {
+            pipe: Some(pipe),
+            frame_bytes,
+            next_seq: 0,
+            ready: BTreeMap::new(),
+            closed: false,
+            aborted: false,
+        }
+    }
+
+    fn flush_contiguous(&mut self) -> Result<(), String> {
+        let Some(ref mut pipe) = self.pipe else {
+            return Err("pipe stream closed".to_owned());
+        };
+        while let Some(buf) = self.ready.remove(&self.next_seq) {
+            pipe.write_shared_frame(buf, 0, 1)?;
+            self.next_seq += 1;
+        }
+        Ok(())
+    }
+
+    fn push_ordered_frame(&mut self, seq: u64, data: Arc<Vec<u8>>) -> Result<(), String> {
+        if self.aborted || self.closed {
+            return Err("pipe session closed or aborted".to_owned());
+        }
+        if self.frame_bytes > 0 && data.len() != self.frame_bytes {
+            return Err(format!(
+                "chunked frame size mismatch for seq={seq}: got {} bytes, expected {}",
+                data.len(),
+                self.frame_bytes
+            ));
+        }
+        if seq < self.next_seq {
+            return Err(format!(
+                "duplicate or stale frame seq={seq} (expected >= {})",
+                self.next_seq
+            ));
+        }
+        if seq == self.next_seq {
+            let Some(ref mut pipe) = self.pipe else {
+                return Err("pipe stream closed".to_owned());
+            };
+            pipe.write_shared_frame(data, 0, 1)?;
+            self.next_seq += 1;
+            self.flush_contiguous()?;
+        } else {
+            self.ready.insert(seq, data);
+        }
+        Ok(())
+    }
+
+    fn repeat_last_frame(&mut self, count: u32) -> Result<(), String> {
+        if self.aborted || self.closed {
+            return Err("pipe session closed or aborted".to_owned());
+        }
+        if !self.ready.is_empty() {
+            return Err(format!(
+                "cannot repeat_last_frame while {} out-of-order frames are pending (next_seq={})",
+                self.ready.len(),
+                self.next_seq
+            ));
+        }
+        let Some(ref mut pipe) = self.pipe else {
+            return Err("pipe stream closed".to_owned());
+        };
+        pipe.repeat_last_frame(count)
+    }
+
+    fn finish(&mut self) -> Result<mss_encode::PipeEncodeResult, String> {
+        if self.aborted {
+            return Err("pipe session aborted".to_owned());
+        }
+        self.flush_contiguous()?;
+        if !self.ready.is_empty() {
+            return Err(format!(
+                "cannot close pipe with {} out-of-order frames pending (next_seq={})",
+                self.ready.len(),
+                self.next_seq
+            ));
+        }
+        self.closed = true;
+        let Some(pipe) = self.pipe.take() else {
+            return Err("pipe already closed".to_owned());
+        };
+        pipe.finish()
+    }
+
+    fn abort(&mut self) {
+        self.aborted = true;
+        self.ready.clear();
+        if let Some(pipe) = self.pipe.take() {
+            pipe.abort();
+        }
+    }
+}
+
+type PipeRegistry = Arc<Mutex<HashMap<String, Arc<Mutex<SharedPipeState>>>>>;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -86,6 +210,12 @@ enum ControlCmd {
         dedup: bool,
         #[serde(rename = "ffmpegPath")]
         ffmpeg_path: Option<String>,
+    },
+    AttachPipe {
+        #[serde(rename = "streamId")]
+        stream_id: u32,
+        #[serde(rename = "pipeToken")]
+        pipe_token: String,
     },
     RepeatFrame {
         #[serde(rename = "streamId")]
@@ -189,7 +319,11 @@ impl FileSink {
 
 enum StreamTarget {
     File(FileSink),
-    Pipe(PipeSession),
+    Pipe {
+        pipe_token: String,
+        state: Arc<Mutex<SharedPipeState>>,
+        is_owner: bool,
+    },
 }
 
 pub struct BridgeServer {
@@ -366,6 +500,7 @@ pub fn start_bridge_server(opts: &BridgeStartOptions) -> Result<BridgeServer, St
     );
     let shutdown = Arc::new(AtomicBool::new(false));
     let shutdown_flag = Arc::clone(&shutdown);
+    let registry: PipeRegistry = Arc::new(Mutex::new(HashMap::new()));
 
     let accept_thread = std::thread::Builder::new()
         .name("mss-bridge-accept".into())
@@ -378,9 +513,10 @@ pub fn start_bridge_server(opts: &BridgeStartOptions) -> Result<BridgeServer, St
                         let tok = Arc::clone(&expected_token);
                         let ff = Arc::clone(&default_ffmpeg);
                         let sd = Arc::clone(&shutdown_flag);
+                        let reg = Arc::clone(&registry);
                         let _ = std::thread::Builder::new()
                             .name("mss-bridge-conn".into())
-                            .spawn(move || handle_connection(stream, roots, tok, ff, sd));
+                            .spawn(move || handle_connection(stream, roots, tok, ff, sd, reg));
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                         std::thread::sleep(Duration::from_millis(10));
@@ -412,6 +548,7 @@ fn handle_connection(
     expected_token: Arc<String>,
     default_ffmpeg: Arc<String>,
     shutdown: Arc<AtomicBool>,
+    registry: PipeRegistry,
 ) {
     let _ = stream.set_nodelay(true);
     let _ = stream.set_read_timeout(Some(Duration::from_millis(250)));
@@ -448,6 +585,7 @@ fn handle_connection(
     };
 
     let mut targets: HashMap<u32, StreamTarget> = HashMap::new();
+    let mut chunk_assemblies: HashMap<(u32, u64), Vec<u8>> = HashMap::new();
 
     while !shutdown.load(Ordering::Relaxed) {
         let msg = match ws.read() {
@@ -527,8 +665,32 @@ fn handle_connection(
                         );
                         match res {
                             Ok(pipe) => {
-                                targets.insert(stream_id, StreamTarget::Pipe(pipe));
-                                format!(r#"{{"ok":true,"op":"ack","streamId":{stream_id}}}"#)
+                                let frame_bytes = PipeFormat::from_name(&format)
+                                    .filter(|f| f.is_raw_yuv420())
+                                    .map(|_| (width as usize * height as usize * 3) / 2)
+                                    .unwrap_or(0);
+                                let pipe_token = generate_pipe_token();
+                                let state = Arc::new(Mutex::new(SharedPipeState::new(
+                                    pipe,
+                                    frame_bytes,
+                                )));
+                                registry
+                                    .lock()
+                                    .unwrap_or_else(|e| e.into_inner())
+                                    .insert(pipe_token.clone(), Arc::clone(&state));
+                                targets.insert(
+                                    stream_id,
+                                    StreamTarget::Pipe {
+                                        pipe_token: pipe_token.clone(),
+                                        state,
+                                        is_owner: true,
+                                    },
+                                );
+                                format!(
+                                    r#"{{"ok":true,"op":"ack","streamId":{stream_id},"pipeToken":{},"frameBytes":{frame_bytes}}}"#,
+                                    serde_json::to_string(&pipe_token)
+                                        .unwrap_or_else(|_| "\"\"".into())
+                                )
                             }
                             Err(e) => format!(
                                 r#"{{"ok":false,"op":"error","streamId":{stream_id},"error":{}}}"#,
@@ -536,18 +698,60 @@ fn handle_connection(
                             ),
                         }
                     }
-                    Ok(ControlCmd::RepeatFrame { stream_id, count }) => {
-                        match targets.get_mut(&stream_id) {
-                            Some(StreamTarget::Pipe(pipe)) => match pipe.repeat_last_frame(count) {
-                                Ok(()) => {
-                                    format!(r#"{{"ok":true,"op":"ack","streamId":{stream_id}}}"#)
+                    Ok(ControlCmd::AttachPipe {
+                        stream_id,
+                        pipe_token,
+                    }) => {
+                        let found = {
+                            let guard = registry.lock().unwrap_or_else(|e| e.into_inner());
+                            let mut hit: Option<Arc<Mutex<SharedPipeState>>> = None;
+                            for (k, v) in guard.iter() {
+                                if constant_time_eq(k.as_bytes(), pipe_token.as_bytes()) {
+                                    hit = Some(Arc::clone(v));
+                                    break;
                                 }
-                                Err(e) => format!(
-                                    r#"{{"ok":false,"op":"error","streamId":{stream_id},"error":{}}}"#,
-                                    serde_json::to_string(&e)
-                                        .unwrap_or_else(|_| "\"error\"".into())
-                                ),
-                            },
+                            }
+                            hit
+                        };
+                        match found {
+                            Some(state) => {
+                                let frame_bytes =
+                                    state.lock().unwrap_or_else(|e| e.into_inner()).frame_bytes;
+                                targets.insert(
+                                    stream_id,
+                                    StreamTarget::Pipe {
+                                        pipe_token,
+                                        state,
+                                        is_owner: false,
+                                    },
+                                );
+                                format!(
+                                    r#"{{"ok":true,"op":"ack","streamId":{stream_id},"frameBytes":{frame_bytes}}}"#
+                                )
+                            }
+                            None => format!(
+                                r#"{{"ok":false,"op":"error","streamId":{stream_id},"error":"pipeToken not found"}}"#
+                            ),
+                        }
+                    }
+                    Ok(ControlCmd::RepeatFrame { stream_id, count }) => {
+                        match targets.get(&stream_id) {
+                            Some(StreamTarget::Pipe { state, .. }) => {
+                                match state
+                                    .lock()
+                                    .unwrap_or_else(|e| e.into_inner())
+                                    .repeat_last_frame(count)
+                                {
+                                    Ok(()) => {
+                                        format!(r#"{{"ok":true,"op":"ack","streamId":{stream_id}}}"#)
+                                    }
+                                    Err(e) => format!(
+                                        r#"{{"ok":false,"op":"error","streamId":{stream_id},"error":{}}}"#,
+                                        serde_json::to_string(&e)
+                                            .unwrap_or_else(|_| "\"error\"".into())
+                                    ),
+                                }
+                            }
                             _ => format!(
                                 r#"{{"ok":false,"op":"error","streamId":{stream_id},"error":"pipe stream not found"}}"#
                             ),
@@ -563,28 +767,50 @@ fn handle_connection(
                                 serde_json::to_string(&e).unwrap_or_else(|_| "\"error\"".into())
                             ),
                         },
-                        Some(StreamTarget::Pipe(pipe)) => match pipe.finish() {
-                            Ok(res) => format!(
-                                r#"{{"ok":true,"op":"closed","streamId":{stream_id},"fileSize":{},"frames":{},"dedupedFrames":{},"encoder":{},"elapsedMs":{}}}"#,
-                                res.file_size,
-                                res.frames,
-                                res.deduped_frames,
-                                serde_json::to_string(&res.encoder)
-                                    .unwrap_or_else(|_| "\"unknown\"".into()),
-                                res.elapsed_ms
-                            ),
-                            Err(e) => format!(
-                                r#"{{"ok":false,"op":"error","streamId":{stream_id},"error":{}}}"#,
-                                serde_json::to_string(&e).unwrap_or_else(|_| "\"error\"".into())
-                            ),
-                        },
+                        Some(StreamTarget::Pipe {
+                            pipe_token,
+                            state,
+                            is_owner,
+                        }) => {
+                            if is_owner {
+                                registry
+                                    .lock()
+                                    .unwrap_or_else(|e| e.into_inner())
+                                    .remove(&pipe_token);
+                                match state.lock().unwrap_or_else(|e| e.into_inner()).finish() {
+                                    Ok(res) => format!(
+                                        r#"{{"ok":true,"op":"closed","streamId":{stream_id},"fileSize":{},"frames":{},"dedupedFrames":{},"encoder":{},"elapsedMs":{}}}"#,
+                                        res.file_size,
+                                        res.frames,
+                                        res.deduped_frames,
+                                        serde_json::to_string(&res.encoder)
+                                            .unwrap_or_else(|_| "\"unknown\"".into()),
+                                        res.elapsed_ms
+                                    ),
+                                    Err(e) => format!(
+                                        r#"{{"ok":false,"op":"error","streamId":{stream_id},"error":{}}}"#,
+                                        serde_json::to_string(&e)
+                                            .unwrap_or_else(|_| "\"error\"".into())
+                                    ),
+                                }
+                            } else {
+                                format!(r#"{{"ok":true,"op":"detached","streamId":{stream_id}}}"#)
+                            }
+                        }
                         None => format!(
                             r#"{{"ok":false,"op":"error","streamId":{stream_id},"error":"stream not found"}}"#
                         ),
                     },
                     Ok(ControlCmd::Abort { stream_id }) => {
-                        if let Some(StreamTarget::Pipe(pipe)) = targets.remove(&stream_id) {
-                            pipe.abort();
+                        if let Some(StreamTarget::Pipe {
+                            pipe_token, state, ..
+                        }) = targets.remove(&stream_id)
+                        {
+                            registry
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .remove(&pipe_token);
+                            state.lock().unwrap_or_else(|e| e.into_inner()).abort();
                         }
                         format!(r#"{{"ok":true,"op":"aborted","streamId":{stream_id}}}"#)
                     }
@@ -611,17 +837,64 @@ fn handle_connection(
                     (KIND_WRITE_FILE_AT, Some(StreamTarget::File(sink))) => {
                         sink.write_at(offset_or_count, &bin[16..])
                     }
-                    (KIND_PIPE_FRAME, Some(StreamTarget::Pipe(pipe))) => {
+                    (KIND_PIPE_FRAME, Some(StreamTarget::Pipe { state, .. })) => {
                         let repeat = (offset_or_count.max(1)).min(u64::from(u32::MAX)) as u32;
-                        if (flags & 2) != 0 {
-                            pipe.write_chunk(&bin[16..], Some(1), repeat, Some(true))
+                        let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
+                        if let Some(ref mut pipe) = st.pipe {
+                            if (flags & 2) != 0 {
+                                pipe.write_chunk(&bin[16..], Some(1), repeat, Some(true))
+                            } else {
+                                pipe.write_shared_frame(Arc::new(bin), 16, repeat)
+                            }
                         } else {
-                            pipe.write_shared_frame(Arc::new(bin), 16, repeat)
+                            Err("pipe stream closed".to_owned())
                         }
                     }
-                    (KIND_REPEAT_FRAME, Some(StreamTarget::Pipe(pipe))) => {
+                    (KIND_PIPE_FRAME_CHUNK, Some(StreamTarget::Pipe { state, .. })) => {
+                        let seq = offset_or_count;
+                        let is_first = (flags & CHUNK_FLAG_FIRST) != 0;
+                        let is_last = (flags & CHUNK_FLAG_LAST) != 0;
+                        let payload = &bin[16..];
+                        if is_first && is_last {
+                            let mut buf = Vec::with_capacity(payload.len());
+                            buf.extend_from_slice(payload);
+                            state
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .push_ordered_frame(seq, Arc::new(buf))
+                        } else {
+                            let frame_bytes =
+                                state.lock().unwrap_or_else(|e| e.into_inner()).frame_bytes;
+                            let key = (stream_id, seq);
+                            if is_first {
+                                let mut buf = Vec::with_capacity(frame_bytes.max(payload.len()));
+                                buf.extend_from_slice(payload);
+                                chunk_assemblies.insert(key, buf);
+                                Ok(())
+                            } else if let Some(buf) = chunk_assemblies.get_mut(&key) {
+                                buf.extend_from_slice(payload);
+                                if is_last {
+                                    let completed = chunk_assemblies.remove(&key).unwrap();
+                                    state
+                                        .lock()
+                                        .unwrap_or_else(|e| e.into_inner())
+                                        .push_ordered_frame(seq, Arc::new(completed))
+                                } else {
+                                    Ok(())
+                                }
+                            } else {
+                                Err(format!(
+                                    "missing first chunk for stream={stream_id} seq={seq}"
+                                ))
+                            }
+                        }
+                    }
+                    (KIND_REPEAT_FRAME, Some(StreamTarget::Pipe { state, .. })) => {
                         let repeat = (offset_or_count.max(1)).min(u64::from(u32::MAX)) as u32;
-                        pipe.repeat_last_frame(repeat)
+                        state
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .repeat_last_frame(repeat)
                     }
                     _ => Err(format!("invalid binary frame kind={kind} for stream {stream_id}")),
                 };
@@ -644,8 +917,18 @@ fn handle_connection(
     }
 
     for (_, target) in targets {
-        if let StreamTarget::Pipe(pipe) = target {
-            pipe.abort();
+        if let StreamTarget::Pipe {
+            pipe_token,
+            state,
+            is_owner,
+        } = target
+            && is_owner
+        {
+            registry
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&pipe_token);
+            state.lock().unwrap_or_else(|e| e.into_inner()).abort();
         }
     }
 }
@@ -721,6 +1004,124 @@ mod tests {
         assert_eq!(std::fs::read(&out_file).unwrap(), b"HELLOWORLD");
 
         let _ = client.close(None);
+        srv.stop();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn shared_pipe_reorders_out_of_order_chunked_frames() {
+        let dir = std::env::temp_dir().join(format!("mss-bridge-reorder-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let out_mp4 = dir.join("reordered.mp4");
+
+        let mut srv = start_bridge_server(&BridgeStartOptions {
+            host: "127.0.0.1".into(),
+            port: 0,
+            allowed_output_dirs: vec![dir.to_string_lossy().into_owned()],
+            bridge_token: Some("tok".into()),
+            ffmpeg_path: None,
+        })
+        .unwrap();
+
+        // Owner connection opens pipe (only if ffmpeg is available in test env)
+        let (mut owner, _) = tungstenite::connect(&srv.ws_url).unwrap();
+        let open_msg = serde_json::json!({
+            "op": "open-pipe",
+            "streamId": 1,
+            "outputPath": out_mp4.to_string_lossy(),
+            "width": 64,
+            "height": 64,
+            "fps": 30,
+            "format": "nv12",
+            "codec": "h264",
+            "encoder": "software",
+            "crf": 28,
+            "faststart": false,
+            "lowPower": false,
+            "dedup": false
+        });
+        owner.send(Message::Text(open_msg.to_string())).unwrap();
+        let ack_raw = owner.read().unwrap().into_text().unwrap();
+        let ack: serde_json::Value = serde_json::from_str(&ack_raw).unwrap();
+        if ack["ok"] != true {
+            // Skip gracefully on hosts without ffmpeg in PATH
+            let _ = owner.close(None);
+            srv.stop();
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
+        }
+        let pipe_token = ack["pipeToken"].as_str().unwrap().to_owned();
+        let frame_bytes = ack["frameBytes"].as_u64().unwrap() as usize;
+        assert_eq!(frame_bytes, 64 * 64 * 3 / 2);
+
+        // Wrong token rejected
+        let (mut bad, _) = tungstenite::connect(&srv.ws_url).unwrap();
+        bad.send(Message::Text(
+            serde_json::json!({
+                "op": "attach-pipe",
+                "streamId": 1,
+                "pipeToken": "wrong-token"
+            })
+            .to_string(),
+        ))
+        .unwrap();
+        let bad_ack: serde_json::Value =
+            serde_json::from_str(&bad.read().unwrap().into_text().unwrap()).unwrap();
+        assert_eq!(bad_ack["ok"], false);
+        let _ = bad.close(None);
+
+        // Two attached worker connections send seq=1 BEFORE seq=0 in 2 chunks each
+        let (mut w1, _) = tungstenite::connect(&srv.ws_url).unwrap();
+        let (mut w2, _) = tungstenite::connect(&srv.ws_url).unwrap();
+        for w in [&mut w1, &mut w2] {
+            w.send(Message::Text(
+                serde_json::json!({
+                    "op": "attach-pipe",
+                    "streamId": 1,
+                    "pipeToken": pipe_token
+                })
+                .to_string(),
+            ))
+            .unwrap();
+            let w_ack: serde_json::Value =
+                serde_json::from_str(&w.read().unwrap().into_text().unwrap()).unwrap();
+            assert_eq!(w_ack["ok"], true);
+        }
+
+        let send_chunked = |ws: &mut tungstenite::WebSocket<_>, seq: u64, fill: u8| {
+            let full = vec![fill; frame_bytes];
+            let mid = frame_bytes / 2;
+            for (idx, slice) in [&full[..mid], &full[mid..]].iter().enumerate() {
+                let mut pkt = Vec::with_capacity(16 + slice.len());
+                pkt.extend_from_slice(&1u32.to_le_bytes());
+                pkt.push(KIND_PIPE_FRAME_CHUNK);
+                let flags = (if idx == 0 { CHUNK_FLAG_FIRST } else { 0 })
+                    | (if idx == 1 { CHUNK_FLAG_LAST } else { 0 });
+                pkt.push(flags);
+                pkt.extend_from_slice(&0u16.to_le_bytes());
+                pkt.extend_from_slice(&seq.to_le_bytes());
+                pkt.extend_from_slice(slice);
+                ws.send(Message::Binary(pkt)).unwrap();
+            }
+            ws.send(Message::Text(r#"{"op":"ping"}"#.into())).unwrap();
+            let pong = ws.read().unwrap().into_text().unwrap();
+            assert!(pong.contains("pong"));
+        };
+
+        send_chunked(&mut w2, 1, 200);
+        send_chunked(&mut w1, 0, 100);
+
+        owner
+            .send(Message::Text(r#"{"op":"close","streamId":1}"#.into()))
+            .unwrap();
+        let closed: serde_json::Value =
+            serde_json::from_str(&owner.read().unwrap().into_text().unwrap()).unwrap();
+        assert_eq!(closed["ok"], true, "close failed: {closed}");
+        assert_eq!(closed["frames"], 2);
+
+        let _ = w1.close(None);
+        let _ = w2.close(None);
+        let _ = owner.close(None);
         srv.stop();
         let _ = std::fs::remove_dir_all(&dir);
     }

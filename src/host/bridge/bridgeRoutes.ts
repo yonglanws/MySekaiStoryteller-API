@@ -1,7 +1,11 @@
 import express, { Router, Request, Response, NextFunction } from 'express'
+import { execFile } from 'node:child_process'
 import * as fs from 'node:fs'
 import path from 'node:path'
 import { tmpdir } from 'node:os'
+import { promisify } from 'node:util'
+
+const execFileAsync = promisify(execFile)
 import { ILogObj, Logger } from 'tslog'
 import type { HostConfig } from '../config'
 import {
@@ -1300,6 +1304,8 @@ export function createBridgeRouter(deps: BridgeDeps): Router {
           outputPath?: string
           prefix?: string
           extension?: string
+          encodeAac?: boolean
+          audioBitrate?: string
           bgm?: {
             enabled?: boolean
             volume?: number
@@ -1413,12 +1419,64 @@ export function createBridgeRouter(deps: BridgeDeps): Router {
           res.status(499).json({ ok: false, error: 'Export task was cancelled' })
           return
         }
+        let finalOutputPath = result.outputPath
+        let finalFileSize = result.fileSize
+        let finalElapsedMs = result.elapsedMs
+        let encodedAac = false
+        if (body.encodeAac && result.outputPath.toLowerCase().endsWith('.wav')) {
+          const m4aPath = result.outputPath.slice(0, -4) + '.m4a'
+          const bitrate =
+            typeof body.audioBitrate === 'string' && /^\d+[kKmM]$/.test(body.audioBitrate.trim())
+              ? body.audioBitrate.trim()
+              : config.video.audioBitrate || '128k'
+          const aacStart = Date.now()
+          try {
+            lifecycle.registerTempPath(m4aPath, workerId, taskId)
+            await execFileAsync(
+              'ffmpeg',
+              [
+                '-hide_banner',
+                '-nostdin',
+                '-y',
+                '-loglevel',
+                'error',
+                '-i',
+                result.outputPath,
+                '-c:a',
+                'aac',
+                '-b:a',
+                bitrate,
+                '-movflags',
+                '+faststart',
+                m4aPath
+              ],
+              { timeout: 120_000 }
+            )
+            const st = await fs.promises.stat(m4aPath)
+            if (st.size > 0) {
+              await lifecycle.cleanupTempPath(result.outputPath, true).catch(() => undefined)
+              finalOutputPath = m4aPath
+              finalFileSize = st.size
+              finalElapsedMs += Date.now() - aacStart
+              encodedAac = true
+            }
+          } catch (aacErr) {
+            logger.warn('[Bridge] Parallel AAC pre-encode failed, keeping WAV for remux:', aacErr)
+            await lifecycle.cleanupTempPath(m4aPath, true).catch(() => undefined)
+          }
+        }
+        if (taskId && lifecycle.isTaskCancelled(taskId)) {
+          await lifecycle.cleanupTempPath(finalOutputPath, true)
+          res.status(499).json({ ok: false, error: 'Export task was cancelled' })
+          return
+        }
         res.json({
           ok: true,
-          outputPath: result.outputPath,
+          outputPath: finalOutputPath,
           frames: result.frames,
-          fileSize: result.fileSize,
-          elapsedMs: result.elapsedMs
+          fileSize: finalFileSize,
+          elapsedMs: finalElapsedMs,
+          encodedAac
         })
       } catch (err) {
         logger.warn('[Bridge] rust mix-audio-plan failed:', err)
