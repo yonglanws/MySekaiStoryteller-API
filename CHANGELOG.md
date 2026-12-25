@@ -4,6 +4,38 @@
 
 ---
 
+## v1.0.0-beta4（导出渲染大幅提速、选角严格化与 Live2D 动作修复）
+
+`v1.0.0-beta4` 在 `v1.0.0-beta3` 基础上重点推进导出管线与 Live2D 渲染性能优化（直连 Chromium、同上下文 NV12、Rust 零拷贝/单 WS 管道、`WEBGL_multi_draw` 批处理），同时强化提示词选角/背景/BGM/服装约束，并修复站姿兜底与碰撞重复动作问题。
+
+### 一、导出与渲染性能优化
+
+- **消除 Playwright CDP WS 嗅探**：新增 `directChromium.ts` 直连 Chromium 进程，降低桥接通信与内存开销。
+- **同上下文 NV12 与单 WS 零拷贝管道**：合并同上下文 NV12 转换与 Rust 二进制 WS 管道（含 2x Worker 32KB 分块传输与单 WS 管道切换），复用 Shared 缓冲区池并限制 recycle 通道以修复 1.2GB 内存泄漏；并行化 AAC 预编码并支持共享浏览器回收。
+- **Live2D 与背景渲染提速**：移除环境光 `ColorMatrixFilter` 离屏 FBO 开销，通过 `WEBGL_multi_draw` 合并 Live2D 绘制批次（`renderMs` 约降 33%，实测 46.9 fps / 1.48x 实时，后续叠加直连管道进一步提速）。
+- **硬件编码与调度优化**：`hevc_qsv` 预设切换为 `veryfast` + `async_depth 4`（NV12 实测吞吐提升约 88%），新增 VAAPI `low_power` 模式；消除 `VirtualClock` 的 `setTimeout` 钳位、放宽 `waitSync` fastYield、修复 recycle 计数、动态 `/dev/shm` 与连续 SQ8 RAG 向量缓存。
+
+### 二、AI 选角、背景、BGM 与造型严格化
+
+- **统一角色/团体意图提取（`castIntent.ts`）**：支持别名、罗马音缩写（`mzk`/`mfy`/`knd`/`tks`）、日文变体、尊称/姓氏、子角色别名修正及「x 叔」称呼；不再将「歌姬」误判为 NPC `sub_diva`，排除仅被提及未出场的角色与单字子名误匹配（如「新宿」不再拉入远野新），并排除愚人节变体干扰。
+- **遏制擅自扩角与回退失真**：1 人提及上限收紧为 2（单句/独白为 1），≥2 非团提及严格锁定，10+ 点名角色不再被截断为 8（多团上限 16/28），场景上限由 4 升至 8；`normalizeCastPlan` 与 `fallbackCastPlan` 共享确定性收尾逻辑；精简 `pairwiseAddress` 请求避免 32k `max_tokens` 截断。
+- **背景、BGM 与 Live2D 服装**：规范「世界」背景别名与学校/时段回退校验，加载云端目录缓存时自动清洗错误别名并尊重逐幕背景锁定；用户指定 BGM 豁免跨团校验并支持显式静音；服装关键词权重高于地点词（避免放学/教室强行覆盖为校服），练习室默认练习服、团体场景优先队服。
+- **剧本修改与群像台词**：群像要求全员有台词；`/剧本修改` 增强确定性背景变更解析与定位匹配。
+
+### 三、Live2D 动作与时序修复
+
+- **修复静态站姿兜底导致的早切与双点头**：`startStandingPose()` 回退到非默认动作时改为首帧静止定格，不触发 `Sleep()` 睡死自动眨眼、不计入近期动作历史、`getEarlyBodyInterruptRemainingMs()` 立即返回 `0`，且允许后续 `Talk` 立即正常播放同名动作。
+- **消除 `Motion` 与 `Talk` 的 1 帧表情闪断与重复动作**：新增 `suppressCollidingMotionSnippets()`，清理非阻塞 `Motion`（Action=4）与紧随其后的 `Talk` 在间距 `<0.4s` 时的 `facial` 闪断与同动作/双 `nod` 碰撞，并移除间距 `≥0.4s` 下仍立刻重复同一动作的前置 `Motion` 片段。
+- **避免自动连点两次点头**：`pickFollowupMotion()` 在当前动作为 `nod` 类时软性避开其他 `nod` 候选。
+- 补充 `motion-trace.test.mjs` 与 `motion-parity-wave4.test.mjs` 回归用例。
+
+### 升级说明
+
+- 版本号升级至 `1.0.0-beta.4`。
+- 默认配置兼容 `v1.0.0-beta3`；现有 `config.yaml` 无需改动即可升级。
+
+---
+
 ## v1.0.0-beta3（AI 编剧与剧本修改稳定性）
 
 `v1.0.0-beta3` 在 `v1.0.0-beta2` 基础上集中修复 AI 剧本生成/修改链路中的选角、背景、BGM、Live2D 造型与台词质量问题，并补齐按任务号修改剧本、提示词贴合校验、TTS 声线与演出/导出稳定性。
