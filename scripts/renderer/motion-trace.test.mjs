@@ -287,3 +287,157 @@ test('AdvancedModel excludes standing-pose replacement and finished clips from i
   assert.equal(interrupted[0].previous, 'w-normal-glad01')
   assert.ok(interrupted[0].playedMs >= 250)
 })
+
+test('startStandingPose fallback holds resting pose, skips blink sleep, allows immediate Talk motion & same-name replay', async () => {
+  const f = fixture()
+  const { default: AdvancedModel } = f.load('model/AdvancedModel.ts')
+  const { motionTrace } = f.load('managers/video-export/MotionTraceCollector.ts')
+  motionTrace.reset()
+
+  const entry = {
+    _motion: { _motionData: { duration: 2.933, loop: false }, getDuration: () => 2.933 },
+    started: false,
+    startTime: 0,
+    endTime: 99,
+    fadeInStart: 0,
+    isStarted() {
+      return this.started
+    },
+    setIsStarted(v) {
+      this.started = v
+    },
+    isFinished() {
+      return false
+    },
+    isTriggeredFadeOut() {
+      return false
+    },
+    getStartTime() {
+      return this.startTime
+    },
+    setStartTime(t) {
+      this.startTime = t
+    },
+    setFadeInStartTime(t) {
+      this.fadeInStart = t
+    },
+    getEndTime() {
+      return this.endTime
+    },
+    setEndTime(t) {
+      this.endTime = t
+    },
+    setLastCheckEventSeconds() {}
+  }
+  const queue = {
+    _motions: [],
+    startMotion() {
+      this._motions.push(entry)
+      return 1
+    },
+    stopAllMotions() {
+      this._motions.length = 0
+    },
+    doUpdateMotion() {
+      return true
+    }
+  }
+  const body = {
+    queueManager: queue,
+    state: { setReserved() {} },
+    playing: false,
+    finished: true,
+    isFinished() {
+      return this.finished
+    },
+    _startMotion() {},
+    async startMotion() {
+      this._startMotion({}, undefined, [])
+      this.playing = true
+      this.finished = false
+      return true
+    }
+  }
+  const facial = makeBodyManager()
+  const model = Object.create(AdvancedModel.prototype)
+  model._metadata = { id: 9 }
+  model.destroyed = false
+  model.actionController = new AbortController()
+  model.channelGeneration = [0, 0]
+  model.bodyChainArmed = false
+  model.bodyChainGeneration = -1
+  model.bodyChainTimer = null
+  model.recentBodyMotions = []
+  model.bodyIgnoredParamIds = []
+  model.currentBodyMotion = null
+  model.currentBodyStartedAt = 0
+  model.currentBodyClipDurationMs = 0
+  model.currentBodyIsStandingPose = false
+  model.pendingStaticStandingPose = false
+  model.staticStandingPoseEntries = new WeakSet()
+  model.channelHeldEntries = [new WeakSet(), new WeakSet()]
+  model.channelFinishFiredEntries = [new WeakSet(), new WeakSet()]
+  model.channelEntryCounts = [0, 0]
+  model.playableBlendLayers = [
+    { inputs: [], blendElapsed: 0, blendTime: 0 },
+    { inputs: [], blendElapsed: 0, blendTime: 0 }
+  ]
+  model.playableLayerLastTime = [null, null]
+  model.oneShotWaitDepth = 0
+  model.bodyFinishReported = true
+  model.channelFadeSeconds = [0.5, 0.25]
+  model.facialForceNext = false
+  model.firstBodyCue = true
+  model.defaultMotionName = null
+  model.blinkState = { status: 'ready', doSleep: false, opening: 1 }
+  model.internalModel = {
+    parallelMotionManager: [body, facial],
+    motionManager: {
+      definitions: { 'w-normal-nod01': [{}] },
+      motionGroups: { 'w-normal-nod01': [entry._motion] },
+      async loadMotion() {
+        return entry._motion
+      }
+    }
+  }
+  model.logger = { info() {}, warn() {}, error() {}, debug() {} }
+  model.installCrossfade(0)
+  model.installHoldLastFrameHook(0)
+
+  await model.startStandingPose(false, 8)
+  assert.equal(model.currentBodyIsStandingPose, true)
+  assert.equal(model.bodyFinishReported, true)
+  assert.equal(model.blinkState.doSleep, false, 'static standing pose must not put blink to sleep')
+  assert.equal(
+    model.recentBodyMotions.length,
+    0,
+    'static standing pose must not pollute recentBodyMotions'
+  )
+  assert.equal(
+    model.getEarlyBodyInterruptRemainingMs(),
+    0,
+    'must never delay first Talk motion by clip*0.5'
+  )
+  assert.equal(model.staticStandingPoseEntries.has(entry), true)
+
+  // First update snaps straight to resting end-frame (duration - 1e-4)
+  entry.started = true
+  queue.doUpdateMotion({}, 10.0)
+  assert.ok(Math.abs(entry.startTime - (10.0 - (2.933 - 1e-4))) < 1e-6)
+  assert.equal(model.channelHeldEntries[0].has(entry), true)
+
+  const startedStanding = motionTrace.snapshot().find((e) => e.event === 'started')
+  assert.equal(startedStanding.fadeMs, 0)
+  assert.equal(startedStanding.reason, 'static standing pose')
+
+  // Subsequent Talk requesting the exact same motion name (w-normal-nod01) MUST play, not be skipped
+  await model.startCharacterChannel(0, 'w-normal-nod01', [], undefined, undefined, true, 11)
+  const startedEvents = motionTrace.snapshot().filter((e) => e.event === 'started')
+  assert.equal(
+    startedEvents.length,
+    2,
+    'real Talk nod01 after static standing pose must not be skipped'
+  )
+  assert.equal(model.currentBodyIsStandingPose, false)
+  assert.equal(model.blinkState.doSleep, true)
+})

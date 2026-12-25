@@ -5,7 +5,10 @@ import {
   MotionPriority
 } from 'pixi-live2d-display-advanced'
 import AnimationManager from '../managers/AnimationManager'
-import { beginExportMotionLoad, endExportMotionLoad } from '../managers/video-export/ExportMotionLoadGate'
+import {
+  beginExportMotionLoad,
+  endExportMotionLoad
+} from '../managers/video-export/ExportMotionLoadGate'
 import PositionRel from '../types/PositionRel'
 import { CharacterAction, ModelData } from '../../../common/types/Story'
 import { VisualEffectManager } from '../managers/VisualEffectManager'
@@ -233,6 +236,8 @@ export default class AdvancedModel extends Live2DModel {
   private currentBodyStartedAt = 0
   private currentBodyClipDurationMs = 0
   private currentBodyIsStandingPose = false
+  private pendingStaticStandingPose = false
+  private staticStandingPoseEntries = new WeakSet<object>()
   private bodyFinishReported = true
 
   /** Aborted when this model is destroyed; suitable for a snippet action scope. */
@@ -435,11 +440,23 @@ export default class AdvancedModel extends Live2DModel {
         }
         const newestEntry =
           Array.isArray(entries) && entries.length > 0 ? entries[entries.length - 1] : null
+        if (channel === 0 && this.pendingStaticStandingPose) {
+          this.pendingStaticStandingPose = false
+          if (newestEntry) {
+            if (!this.staticStandingPoseEntries) {
+              this.staticStandingPoseEntries = new WeakSet<object>()
+            }
+            this.staticStandingPoseEntries.add(newestEntry)
+          }
+        }
         if (newestEntry) {
           changePlayableBlendLayer(this.getPlayableLayer(channel), newestEntry, fade)
         }
         return handle
       } catch (error) {
+        if (channel === 0) {
+          this.pendingStaticStandingPose = false
+        }
         this.logger.warn('Crossfade start failed, falling back to queue stop', error)
         return fallback(motion, onFinish, ignoreParamIds)
       }
@@ -922,11 +939,19 @@ export default class AdvancedModel extends Live2DModel {
           const duration = Number.isFinite(rawDuration) && rawDuration > 0 ? rawDuration : 0
           if (isLoop || duration <= 0) continue
 
+          const isStaticStanding =
+            channel === 0 && Boolean(this.staticStandingPoseEntries?.has(entry))
           const effectiveStart = entry.getStartTime?.() ?? userTimeSeconds
           const elapsed = userTimeSeconds - effectiveStart
           const clampStart = userTimeSeconds - Math.max(0, duration - 1e-4)
 
-          if (!entry.isTriggeredFadeOut?.()) {
+          if (isStaticStanding) {
+            // Static standing pose fallback: hold at the resting end-frame without animating or firing OnFinish.
+            entry.setEndTime?.(-1)
+            heldEntries.add(entry)
+            finishFired.add(entry)
+            entry.setStartTime?.(clampStart)
+          } else if (!entry.isTriggeredFadeOut?.()) {
             // Suppress premature auto fadeOut over the last _fadeOutSeconds of short clips.
             entry.setEndTime?.(-1)
             if (elapsed >= duration - 1e-4) {
@@ -1161,7 +1186,21 @@ export default class AdvancedModel extends Live2DModel {
           typeof motion._offsetSeconds === 'number' && Number.isFinite(motion._offsetSeconds)
             ? motion._offsetSeconds
             : 0
-        entry.setStartTime?.(userTimeSeconds - offset)
+        const isStaticStanding =
+          channel === 0 && Boolean(this.staticStandingPoseEntries?.has(entry))
+        const rawMotionDur =
+          (motion as { _motionData?: { duration?: number }; _loopDurationSeconds?: number })
+            ._motionData?.duration ??
+          (motion as { _loopDurationSeconds?: number })._loopDurationSeconds ??
+          (typeof motion.getDuration === 'function' ? motion.getDuration() : 0)
+        const motionDur = Number.isFinite(rawMotionDur) && rawMotionDur > 0 ? rawMotionDur : 0
+        if (isStaticStanding && motionDur > 0) {
+          entry.setStartTime?.(userTimeSeconds - Math.max(0, motionDur - 1e-4))
+          this.channelHeldEntries?.[0]?.add(entry)
+          this.channelFinishFiredEntries?.[0]?.add(entry)
+        } else {
+          entry.setStartTime?.(userTimeSeconds - offset)
+        }
         entry.setFadeInStartTime?.(userTimeSeconds)
         entry.setLastCheckEventSeconds?.(userTimeSeconds)
         entry.setEndTime?.(-1)
@@ -1315,6 +1354,7 @@ export default class AdvancedModel extends Live2DModel {
         : null
     this.currentBodyStartedAt = now
     this.currentBodyIsStandingPose = false
+    this.pendingStaticStandingPose = false
     this.deltaTime = 0
     // 同一 worker 连续导出时，眨眼/呼吸相位必须回到按模型 id 派生的确定性起点：
     // 同一 id 每次导出一致，不同角色彼此独立，不再全体同步眨眼/呼吸。
@@ -1761,14 +1801,10 @@ export default class AdvancedModel extends Live2DModel {
       const stem = segments[segments.length - 1] ?? ''
       return stems.test(stem)
     }
-    const calm = all
-      .filter((name) => isCalmStem(name, /^(?:nod)\d*$/i))
-      .sort()
+    const calm = all.filter((name) => isCalmStem(name, /^(?:nod)\d*$/i)).sort()
     for (const name of calm) names.push(name)
     if (names.length === 0) {
-      const fallback = all
-        .filter((name) => isCalmStem(name, /^(?:nod|tilthead)\d*$/i))
-        .sort()
+      const fallback = all.filter((name) => isCalmStem(name, /^(?:nod|tilthead)\d*$/i)).sort()
       for (const name of fallback) names.push(name)
     }
     return names
@@ -2087,14 +2123,15 @@ export default class AdvancedModel extends Live2DModel {
       return
     }
     const manager = internal.parallelMotionManager[channel]
-    const uncachedDuringExport =
-      AnimationManager.isExporting() && !this.isMotionCached(name)
+    const uncachedDuringExport = AnimationManager.isExporting() && !this.isMotionCached(name)
     if (uncachedDuringExport) beginExportMotionLoad()
     try {
       // 同一个表情或身体动作已经在播时，官方 PlayableAnimator 不会产生可见变化；
       // 重新 startMotion 还会触发误报 interrupted 或与 MotionState 的 reservation 打架。直接视为已应用。
       const isSameActiveCue =
-        channel === 1 ? name === this.currentFacialName : name === this.currentBodyMotion
+        channel === 1
+          ? name === this.currentFacialName
+          : name === this.currentBodyMotion && !this.currentBodyIsStandingPose
       const channelIsActivelyVisible =
         (manager.playing && !manager.isFinished()) || (channel === 1 && this.hasActiveHeldEntry(1))
       if (isSameActiveCue && channelIsActivelyVisible) {
@@ -2162,6 +2199,8 @@ export default class AdvancedModel extends Live2DModel {
         loadMs: Math.max(0, loadedAt - requestedAt),
         clipDurationMs
       })
+      const isStaticStandingFallback =
+        channel === 0 && channelOptions?.standingPose === true && name !== this.defaultMotionName
       if (channel === 0) {
         this.bodyIgnoredParamIds = [...ignoredParamIds]
         const eyeOpenIds = this.eyeParameterIds().slice(0, 2)
@@ -2199,7 +2238,10 @@ export default class AdvancedModel extends Live2DModel {
         }
         // 官方 `ChangeMotionCore` 结尾无条件 `Sleep()`：任何身体动作切换都停住自动眨眼，
         // 只有非循环 clip 越过结尾时 `OnFinishMotion` 才 `WakeUp()`。
-        bodyMotionChangedBlink(this.blinkState)
+        // 静态站姿兜底不播放动作，保持自动眨眼不被睡死。
+        if (!isStaticStandingFallback) {
+          bodyMotionChangedBlink(this.blinkState)
+        }
       }
       // 官方 PlayableAnimator 是交叉淡化，不是先 stopAll 清空旧姿势。
       // 分支顺序与 `ScenarioModel.ChangeMotionCore` 一致：
@@ -2210,11 +2252,13 @@ export default class AdvancedModel extends Live2DModel {
       const facialForce = channelOptions?.facialForce ?? this.facialForceNext
       const fadeSeconds =
         channel === 0
-          ? bodyBlendSeconds(this.currentBodyMotion, name, {
-              force: bodyForce,
-              first: this.firstBodyCue || !this.currentBodyMotion,
-              clipFadeIn
-            })
+          ? isStaticStandingFallback
+            ? 0
+            : bodyBlendSeconds(this.currentBodyMotion, name, {
+                force: bodyForce,
+                first: this.firstBodyCue || !this.currentBodyMotion,
+                clipFadeIn
+              })
           : facialBlendSeconds(facialForce, clipFadeIn)
       this.channelFadeSeconds[channel] = fadeSeconds
       // 官方 `PlayableAnimator.ChangeAnimation(..., rewind: true)` 对已播完定格的同名身体动作
@@ -2239,6 +2283,9 @@ export default class AdvancedModel extends Live2DModel {
       }
       signal?.addEventListener('abort', invalidateReservation, { once: true })
       try {
+        if (channel === 0) {
+          this.pendingStaticStandingPose = isStaticStandingFallback
+        }
         const started = await manager.startMotion(name, 0, MotionPriority.FORCE)
         const startedAt = performance.now()
         motionTrace.record({
@@ -2254,7 +2301,9 @@ export default class AdvancedModel extends Live2DModel {
           // 同一个表情或动作已经播完但仍是 current group/index 时，manager 也会拒绝
           // 重新 startMotion；视觉上没有变化，不应算成“拒绝”。
           reason: started
-            ? undefined
+            ? isStaticStandingFallback
+              ? 'static standing pose'
+              : undefined
             : channel === 1 && name === this.currentFacialName
               ? 'same facial already active'
               : channel === 0 && name === this.currentBodyMotion
@@ -2264,12 +2313,18 @@ export default class AdvancedModel extends Live2DModel {
         if (started && channel === 0) {
           this.currentBodyMotion = name
           this.currentBodySnippetIndex = traceSnippetIndex ?? -1
-          this.currentBodyStartedAt = startedAt
+          this.currentBodyStartedAt = isStaticStandingFallback
+            ? startedAt - clipDurationMs
+            : startedAt
           this.currentBodyClipDurationMs = clipDurationMs
           this.currentBodyIsStandingPose = channelOptions?.standingPose === true
-          this.bodyFinishReported = false
+          this.bodyFinishReported = isStaticStandingFallback
           this.firstBodyCue = false
-          if (name !== this.defaultMotionName && this.recentBodyMotions.at(-1) !== name) {
+          if (
+            !isStaticStandingFallback &&
+            name !== this.defaultMotionName &&
+            this.recentBodyMotions.at(-1) !== name
+          ) {
             this.recentBodyMotions.push(name)
             if (this.recentBodyMotions.length > 6) this.recentBodyMotions.shift()
           }
@@ -2281,6 +2336,9 @@ export default class AdvancedModel extends Live2DModel {
           this.currentFacialName = name
         }
       } finally {
+        if (channel === 0) {
+          this.pendingStaticStandingPose = false
+        }
         signal?.removeEventListener('abort', invalidateReservation)
       }
     } finally {
@@ -2365,6 +2423,7 @@ export default class AdvancedModel extends Live2DModel {
    * Returns 0 if idle, looping, or already >= 50%.
    */
   public getEarlyBodyInterruptRemainingMs(now = performance.now()): number {
+    if (this.currentBodyIsStandingPose) return 0
     const manager = this.internalModel?.parallelMotionManager?.[0]
     if (!manager || !manager.playing || manager.isFinished()) return 0
     if (!this.currentBodyMotion || this.isMotionLooping(this.currentBodyMotion)) return 0

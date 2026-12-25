@@ -1139,3 +1139,125 @@ test('CatalogView & staged fallback prefer front-facing outfits over _back model
     [2305, 2319]
   )
 })
+
+test('suppressCollidingMotionSnippets drops 1-frame Motion facial flickers and duplicate/back-to-back nod Motion snippets', async () => {
+  const promptMod = await import('../../out-host/host/ai/prompt.js')
+  const { suppressCollidingMotionSnippets } =
+    await import('../../out-host/host/ai/staged/composer.js')
+  const { pickFollowupMotion } = await import('../../out-host/host/ai/staged/actingHelpers.js')
+
+  const snippets = [
+    // Case 1: cdqil9 #12->#13: 0-frame Motion facial immediately overwritten by next Talk listener facial
+    {
+      type: 'Motion',
+      wait: true,
+      delay: 0.25,
+      data: { modelId: 1010, motion: 'w-normal-glad02', facial: 'face_smile_01' }
+    },
+    {
+      type: 'Talk',
+      wait: true,
+      delay: 0,
+      data: {
+        modelId: 1009,
+        actions: [
+          { at: 0, modelId: 1009, motion: 'w-normal-tilthead01', facial: 'face_smile_01' },
+          { at: 0, modelId: 1010, facial: 'face_smile_03' }
+        ]
+      }
+    },
+    // Case 2: qxdpuc #30->#31: pre-Talk Motion repeating exact same motion as next Talk (dropped)
+    {
+      type: 'Motion',
+      wait: false,
+      delay: 0.3,
+      data: { modelId: 2335, motion: 'w-normal-angry01', facial: 'face_angry_01' }
+    },
+    {
+      type: 'Talk',
+      wait: true,
+      delay: 0,
+      data: {
+        modelId: 2335,
+        actions: [{ at: 0, modelId: 2335, motion: 'w-normal-angry01', facial: 'face_angry_01' }]
+      }
+    },
+    // Case 3: back-to-back nod within <0.4s (dropped)
+    {
+      type: 'Motion',
+      wait: true,
+      delay: 0.25,
+      data: { modelId: 1009, motion: 'w-normal-nod01', facial: 'face_smile_01' }
+    },
+    {
+      type: 'Talk',
+      wait: true,
+      delay: 0,
+      data: {
+        modelId: 1009,
+        actions: [{ at: 0, modelId: 1009, motion: 'w-normal-nod02', facial: 'face_smile_02' }]
+      }
+    },
+    // Case 4: Wait(900ms) keeps non-duplicate Motion intact
+    {
+      type: 'Motion',
+      wait: true,
+      delay: 0.25,
+      data: { modelId: 1010, motion: 'w-normal-relief01', facial: 'face_smile_01' }
+    },
+    { type: 'Wait', wait: true, delay: 0, data: { duration: 900 } },
+    {
+      type: 'Talk',
+      wait: true,
+      delay: 0,
+      data: {
+        modelId: 1010,
+        actions: [{ at: 0, modelId: 1010, motion: 'w-normal-glad01', facial: 'face_smile_02' }]
+      }
+    }
+  ]
+
+  suppressCollidingMotionSnippets(snippets)
+  assert.equal(snippets[0].type, 'Motion')
+  assert.equal(snippets[0].data.motion, 'w-normal-glad02')
+  assert.equal(snippets[0].data.facial, '', '1-frame overwritten facial must be cleared')
+
+  const remainingMotions = snippets.filter((s) => s.type === 'Motion')
+  assert.equal(remainingMotions.length, 2, 'Case 2 & 3 empty Motion snippets must be dropped')
+  assert.equal(remainingMotions[1].data.motion, 'w-normal-relief01')
+  assert.equal(remainingMotions[1].data.facial, 'face_smile_01', 'Wait(900ms) preserves facial')
+
+  // Verify pickFollowupMotion after a nod avoids picking another nod when non-nod alternatives exist
+  const catalog = new promptMod.CatalogView({
+    models: [
+      {
+        id: 1010,
+        characterId: 10,
+        name: '白石杏',
+        shortName: '杏',
+        cloudId: '10an_normal',
+        isDefault: true,
+        path: 'cloud/10an_normal/10an_normal_t01/10an_normal_t01.model3.json',
+        motions: [
+          'w-normal-nod01',
+          'w-normal-nod02',
+          'w-normal-glad01',
+          'w-normal-forward01',
+          'w-normal-tilthead01'
+        ],
+        expressions: [],
+        facialMotions: ['face_smile_01', 'face_smile_02', 'face_smile_03']
+      }
+    ],
+    images: ['bg_street.png'],
+    imageDetails: [],
+    bgmDetails: []
+  })
+  const followup = pickFollowupMotion(catalog, 1010, 'w-normal-nod02', new Set(), {
+    line: { content: '嗯，知道了。', emotion: '平静' }
+  })
+  assert.ok(
+    followup && !/(?:^|-)nod\d*(?:$|_)/i.test(followup),
+    `Expected non-nod followup, got: ${followup}`
+  )
+})

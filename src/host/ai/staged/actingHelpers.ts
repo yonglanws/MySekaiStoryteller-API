@@ -206,6 +206,9 @@ function collectModelFacials(view: CatalogView, modelId: number): string[] {
   return [...curated, ...(model.facials ?? []).filter((f) => !curatedSet.has(f))]
 }
 
+const isNodMotionName = (name: string | undefined): boolean =>
+  Boolean(name && /(?:^|-)nod\d*(?:$|_)/i.test(name))
+
 export function pickFollowupMotion(
   view: CatalogView,
   modelId: number,
@@ -234,6 +237,12 @@ export function pickFollowupMotion(
     }
     return true
   })
+  const effectiveAvoid = new Set<string>(recentlyUsed ?? [])
+  if (isNodMotionName(currentMotion)) {
+    for (const candidate of nonStanding) {
+      if (isNodMotionName(candidate)) effectiveAvoid.add(candidate)
+    }
+  }
   const moodKey = inferMotionMoodKey(moodContext?.line, Boolean(moodContext?.prevTense))
   const isTense = Boolean(
     moodContext?.prevTense || moodKey === 'sad' || moodKey === 'angry' || moodKey === 'trouble'
@@ -248,7 +257,7 @@ export function pickFollowupMotion(
     : nonStanding
   const baseList = safeNonStanding.length > 0 ? safeNonStanding : nonStanding
   if (typeof facialStagedApi.pickMoodMatchedMotion === 'function' && moodContext?.line) {
-    const avoid = new Set<string>(recentlyUsed ?? [])
+    const avoid = new Set<string>(effectiveAvoid)
     if (currentMotion) avoid.add(currentMotion)
     const matched = facialStagedApi.pickMoodMatchedMotion(
       baseList,
@@ -284,7 +293,7 @@ export function pickFollowupMotion(
     : baseList
   if (compatiblePool.length === 0) return ''
   const pool = compatiblePool
-  const isFresh = (name: string): boolean => name !== currentMotion && !recentlyUsed?.has(name)
+  const isFresh = (name: string): boolean => name !== currentMotion && !effectiveAvoid.has(name)
   const raw =
     pool.find((name) => isFresh(name) && calmRe.test(name)) ??
     pool.find((name) => isFresh(name)) ??

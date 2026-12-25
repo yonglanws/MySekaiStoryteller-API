@@ -957,9 +957,10 @@ function ensureSpeakerOnStage(
       const currentIds = [...onStage.keys()]
       // 多人轮换时优先留下「接下来最快会再开口」的在场角色，减少下一句立刻换回导致的
       // 连续 LayoutClear/LayoutAppear 闪切；并列时保留上一句说话人。
-      let keepId = ctx.lastSpeakerId !== null && currentIds.includes(ctx.lastSpeakerId)
-        ? ctx.lastSpeakerId
-        : currentIds[currentIds.length - 1]
+      let keepId =
+        ctx.lastSpeakerId !== null && currentIds.includes(ctx.lastSpeakerId)
+          ? ctx.lastSpeakerId
+          : currentIds[currentIds.length - 1]
       if (currentIds.length >= 2) {
         let bestDistance = Number.POSITIVE_INFINITY
         for (const id of currentIds) {
@@ -1705,6 +1706,94 @@ function emitSilentReactionSnippet(
   }
 }
 
+const isNodMotionName = (name: string | undefined): boolean =>
+  Boolean(name && /(?:^|-)nod\d*(?:$|_)/i.test(name))
+
+/**
+ * 消除非阻塞 `Motion`（Action=4，0 帧返回）与紧随其后的 `Talk` 在同一角色上的碰撞：
+ * - 间距 <0.4s 时，清除会被下一句 `at=0` 动作 1 帧（16ms）覆盖的 `facial` 与同类 `nod`/同动作 `motion`；
+ * - 即使间距 ≥0.4s，若紧邻下一句 `Talk` 对同一角色立刻重复完全相同的 `motion`，移除冗余前置 `motion`；
+ * - 清理后 `motion` 与 `facial` 均为空的 `Motion` 片段直接删除。
+ */
+export function suppressCollidingMotionSnippets(snippets: JsonRecord[]): void {
+  const dropIndices = new Set<number>()
+  for (let i = 0; i < snippets.length; i++) {
+    const cur = snippets[i]
+    if (cur.type !== 'Motion') continue
+    const curData = cur.data as JsonRecord | undefined
+    if (!curData) continue
+    if (Array.isArray(curData.actions) && curData.actions.length > 0) continue
+    const targetId = curData.modelId
+    if (typeof targetId !== 'number') continue
+    let blockingSec = 0
+    for (let j = i + 1; j < snippets.length; j++) {
+      const next = snippets[j]
+      const nextData = (next.data as JsonRecord | undefined) ?? {}
+      if (
+        next.type === 'ChangeBackgroundImage' ||
+        next.type === 'BlackOut' ||
+        next.type === 'SekaiOut' ||
+        next.type === 'SideFade'
+      ) {
+        break
+      }
+      if (next.type === 'LayoutClear' && nextData.modelId === targetId) {
+        break
+      }
+      if (next.type === 'Wait') {
+        blockingSec += Math.max(0, Number(nextData.duration) || 0) / 1000
+        continue
+      }
+      if (next.type === 'LayoutAppear' || next.type === 'LayoutClear') {
+        if (next.wait) blockingSec += 0.35
+        continue
+      }
+      if (next.type === 'Talk') {
+        blockingSec += Math.max(0, Number(next.delay) || 0)
+        const talkMotions = new Set<string>()
+        let talkHasFacial = false
+        if (nextData.modelId === targetId) {
+          if (typeof nextData.motion === 'string' && nextData.motion) {
+            talkMotions.add(nextData.motion)
+          }
+          if (typeof nextData.facial === 'string' && nextData.facial) talkHasFacial = true
+        }
+        const actions = Array.isArray(nextData.actions) ? (nextData.actions as JsonRecord[]) : []
+        for (const act of actions) {
+          if (act.modelId !== targetId) continue
+          if (Number(act.at) > 0) continue
+          if (typeof act.motion === 'string' && act.motion) talkMotions.add(act.motion)
+          if (typeof act.facial === 'string' && act.facial) talkHasFacial = true
+        }
+        const curMotion = typeof curData.motion === 'string' ? curData.motion : ''
+        const curFacial = typeof curData.facial === 'string' ? curData.facial : ''
+        if (blockingSec < 0.4) {
+          if (talkHasFacial && curFacial) {
+            curData.facial = ''
+          }
+          if (
+            curMotion &&
+            (talkMotions.has(curMotion) ||
+              (isNodMotionName(curMotion) && [...talkMotions].some(isNodMotionName)))
+          ) {
+            curData.motion = ''
+          }
+        } else if (curMotion && talkMotions.has(curMotion)) {
+          curData.motion = ''
+        }
+        break
+      }
+    }
+    if (!curData.motion && !curData.facial) {
+      dropIndices.add(i)
+    }
+  }
+  if (dropIndices.size === 0) return
+  for (let i = snippets.length - 1; i >= 0; i--) {
+    if (dropIndices.has(i)) snippets.splice(i, 1)
+  }
+}
+
 function emitClosingCurtain(ctx: ComposerContext): void {
   const { snippets, onStage, direction } = ctx
   closeWindowBeforeBreak(ctx)
@@ -1776,8 +1865,7 @@ export function composeStory(
   // 不让分幕、direction.background2 或模型改掉。
   const lockedBgFiles = new Set<string>()
   const lockIsSekai = Boolean(
-    plan.backgroundLock &&
-      view.canonicalImageEntry(plan.backgroundLock)?.category === 'SEKAI世界'
+    plan.backgroundLock && view.canonicalImageEntry(plan.backgroundLock)?.category === 'SEKAI世界'
   )
   if (plan.backgroundLock) {
     for (const scene of effectiveStaging.scenes) {
@@ -1788,8 +1876,7 @@ export function composeStory(
   } else {
     // 没有整场锁定时，逐幕用地点牌/字幕里的具体地点纠偏（但用户逐幕点名的锁定背景绝不改）：
     for (const [sceneIdx, scene] of effectiveStaging.scenes.entries()) {
-      const ps =
-        plan.scenes?.find((s) => s.id === scene.id) ?? plan.scenes?.[sceneIdx]
+      const ps = plan.scenes?.find((s) => s.id === scene.id) ?? plan.scenes?.[sceneIdx]
       const perSceneLock = ps ? plan.sceneBackgroundLocks?.[ps.id] : undefined
       if (perSceneLock) {
         scene.background = perSceneLock
@@ -1821,9 +1908,7 @@ export function composeStory(
   const images: Array<{ id: number; image: string }> = []
   const registerImage = (file: string, contextHint = ''): number => {
     // 用户明确点名的背景文件直接登记原文件，不再让 contextHint 的学校/时段纠偏换掉它
-    const normalized = lockedBgFiles.has(file)
-      ? file
-      : normalizeBackground(view, file, contextHint)
+    const normalized = lockedBgFiles.has(file) ? file : normalizeBackground(view, file, contextHint)
     if (!normalized) return 1
     const existing = imageMap.get(normalized)
     if (existing !== undefined) return existing
@@ -2125,6 +2210,7 @@ export function composeStory(
   emitClosingCurtain(ctx)
 
   normalizeLayoutTransitionBarriers(ctx.snippets)
+  suppressCollidingMotionSnippets(ctx.snippets)
   syncTalkEmotionContinuity(ctx.snippets, { models, view })
 
   return { models, images, snippets: ctx.snippets }
