@@ -91,7 +91,7 @@ interface CachedSoundtrackFile {
 
 /** 把资源名收成不带目录/扩展名的 key：audio/bgm/bgm00003.mp3 → bgm00003 */
 export function soundtrackKey(value: string): string {
-  return path.basename(value.trim()).replace(/\.[^.\\/]+$/, '')
+  return path.posix.basename(value.trim().replace(/\\/g, '/')).replace(/\.[^.\\/]+$/, '')
 }
 
 function text(value: unknown): string {

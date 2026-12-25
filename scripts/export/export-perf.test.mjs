@@ -820,7 +820,7 @@ test('SegmentCoordinator orchestrates single-pass prepare, Rust plan-segments, p
 
   const snippets = Array.from({ length: 12 }, (_, idx) => ({
     type: 'Talk',
-    delay: 1.0,
+    delay: 3.0,
     data: { speaker: 'miku', content: `line ${idx} hello world`, modelId: 1 }
   }))
   const outputPath = path.join(dir, 'final-ep.mp4')

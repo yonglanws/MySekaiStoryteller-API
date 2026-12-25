@@ -98,7 +98,7 @@ test('six solid patches stay within ±1 of BT.709 limited-range through the expo
       '-i',
       rawPath,
       '-vf',
-      'scale=out_color_matrix=bt709:out_range=pc,format=yuvj420p',
+      'setparams=colorspace=bt709,scale=out_color_matrix=bt709:out_range=pc,format=yuvj420p',
       '-c:v',
       'libx264',
       '-preset',
