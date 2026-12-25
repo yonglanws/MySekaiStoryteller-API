@@ -6,7 +6,7 @@ export default class CameraZoomSnippet extends BaseSnippet {
   protected async handleSnippet(): Promise<void> {
     if (this.data.type !== 'CameraZoom') return
 
-    const durationMs = normalizeEffectDurationMs(this.data.data.duration)
+    const durationMs = normalizeEffectDurationMs(this.data.data.duration, 500)
     await (this.app as unknown as ExtendedApp).cameraZoom?.(
       this.data.data.scale,
       durationMs,

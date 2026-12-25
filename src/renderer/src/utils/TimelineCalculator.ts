@@ -143,8 +143,8 @@ const SNIPPET_TYPE_DEFAULTS: Record<string, number> = {
   SepiaIn: SEPIA_DEFAULT_MS,
   SepiaOut: SEPIA_DEFAULT_MS,
   Wipe: 500,
-  CameraMove: 0,
-  CameraZoom: 0,
+  CameraMove: 500,
+  CameraZoom: 500,
   DollyZoom: 500,
   AmbientColor: 1,
   CharacterShake: CHARACTER_SHAKE_MS,
@@ -399,13 +399,6 @@ function calculatePathA_ContentBased(snippet: SnippetData): {
           durationMs: ms,
           source: 'data_duration',
           detail: `${snippet.type}: data.duration=${dataDur} → ${ms}ms`
-        }
-      }
-      if (snippet.type === 'CameraMove' || snippet.type === 'CameraZoom') {
-        return {
-          durationMs: 0,
-          source: 'data_duration',
-          detail: `${snippet.type}: instant camera change`
         }
       }
       const def = SNIPPET_TYPE_DEFAULTS[snippet.type] ?? 600

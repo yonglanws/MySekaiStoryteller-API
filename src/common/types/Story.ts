@@ -483,7 +483,7 @@ export const SnippetSchema = z.discriminatedUnion('type', [
       /** 相对游戏 1920×1080 舞台的偏移（像素） */
       x: z.number().finite().default(0),
       y: z.number().finite().default(0),
-      duration: z.number().finite().min(0).max(30000).default(0),
+      duration: z.number().finite().min(0).max(30000).default(500),
       ease: z.string().optional()
     })
   }),
@@ -493,7 +493,7 @@ export const SnippetSchema = z.discriminatedUnion('type', [
     data: z.object({
       /** 相对初始视角的缩放倍率；1 = 不缩放 */
       scale: z.number().finite().positive().max(5),
-      duration: z.number().finite().min(0).max(30000).default(0),
+      duration: z.number().finite().min(0).max(30000).default(500),
       ease: z.string().optional()
     })
   }),
