@@ -35,7 +35,6 @@ import {
   castMemberFor,
   extractPromptAddressRules,
   extractPromptStructure,
-  extractQuotedLines,
   extractRequiredSpokenLines,
   extractRoleAssignments,
   formatCanonGroundingBrief,
@@ -75,8 +74,6 @@ import type {
   StagedScenePlan
 } from './types'
 
-
-
 /** 允许 6~8 人明确点名的群像；Normal 模式仍只同屏 2 人，由调度轮换上场。 */
 const EXPLICIT_OUTFIT_CONTEXT_RE =
   /练习室|练习服|練習服|校服|制服|私服|便服|演出服|队服|泳装|浴衣|和服|文化祭|女仆|执事|打工|礼服|睡衣/
@@ -109,8 +106,7 @@ function asksForGroupScene(scene: string, intent?: PromptCastIntent): boolean {
     )
   const bareUnitOnly = Boolean(uScope) && (intent?.mentionedBase.length ?? 0) === 0
   // 明确写出团名（如「mmj线」「Ln线」「25时」）但没逐一点齐 4 人：按整团群像补全（用显式团关键词而非姓名投票）
-  const namedUnitPartialGroup =
-    Boolean(uScope) && (intent?.mentionedBase.length ?? 0) < 4
+  const namedUnitPartialGroup = Boolean(uScope) && (intent?.mentionedBase.length ?? 0) < 4
   // 「vbs四人 / ws四人」明确点出某团人数，即使后面还有配角名也按整团补齐
   const unitSizeCue =
     /(?:vbs|mmj|ws|ln|l\/n|25时|雷欧尼|leo\s*\/?\s*need)\s*(?:的)?\s*(?:四人|4人|五人|5人|三人|3人)/i.test(
@@ -249,9 +245,7 @@ function assembleDeterministicCast(
       .filter((m) => !m.isSubCharacter)
       .sort((a, b) => (a.characterId ?? 99) - (b.characterId ?? 99) || a.id - b.id)
     for (const base of allMain) {
-      const model = outfitSceneContext
-        ? (view.resolveOutfitVariant(base, scene) ?? base)
-        : base
+      const model = outfitSceneContext ? (view.resolveOutfitVariant(base, scene) ?? base) : base
       pushMember(castMemberFor(view, model, ''))
     }
     return result
@@ -264,9 +258,7 @@ function assembleDeterministicCast(
       // 多团接力（先 Ln…然后 MMJ… VBS… WS… 25…）：每个明确提到的团都补齐本团 4 名成员
       for (const unit of intent.explicitUnits) {
         for (const base of unitMainModels(view, unit)) {
-          const model = outfitSceneContext
-            ? (view.resolveOutfitVariant(base, scene) ?? base)
-            : base
+          const model = outfitSceneContext ? (view.resolveOutfitVariant(base, scene) ?? base) : base
           pushMember(castMemberFor(view, model, ''))
         }
       }
@@ -300,16 +292,17 @@ function assembleDeterministicCast(
       const unitVsModels = includeUnitVs ? unitVirtualSingers(view, unit) : []
       const unitTotalNeeded = requiredMembers.length + unitHumanModels.length + unitVsModels.length
       // 若用户点名 10 人（含跨团）还要团群像，硬上限自动放大到能装下全部必入成员，绝不挤掉点名角色
-      const effectiveCap = Math.min(MAX_MULTI_UNIT_CAST_MEMBERS, Math.max(hardCap, Math.min(unitTotalNeeded, MAX_MULTI_UNIT_CAST_MEMBERS)))
+      const effectiveCap = Math.min(
+        MAX_MULTI_UNIT_CAST_MEMBERS,
+        Math.max(hardCap, Math.min(unitTotalNeeded, MAX_MULTI_UNIT_CAST_MEMBERS))
+      )
       const pushGroup = (m: StagedCastMember): void => {
         if (result.length >= effectiveCap) return
         pushMember(m)
       }
 
       for (const base of unitHumanModels) {
-        const model = outfitSceneContext
-          ? (view.resolveOutfitVariant(base, scene) ?? base)
-          : base
+        const model = outfitSceneContext ? (view.resolveOutfitVariant(base, scene) ?? base) : base
         pushGroup(castMemberFor(view, model, ''))
       }
       for (const vs of unitVsModels) pushGroup(castMemberFor(view, vs, ''))
@@ -319,7 +312,8 @@ function assembleDeterministicCast(
         const cm = memberModel(extra)
         if (!cm || cm.cloudId === 'sub_diva' || cm.isSubCharacter) continue
         if (!isVsCharacterModel(cm)) continue
-        if (intent.mentionedBase.length > 0 && !intent.wantsVirtualSingers && !intent.mentionsSekai) continue
+        if (intent.mentionedBase.length > 0 && !intent.wantsVirtualSingers && !intent.mentionsSekai)
+          continue
         const cu = modelUnitKey(cm)
         if (!cu || cu === unit) pushGroup(extra)
       }
@@ -340,7 +334,10 @@ function assembleDeterministicCast(
     return requiredMembers.slice(0, MAX_EXPLICIT_CAST_MEMBERS)
   }
   if (requiredMembers.length === 1) {
-    if (/独白|单人|独自|一个人/.test(scene) && !/碰到|遇到|来找|搭档|和.{1,4}(?:聊天|一起)/.test(scene)) {
+    if (
+      /独白|单人|独自|一个人/.test(scene) &&
+      !/碰到|遇到|来找|搭档|和.{1,4}(?:聊天|一起)/.test(scene)
+    ) {
       return requiredMembers.slice(0, 1)
     }
     // 单人点名未要群像：最多再配 1 名 LLM 选出的对手戏搭档（共 1~2 人），杜绝膨胀成 8 人
@@ -392,9 +389,7 @@ export function buildCastPrompt(view: CatalogView, options: StagedPromptOptions)
   const intent = extractPromptCastIntent(view, options.scene, options.personas)
   const primary = view.primaryModels()
   const mainRoster = primary.filter((m) => !m.isSubCharacter)
-  const subRosterAll = primary.filter(
-    (m) => m.isSubCharacter && m.cloudId !== 'sub_diva'
-  )
+  const subRosterAll = primary.filter((m) => m.isSubCharacter && m.cloudId !== 'sub_diva')
   const subMentioned = subRosterAll.filter((m) =>
     isModelMentionedInScene(options.scene, m, options.personas)
   )
@@ -432,9 +427,7 @@ export function buildCastPrompt(view: CatalogView, options: StagedPromptOptions)
         model.name && model.name !== view.shortName(model)
           ? `${model.name}（简称${view.shortName(model)}）`
           : view.shortName(model)
-      return `- modelId=${model.id} ${displayLabel}${group}${outfits}${
-        digest ? `\n${digest}` : ''
-      }`
+      return `- modelId=${model.id} ${displayLabel}${group}${outfits}${digest ? `\n${digest}` : ''}`
     })
     .join('\n')
 
@@ -652,10 +645,10 @@ ${options.scene}
 - 语言：中文（台词 content 用中文，日文 ttsText 由宿主另行翻译）
 - 目标时长：约 ${options.targetMinutes} 分钟，约 ${budget} 句台词（按 PJSK 配音与停顿约 7 秒/句换算，凝练紧凑，切勿注水拉长）
 - 只演完一个核心事件或情绪弧光，禁止塞入多条无关支线${
-    singleLine
-      ? '\n- 用户明确要求只演一句/短句：目标时长与句数不是扩写理由，只保留用户指定的那一句/短句，禁止加戏。'
-      : ''
-  }${preCastRagBlock}
+      singleLine
+        ? '\n- 用户明确要求只演一句/短句：目标时长与句数不是扩写理由，只保留用户指定的那一句/短句，禁止加戏。'
+        : ''
+    }${preCastRagBlock}
 
 ## 可选角色（modelId — 显示名；含重写人设记忆与关系；若角色有 [服装: ...=ID]，按场合直接选对应 modelId）
 ${models || '（资源目录为空）'}${subModelsBlock}${candidateAddressBlock}${researchBriefBlock}
@@ -847,7 +840,13 @@ function buildFinalizedScenes(
   outline: string[],
   cast: StagedCastMember[],
   intent: PromptCastIntent,
-  fallbackDoc: { background?: unknown; image?: unknown; scene?: unknown; event?: unknown; logline?: unknown }
+  fallbackDoc: {
+    background?: unknown
+    image?: unknown
+    scene?: unknown
+    event?: unknown
+    logline?: unknown
+  }
 ): {
   scenes: StagedScenePlan[]
   defaultBg: string
@@ -866,7 +865,11 @@ function buildFinalizedScenes(
     .join(' ')
   const defaultBg =
     backgroundLock ||
-    normalizeBackground(view, fallbackDoc.background ?? fallbackDoc.image ?? fallbackDoc.scene, planBgHint)
+    normalizeBackground(
+      view,
+      fallbackDoc.background ?? fallbackDoc.image ?? fallbackDoc.scene,
+      planBgHint
+    )
   const scenes: StagedScenePlan[] = []
 
   for (const [index, item] of rawScenes.slice(0, MAX_PLAN_SCENES).entries()) {
@@ -938,7 +941,11 @@ function buildFinalizedScenes(
       ...(isFlashback ? { isFlashback: true } : {}),
       ...(isSekai ? { isSekai: true } : {}),
       activeCast:
-        active.length > 0 ? active.slice(0, 2) : fallbackActive.length > 0 ? fallbackActive : cast.slice(0, 1).map((c) => c.name),
+        active.length > 0
+          ? active.slice(0, 2)
+          : fallbackActive.length > 0
+            ? fallbackActive
+            : cast.slice(0, 1).map((c) => c.name),
       ...(bgm ? { bgm } : {}),
       ...(effect ? { scenarioEffect: effect } : {})
     })
@@ -968,14 +975,19 @@ function buildFinalizedScenes(
       let matchIdx = -1
       scenes.forEach((s, si) => {
         if (usedOrig.has(si)) return
-        const textUnits = inferExplicitUnitsFromText(`${s.placeInfo ?? ''} ${s.telop ?? ''} ${s.summary}`)
+        const textUnits = inferExplicitUnitsFromText(
+          `${s.placeInfo ?? ''} ${s.telop ?? ''} ${s.summary}`
+        )
         if (textUnits.includes(unit) && matchIdx === -1) matchIdx = si
       })
       let baseScene: StagedScenePlan | undefined
       if (matchIdx >= 0) {
         usedOrig.add(matchIdx)
         baseScene = scenes[matchIdx]
-      } else if (!scenes.every((_, si) => usedOrig.has(si)) && scenes.length >= intent.explicitUnits.length) {
+      } else if (
+        !scenes.every((_, si) => usedOrig.has(si)) &&
+        scenes.length >= intent.explicitUnits.length
+      ) {
         const candidateIdx = ui
         if (!usedOrig.has(candidateIdx)) {
           usedOrig.add(candidateIdx)
@@ -997,7 +1009,12 @@ function buildFinalizedScenes(
         ambient: baseScene?.ambient ?? 'normal',
         ...(baseScene?.telop ? { telop: baseScene.telop } : {}),
         ...(baseScene?.placeInfo ? { placeInfo: baseScene.placeInfo } : {}),
-        transitionIn: ui === 0 ? 'black' : (baseScene?.transitionIn ?? 'sideFade') === 'black' ? 'sideFade' : (baseScene?.transitionIn ?? 'sideFade'),
+        transitionIn:
+          ui === 0
+            ? 'black'
+            : (baseScene?.transitionIn ?? 'sideFade') === 'black'
+              ? 'sideFade'
+              : (baseScene?.transitionIn ?? 'sideFade'),
         ...(bgEntry?.category === 'SEKAI世界' ? { isSekai: true } : {}),
         activeCast: fallbackPair,
         ...(baseScene?.bgm ? { bgm: baseScene.bgm } : {})
@@ -1009,12 +1026,16 @@ function buildFinalizedScenes(
     if (hasSeqCue || scenes.length === 1) {
       const covered = new Set<CastUnitKey>()
       for (const s of scenes) {
-        const textUnits = inferExplicitUnitsFromText(`${s.placeInfo ?? ''} ${s.telop ?? ''} ${s.summary}`)
+        const textUnits = inferExplicitUnitsFromText(
+          `${s.placeInfo ?? ''} ${s.telop ?? ''} ${s.summary}`
+        )
         for (const u of textUnits) covered.add(u)
         if (covered.size === intent.explicitUnits.length) break
         const bgEntry = view.canonicalImageEntry(s.background)
         if (bgEntry) {
-          for (const u of inferExplicitUnitsFromText(`${bgEntry.name} ${(bgEntry.tags ?? []).join(' ')}`)) {
+          for (const u of inferExplicitUnitsFromText(
+            `${bgEntry.name} ${(bgEntry.tags ?? []).join(' ')}`
+          )) {
             covered.add(u)
           }
         }
@@ -1061,7 +1082,21 @@ function buildFinalizedScenes(
         let score = 0
         const labelLower = d.label.toLowerCase()
         if (labelLower.length >= 2 && hay.includes(labelLower)) score += 50
-        for (const kw of ['weekend', 'garage', 'sekai', '街头', '世界', '咖啡', 'livehouse', 'live', '教室', '天台', '舞台', '医院', 'more']) {
+        for (const kw of [
+          'weekend',
+          'garage',
+          'sekai',
+          '街头',
+          '世界',
+          '咖啡',
+          'livehouse',
+          'live',
+          '教室',
+          '天台',
+          '舞台',
+          '医院',
+          'more'
+        ]) {
           if (labelLower.includes(kw) && hay.includes(kw)) score += 15
           else if (d.entry.name.toLowerCase().includes(kw) && hay.includes(kw)) score += 10
         }
@@ -1073,12 +1108,13 @@ function buildFinalizedScenes(
         }
       })
       if (bestIdx < 0) return
-        usedSceneIdx.add(bestIdx)
+      usedSceneIdx.add(bestIdx)
       const s = scenes[bestIdx]
       if (s.isFlashback) return
       const sceneBgHint = [s.placeInfo, s.telop, s.summary, options.scene].filter(Boolean).join(' ')
-      const placeBg =
-        !s.isSekai ? resolveScenePlaceBackground(view, s.placeInfo, s.telop, sceneBgHint) : ''
+      const placeBg = !s.isSekai
+        ? resolveScenePlaceBackground(view, s.placeInfo, s.telop, sceneBgHint)
+        : ''
       const placeEntry = placeBg ? view.canonicalImageEntry(placeBg) : null
       if (
         placeEntry &&
@@ -1157,7 +1193,8 @@ export function normalizeCastPlan(
     list.push({ model, role: item.role })
     rawByChar.set(key, list)
   }
-  const multiVariantIntent = intent.multiVariantIntent || EXPLICIT_MULTI_VARIANT_CONTEXT_RE.test(options.scene)
+  const multiVariantIntent =
+    intent.multiVariantIntent || EXPLICIT_MULTI_VARIANT_CONTEXT_RE.test(options.scene)
   const sceneOutfitContext =
     EXPLICIT_OUTFIT_WORD_RE.test(options.scene) || EXPLICIT_OUTFIT_CONTEXT_RE.test(options.scene)
   const llmCast: StagedCastMember[] = []
@@ -1171,7 +1208,8 @@ export function normalizeCastPlan(
       group.push(raw)
     }
     const primary =
-      view.primaryModels().find((candidate) => modelCharacterKey(candidate) === key) ?? group[0].model
+      view.primaryModels().find((candidate) => modelCharacterKey(candidate) === key) ??
+      group[0].model
     if (sceneOutfitContext && (group.length === 1 || !multiVariantIntent)) {
       const preferred = view.resolveOutfitVariant(primary, options.scene)
       if (preferred) {
@@ -1207,7 +1245,13 @@ export function normalizeCastPlan(
     outline,
     cast,
     intent,
-    doc as { background?: unknown; image?: unknown; scene?: unknown; event?: unknown; logline?: unknown }
+    doc as {
+      background?: unknown
+      image?: unknown
+      scene?: unknown
+      event?: unknown
+      logline?: unknown
+    }
   )
   const { scenes, defaultBg, backgroundLock, sceneBackgroundLocks, userBgmLock } = finalized
 
@@ -1501,19 +1545,11 @@ export function fallbackCastPlan(view: CatalogView, options: StagedPromptOptions
   const cast = assembleDeterministicCast(view, options, seedLlmCast, intent)
   const bgHint = `${options.scene} ${cast.map((c) => c.name).join(' ')}`
   const scenicBg =
-    view.pickScenicFallbackImage(bgHint) ||
-    view.defaultImage() ||
-    cast[0]?.path ||
-    ''
-  const finalized = buildFinalizedScenes(
-    view,
-    options,
-    [],
-    [],
-    cast,
-    intent,
-    { background: scenicBg, event: options.scene }
-  )
+    view.pickScenicFallbackImage(bgHint) || view.defaultImage() || cast[0]?.path || ''
+  const finalized = buildFinalizedScenes(view, options, [], [], cast, intent, {
+    background: scenicBg,
+    event: options.scene
+  })
   const { scenes, defaultBg, backgroundLock, sceneBackgroundLocks, userBgmLock } = finalized
   const bg = scenes[0]?.background || defaultBg || scenicBg
 

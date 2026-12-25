@@ -3285,13 +3285,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_anfather_t06.model3.json",
       "cloudPath": "cloud/sub_anfather/sub_anfather_t06/sub_anfather_t06.model3.json",
-      "aliases": [
-        "白石谦",
-        "谦",
-        "杏的爸爸",
-        "杏爸爸",
-        "店长"
-      ]
+      "aliases": ["白石谦", "谦", "杏的爸爸", "杏爸爸", "店长"]
     },
     "sub_anfatheryoung": {
       "id": "sub_anfatheryoung",
@@ -3306,11 +3300,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_anfatheryoung_t04.model3.json",
       "cloudPath": "cloud/sub_anfatheryoung/sub_anfatheryoung_t04/sub_anfatheryoung_t04.model3.json",
-      "aliases": [
-        "年轻白石谦",
-        "年轻的谦",
-        "白石谦"
-      ]
+      "aliases": ["年轻白石谦", "年轻的谦", "白石谦"]
     },
     "sub_arata": {
       "id": "sub_arata",
@@ -3325,11 +3315,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_arata_t08.model3.json",
       "cloudPath": "cloud/sub_arata/sub_arata_t08/sub_arata_t08.model3.json",
-      "aliases": [
-        "远野新",
-        "新",
-        "arata"
-      ]
+      "aliases": ["远野新", "新", "arata"]
     },
     "sub_arata02": {
       "id": "sub_arata02",
@@ -3344,11 +3330,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_arata_t04.model3.json",
       "cloudPath": "cloud/sub_arata02/sub_arata_t04/sub_arata_t04.model3.json",
-      "aliases": [
-        "远野新",
-        "新",
-        "arata"
-      ]
+      "aliases": ["远野新", "新", "arata"]
     },
     "sub_arisa": {
       "id": "sub_arisa",
@@ -3363,10 +3345,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_arisa_t06.model3.json",
       "cloudPath": "cloud/sub_arisa/sub_arisa_t06/sub_arisa_t06.model3.json",
-      "aliases": [
-        "爱里沙",
-        "arisa"
-      ]
+      "aliases": ["爱里沙", "arisa"]
     },
     "sub_arisa02": {
       "id": "sub_arisa02",
@@ -3381,10 +3360,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_arisa02_t05.model3.json",
       "cloudPath": "cloud/sub_arisa02/sub_arisa02_t05/sub_arisa02_t05.model3.json",
-      "aliases": [
-        "爱里沙",
-        "arisa"
-      ]
+      "aliases": ["爱里沙", "arisa"]
     },
     "sub_asahi": {
       "id": "sub_asahi",
@@ -3399,10 +3375,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_troupemember_t04.model3.json",
       "cloudPath": "cloud/sub_asahi/sub_troupemember_t04/sub_troupemember_t04.model3.json",
-      "aliases": [
-        "朝日",
-        "asahi"
-      ]
+      "aliases": ["朝日", "asahi"]
     },
     "sub_asrunp": {
       "id": "sub_asrunp",
@@ -3417,10 +3390,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_asrunp_t08.model3.json",
       "cloudPath": "cloud/sub_asrunp/sub_asrunp_t08/sub_asrunp_t08.model3.json",
-      "aliases": [
-        "ASRUN制作人",
-        "制作人"
-      ]
+      "aliases": ["ASRUN制作人", "制作人"]
     },
     "sub_bakunoreki": {
       "id": "sub_bakunoreki",
@@ -3435,9 +3405,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_bakuyakoyomi_t07.model3.json",
       "cloudPath": "cloud/sub_bakunoreki/sub_bakuyakoyomi_t07/sub_bakuyakoyomi_t07.model3.json",
-      "aliases": [
-        "爆之历"
-      ]
+      "aliases": ["爆之历"]
     },
     "sub_byakkomachi": {
       "id": "sub_byakkomachi",
@@ -3452,9 +3420,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_byakkomachi_t04.model3.json",
       "cloudPath": "cloud/sub_byakkomachi/sub_byakkomachi_t04/sub_byakkomachi_t04.model3.json",
-      "aliases": [
-        "白小町"
-      ]
+      "aliases": ["白小町"]
     },
     "sub_chairman": {
       "id": "sub_chairman",
@@ -3469,10 +3435,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_chairman_t06.model3.json",
       "cloudPath": "cloud/sub_chairman/sub_chairman_t06/sub_chairman_t06.model3.json",
-      "aliases": [
-        "理事长",
-        "会长"
-      ]
+      "aliases": ["理事长", "会长"]
     },
     "sub_cordnukio": {
       "id": "sub_cordnukio",
@@ -3487,9 +3450,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_cordnukio_3.0_t08.model3.json",
       "cloudPath": "cloud/sub_cordnukio/sub_cordnukio_3.0_t08/sub_cordnukio_3.0_t08.model3.json",
-      "aliases": [
-        "cordnukio"
-      ]
+      "aliases": ["cordnukio"]
     },
     "sub_diva": {
       "id": "sub_diva",
@@ -3504,10 +3465,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_diva_t04.model3.json",
       "cloudPath": "cloud/sub_diva/sub_diva_t04/sub_diva_t04.model3.json",
-      "aliases": [
-        "歌姬",
-        "diva"
-      ]
+      "aliases": ["歌姬", "diva"]
     },
     "sub_emuchild": {
       "id": "sub_emuchild",
@@ -3545,10 +3503,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_futaba_t03.model3.json",
       "cloudPath": "cloud/sub_futaba/sub_futaba_t03/sub_futaba_t03.model3.json",
-      "aliases": [
-        "双叶",
-        "futaba"
-      ]
+      "aliases": ["双叶", "futaba"]
     },
     "sub_hanano": {
       "id": "sub_hanano",
@@ -3563,10 +3518,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_hanano_t02.model3.json",
       "cloudPath": "cloud/sub_hanano/sub_hanano_t02/sub_hanano_t02.model3.json",
-      "aliases": [
-        "花乃",
-        "hanano"
-      ]
+      "aliases": ["花乃", "hanano"]
     },
     "sub_harukachild": {
       "id": "sub_harukachild",
@@ -3604,10 +3556,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_harukafan_t03.model3.json",
       "cloudPath": "cloud/sub_harukafan/sub_harukafan_t03/sub_harukafan_t03.model3.json",
-      "aliases": [
-        "遥粉丝",
-        "粉丝"
-      ]
+      "aliases": ["遥粉丝", "粉丝"]
     },
     "sub_hikarin": {
       "id": "sub_hikarin",
@@ -3622,10 +3571,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_hikarin_t07.model3.json",
       "cloudPath": "cloud/sub_hikarin/sub_hikarin_t07/sub_hikarin_t07.model3.json",
-      "aliases": [
-        "光凛",
-        "hikarin"
-      ]
+      "aliases": ["光凛", "hikarin"]
     },
     "sub_igs_princess": {
       "id": "sub_igs_princess",
@@ -3640,9 +3586,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_igs_princess_t05.model3.json",
       "cloudPath": "cloud/sub_igs_princess/sub_igs_princess_t05/sub_igs_princess_t05.model3.json",
-      "aliases": [
-        "公主"
-      ]
+      "aliases": ["公主"]
     },
     "sub_iori": {
       "id": "sub_iori",
@@ -3657,10 +3601,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_iori_t03.model3.json",
       "cloudPath": "cloud/sub_iori/sub_iori_t03/sub_iori_t03.model3.json",
-      "aliases": [
-        "伊织",
-        "iori"
-      ]
+      "aliases": ["伊织", "iori"]
     },
     "sub_kanadechild": {
       "id": "sub_kanadechild",
@@ -3698,13 +3639,7 @@
       "isSubCharacter": true,
       "model3Path": "extra31_01_1031a_t02.model3.json",
       "cloudPath": "cloud/sub_kanadefather/extra31_01_1031a_t02/extra31_01_1031a_t02.model3.json",
-      "aliases": [
-        "奏的父亲",
-        "奏的爸爸",
-        "奏爸爸",
-        "宵崎父",
-        "宵崎先生"
-      ]
+      "aliases": ["奏的父亲", "奏的爸爸", "奏爸爸", "宵崎父", "宵崎先生"]
     },
     "sub_kanademother": {
       "id": "sub_kanademother",
@@ -3719,14 +3654,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_kanademother_t02.model3.json",
       "cloudPath": "cloud/sub_kanademother/sub_kanademother_t02/sub_kanademother_t02.model3.json",
-      "aliases": [
-        "奏的母亲",
-        "奏的妈妈",
-        "奏妈妈",
-        "宵崎母",
-        "宵崎太太",
-        "小奏的妈妈"
-      ]
+      "aliases": ["奏的母亲", "奏的妈妈", "奏妈妈", "宵崎母", "宵崎太太", "小奏的妈妈"]
     },
     "sub_liondancerobot": {
       "id": "sub_liondancerobot",
@@ -3741,9 +3669,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_liondancerobot_t03.model3.json",
       "cloudPath": "cloud/sub_liondancerobot/sub_liondancerobot_t03/sub_liondancerobot_t03.model3.json",
-      "aliases": [
-        "舞狮机器人"
-      ]
+      "aliases": ["舞狮机器人"]
     },
     "sub_liondancerobot02": {
       "id": "sub_liondancerobot02",
@@ -3758,9 +3684,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_liondancerobot02_t01.model3.json",
       "cloudPath": "cloud/sub_liondancerobot02/sub_liondancerobot02_t01/sub_liondancerobot02_t01.model3.json",
-      "aliases": [
-        "舞狮机器人"
-      ]
+      "aliases": ["舞狮机器人"]
     },
     "sub_mafuyuchild": {
       "id": "sub_mafuyuchild",
@@ -3798,13 +3722,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_mahuyufather_t03.model3.json",
       "cloudPath": "cloud/sub_mafuyufather/sub_mahuyufather_t03/sub_mahuyufather_t03.model3.json",
-      "aliases": [
-        "真冬的父亲",
-        "真冬的爸爸",
-        "真冬爸爸",
-        "真冬父亲",
-        "朝比奈父"
-      ]
+      "aliases": ["真冬的父亲", "真冬的爸爸", "真冬爸爸", "真冬父亲", "朝比奈父"]
     },
     "sub_mafuyumother": {
       "id": "sub_mafuyumother",
@@ -3842,10 +3760,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_mikudayo_t02.model3.json",
       "cloudPath": "cloud/sub_mikudayo/sub_mikudayo_t02/sub_mikudayo_t02.model3.json",
-      "aliases": [
-        "初音打油",
-        "ミクダヨー"
-      ]
+      "aliases": ["初音打油", "ミクダヨー"]
     },
     "sub_mikudayoteacher": {
       "id": "sub_mikudayoteacher",
@@ -3860,11 +3775,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_mikudayoteacher_t01.model3.json",
       "cloudPath": "cloud/sub_mikudayoteacher/sub_mikudayoteacher_t01/sub_mikudayoteacher_t01.model3.json",
-      "aliases": [
-        "打油老师",
-        "初音打油老师",
-        "初音老师"
-      ]
+      "aliases": ["打油老师", "初音打油老师", "初音老师"]
     },
     "sub_mio": {
       "id": "sub_mio",
@@ -3879,10 +3790,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_standoutbase_t03.model3.json",
       "cloudPath": "cloud/sub_mio/sub_standoutbase_t03/sub_standoutbase_t03.model3.json",
-      "aliases": [
-        "澪",
-        "mio"
-      ]
+      "aliases": ["澪", "mio"]
     },
     "sub_miu": {
       "id": "sub_miu",
@@ -3897,10 +3805,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_miunormal_t04.model3.json",
       "cloudPath": "cloud/sub_miu/sub_miunormal_t04/sub_miunormal_t04.model3.json",
-      "aliases": [
-        "美羽",
-        "miu"
-      ]
+      "aliases": ["美羽", "miu"]
     },
     "sub_mizukichild": {
       "id": "sub_mizukichild",
@@ -3938,14 +3843,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_mizukisister_t03.model3.json",
       "cloudPath": "cloud/sub_mizukisister/sub_mizukisister_t03/sub_mizukisister_t03.model3.json",
-      "aliases": [
-        "晓山优希",
-        "优希",
-        "瑞希姐姐",
-        "瑞希的姐姐",
-        "晓山由衣",
-        "yuuki"
-      ]
+      "aliases": ["晓山优希", "优希", "瑞希姐姐", "瑞希的姐姐", "晓山由衣", "yuuki"]
     },
     "sub_mizukisister_jc": {
       "id": "sub_mizukisister_jc",
@@ -3960,13 +3858,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_mizukisister_jc.model3.json",
       "cloudPath": "cloud/sub_mizukisister_jc/sub_mizukisister_jc/sub_mizukisister_jc.model3.json",
-      "aliases": [
-        "晓山优希",
-        "优希",
-        "瑞希姐姐",
-        "国中优希",
-        "初中优希"
-      ]
+      "aliases": ["晓山优希", "优希", "瑞希姐姐", "国中优希", "初中优希"]
     },
     "sub_mrmrhouse_landlord": {
       "id": "sub_mrmrhouse_landlord",
@@ -3981,11 +3873,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_mrmrhouse_landlord_t02.model3.json",
       "cloudPath": "cloud/sub_mrmrhouse_landlord/sub_mrmrhouse_landlord_t02/sub_mrmrhouse_landlord_t02.model3.json",
-      "aliases": [
-        "房东",
-        "房东太太",
-        "合租屋房东"
-      ]
+      "aliases": ["房东", "房东太太", "合租屋房东"]
     },
     "sub_nagi": {
       "id": "sub_nagi",
@@ -4000,12 +3888,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_nagi_t03.model3.json",
       "cloudPath": "cloud/sub_nagi/sub_nagi_t03/sub_nagi_t03.model3.json",
-      "aliases": [
-        "古泷凪",
-        "凪",
-        "凪姐",
-        "nagi"
-      ]
+      "aliases": ["古泷凪", "凪", "凪姐", "nagi"]
     },
     "sub_nagi_patient": {
       "id": "sub_nagi_patient",
@@ -4020,12 +3903,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_nagi_patient_t02.model3.json",
       "cloudPath": "cloud/sub_nagi_patient/sub_nagi_patient_t02/sub_nagi_patient_t02.model3.json",
-      "aliases": [
-        "病服古泷凪",
-        "住院的凪",
-        "古泷凪",
-        "凪"
-      ]
+      "aliases": ["病服古泷凪", "住院的凪", "古泷凪", "凪"]
     },
     "sub_nagiyoung": {
       "id": "sub_nagiyoung",
@@ -4040,12 +3918,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_nagiyoung_t01.model3.json",
       "cloudPath": "cloud/sub_nagiyoung/sub_nagiyoung_t01/sub_nagiyoung_t01.model3.json",
-      "aliases": [
-        "年轻古泷凪",
-        "年轻的凪",
-        "古泷凪",
-        "凪"
-      ]
+      "aliases": ["年轻古泷凪", "年轻的凪", "古泷凪", "凪"]
     },
     "sub_nanamin": {
       "id": "sub_nanamin",
@@ -4060,10 +3933,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_nanamin_t01.model3.json",
       "cloudPath": "cloud/sub_nanamin/sub_nanamin_t01/sub_nanamin_t01.model3.json",
-      "aliases": [
-        "七海",
-        "nanamin"
-      ]
+      "aliases": ["七海", "nanamin"]
     },
     "sub_nenechild": {
       "id": "sub_nenechild",
@@ -4101,11 +3971,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_nenedayo_3.0_t03.model3.json",
       "cloudPath": "cloud/sub_nenedayo/sub_nenedayo_3.0_t03/sub_nenedayo_3.0_t03.model3.json",
-      "aliases": [
-        "宁宁号",
-        "NeneRobo",
-        "ネネロボ"
-      ]
+      "aliases": ["宁宁号", "NeneRobo", "ネネロボ"]
     },
     "sub_otoribrother1": {
       "id": "sub_otoribrother1",
@@ -4120,12 +3986,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_otoribrother1_t01.model3.json",
       "cloudPath": "cloud/sub_otoribrother1/sub_otoribrother1_t01/sub_otoribrother1_t01.model3.json",
-      "aliases": [
-        "凤晶介",
-        "晶介",
-        "笑梦大哥",
-        "笑梦的大哥"
-      ]
+      "aliases": ["凤晶介", "晶介", "笑梦大哥", "笑梦的大哥"]
     },
     "sub_otoribrother2": {
       "id": "sub_otoribrother2",
@@ -4140,12 +4001,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_otoribrother2_t01.model3.json",
       "cloudPath": "cloud/sub_otoribrother2/sub_otoribrother2_t01/sub_otoribrother2_t01.model3.json",
-      "aliases": [
-        "凤庆介",
-        "庆介",
-        "笑梦二哥",
-        "笑梦的二哥"
-      ]
+      "aliases": ["凤庆介", "庆介", "笑梦二哥", "笑梦的二哥"]
     },
     "sub_otorifather": {
       "id": "sub_otorifather",
@@ -4160,12 +4016,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_emufather_t01.model3.json",
       "cloudPath": "cloud/sub_otorifather/sub_emufather_t01/sub_emufather_t01.model3.json",
-      "aliases": [
-        "凤父",
-        "笑梦的爸爸",
-        "笑梦爸爸",
-        "笑梦父亲"
-      ]
+      "aliases": ["凤父", "笑梦的爸爸", "笑梦爸爸", "笑梦父亲"]
     },
     "sub_otorirakunosuke": {
       "id": "sub_otorirakunosuke",
@@ -4180,13 +4031,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_otorirakunosuke_t01.model3.json",
       "cloudPath": "cloud/sub_otorirakunosuke/sub_otorirakunosuke_t01/sub_otorirakunosuke_t01.model3.json",
-      "aliases": [
-        "凤乐之助",
-        "乐之助",
-        "笑梦爷爷",
-        "笑梦祖父",
-        "笑梦的爷爷"
-      ]
+      "aliases": ["凤乐之助", "乐之助", "笑梦爷爷", "笑梦祖父", "笑梦的爷爷"]
     },
     "sub_otorisister": {
       "id": "sub_otorisister",
@@ -4201,11 +4046,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_otorisister_t04.model3.json",
       "cloudPath": "cloud/sub_otorisister/sub_otorisister_t04/sub_otorisister_t04.model3.json",
-      "aliases": [
-        "凤日向",
-        "笑梦姐姐",
-        "笑梦的姐姐"
-      ]
+      "aliases": ["凤日向", "笑梦姐姐", "笑梦的姐姐"]
     },
     "sub_partner": {
       "id": "sub_partner",
@@ -4220,12 +4061,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_partner_t06.model3.json",
       "cloudPath": "cloud/sub_partner/sub_partner_t06/sub_partner_t06.model3.json",
-      "aliases": [
-        "大河",
-        "大河（相棒）",
-        "相棒",
-        "taiga"
-      ]
+      "aliases": ["大河", "大河（相棒）", "相棒", "taiga"]
     },
     "sub_partneryoung": {
       "id": "sub_partneryoung",
@@ -4240,10 +4076,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_partneryoung_t04.model3.json",
       "cloudPath": "cloud/sub_partneryoung/sub_partneryoung_t04/sub_partneryoung_t04.model3.json",
-      "aliases": [
-        "年轻大河",
-        "大河"
-      ]
+      "aliases": ["年轻大河", "大河"]
     },
     "sub_riho": {
       "id": "sub_riho",
@@ -4258,9 +4091,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_riho_t02.model3.json",
       "cloudPath": "cloud/sub_riho/sub_riho_t02/sub_riho_t02.model3.json",
-      "aliases": [
-        "里穗"
-      ]
+      "aliases": ["里穗"]
     },
     "sub_rilley": {
       "id": "sub_rilley",
@@ -4275,11 +4106,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_rilley_t02.model3.json",
       "cloudPath": "cloud/sub_rilley/sub_rilley_t02/sub_rilley_t02.model3.json",
-      "aliases": [
-        "莱利",
-        "rilley",
-        "Riley"
-      ]
+      "aliases": ["莱利", "rilley", "Riley"]
     },
     "sub_rilleyyoung": {
       "id": "sub_rilleyyoung",
@@ -4294,11 +4121,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_rilleyyoung_t03.model3.json",
       "cloudPath": "cloud/sub_rilleyyoung/sub_rilleyyoung_t03/sub_rilleyyoung_t03.model3.json",
-      "aliases": [
-        "年轻莱利",
-        "莱利",
-        "rilley"
-      ]
+      "aliases": ["年轻莱利", "莱利", "rilley"]
     },
     "sub_rival_douglas": {
       "id": "sub_rival_douglas",
@@ -4313,10 +4136,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_rival_douglas_t03.model3.json",
       "cloudPath": "cloud/sub_rival_douglas/sub_rival_douglas_t03/sub_rival_douglas_t03.model3.json",
-      "aliases": [
-        "道格拉斯",
-        "douglas"
-      ]
+      "aliases": ["道格拉斯", "douglas"]
     },
     "sub_rivalsisters_elena": {
       "id": "sub_rivalsisters_elena",
@@ -4331,10 +4151,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_vivibasrival01_t02.model3.json",
       "cloudPath": "cloud/sub_rivalsisters_elena/sub_vivibasrival01_t02/sub_vivibasrival01_t02.model3.json",
-      "aliases": [
-        "艾琳娜",
-        "elena"
-      ]
+      "aliases": ["艾琳娜", "elena"]
     },
     "sub_rivalsisters_rebecca": {
       "id": "sub_rivalsisters_rebecca",
@@ -4349,10 +4166,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_vivibasrival02_t03.model3.json",
       "cloudPath": "cloud/sub_rivalsisters_rebecca/sub_vivibasrival02_t03/sub_vivibasrival02_t03.model3.json",
-      "aliases": [
-        "丽贝卡",
-        "rebecca"
-      ]
+      "aliases": ["丽贝卡", "rebecca"]
     },
     "sub_rivaltwins_cedric": {
       "id": "sub_rivaltwins_cedric",
@@ -4367,10 +4181,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_rivaltwins_cedric_t10.model3.json",
       "cloudPath": "cloud/sub_rivaltwins_cedric/sub_rivaltwins_cedric_t10/sub_rivaltwins_cedric_t10.model3.json",
-      "aliases": [
-        "塞德里克",
-        "cedric"
-      ]
+      "aliases": ["塞德里克", "cedric"]
     },
     "sub_rivaltwins_slade": {
       "id": "sub_rivaltwins_slade",
@@ -4385,10 +4196,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_rivaltwins_slade_t06.model3.json",
       "cloudPath": "cloud/sub_rivaltwins_slade/sub_rivaltwins_slade_t06/sub_rivaltwins_slade_t06.model3.json",
-      "aliases": [
-        "斯莱德",
-        "slade"
-      ]
+      "aliases": ["斯莱德", "slade"]
     },
     "sub_ruichild": {
       "id": "sub_ruichild",
@@ -4426,11 +4234,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_saito_t07.model3.json",
       "cloudPath": "cloud/sub_saito/sub_saito_t07/sub_saito_t07.model3.json",
-      "aliases": [
-        "齐藤",
-        "齐藤先生",
-        "经纪人齐藤"
-      ]
+      "aliases": ["齐藤", "齐藤先生", "经纪人齐藤"]
     },
     "sub_saito02": {
       "id": "sub_saito02",
@@ -4445,10 +4249,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_fanmmj02_t07.model3.json",
       "cloudPath": "cloud/sub_saito02/sub_fanmmj02_t07/sub_fanmmj02_t07.model3.json",
-      "aliases": [
-        "齐藤",
-        "齐藤先生"
-      ]
+      "aliases": ["齐藤", "齐藤先生"]
     },
     "sub_sakaki": {
       "id": "sub_sakaki",
@@ -4463,9 +4264,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_sakaki_t03.model3.json",
       "cloudPath": "cloud/sub_sakaki/sub_sakaki_t03/sub_sakaki_t03.model3.json",
-      "aliases": [
-        "榊"
-      ]
+      "aliases": ["榊"]
     },
     "sub_sakichild": {
       "id": "sub_sakichild",
@@ -4503,11 +4302,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_saku_t02.model3.json",
       "cloudPath": "cloud/sub_saku/sub_saku_t02/sub_saku_t02.model3.json",
-      "aliases": [
-        "三田佐久",
-        "佐久",
-        "saku"
-      ]
+      "aliases": ["三田佐久", "佐久", "saku"]
     },
     "sub_shihochild": {
       "id": "sub_shihochild",
@@ -4615,10 +4410,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_souma_t06.model3.json",
       "cloudPath": "cloud/sub_souma/sub_souma_t06/sub_souma_t06.model3.json",
-      "aliases": [
-        "苍真",
-        "souma"
-      ]
+      "aliases": ["苍真", "souma"]
     },
     "sub_tatsuya": {
       "id": "sub_tatsuya",
@@ -4633,10 +4425,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_tatsuya_t06.model3.json",
       "cloudPath": "cloud/sub_tatsuya/sub_tatsuya_t06/sub_tatsuya_t06.model3.json",
-      "aliases": [
-        "达也",
-        "tatsuya"
-      ]
+      "aliases": ["达也", "tatsuya"]
     },
     "sub_touyafather": {
       "id": "sub_touyafather",
@@ -4651,14 +4440,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_touyafather_t05.model3.json",
       "cloudPath": "cloud/sub_touyafather/sub_touyafather_t05/sub_touyafather_t05.model3.json",
-      "aliases": [
-        "青柳春道",
-        "春道",
-        "冬弥父亲",
-        "冬弥的父亲",
-        "冬弥爸爸",
-        "冬弥的爸爸"
-      ]
+      "aliases": ["青柳春道", "春道", "冬弥父亲", "冬弥的父亲", "冬弥爸爸", "冬弥的爸爸"]
     },
     "sub_tsukasachild": {
       "id": "sub_tsukasachild",
@@ -4696,10 +4478,7 @@
       "isSubCharacter": true,
       "model3Path": "extra32_01_t01.model3.json",
       "cloudPath": "cloud/sub_tsukasadoll/extra32_01_t01/extra32_01_t01.model3.json",
-      "aliases": [
-        "司人偶",
-        "天马司人偶"
-      ]
+      "aliases": ["司人偶", "天马司人偶"]
     },
     "sub_wl3_extra01": {
       "id": "sub_wl3_extra01",
@@ -4714,11 +4493,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_wl3_extra01_t03.model3.json",
       "cloudPath": "cloud/sub_wl3_extra01/sub_wl3_extra01_t03/sub_wl3_extra01_t03.model3.json",
-      "aliases": [
-        "路人01",
-        "路人",
-        "同学01"
-      ]
+      "aliases": ["路人01", "路人", "同学01"]
     },
     "sub_wl3_extra02": {
       "id": "sub_wl3_extra02",
@@ -4733,11 +4508,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_wl3_extra02_t01.model3.json",
       "cloudPath": "cloud/sub_wl3_extra02/sub_wl3_extra02_t01/sub_wl3_extra02_t01.model3.json",
-      "aliases": [
-        "路人02",
-        "路人",
-        "同学02"
-      ]
+      "aliases": ["路人02", "路人", "同学02"]
     },
     "sub_wl3_extra03": {
       "id": "sub_wl3_extra03",
@@ -4752,11 +4523,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_wl2_extra03_t01.model3.json",
       "cloudPath": "cloud/sub_wl3_extra03/sub_wl2_extra03_t01/sub_wl2_extra03_t01.model3.json",
-      "aliases": [
-        "路人03",
-        "路人",
-        "同学03"
-      ]
+      "aliases": ["路人03", "路人", "同学03"]
     },
     "sub_wl3_extra04": {
       "id": "sub_wl3_extra04",
@@ -4771,11 +4538,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_wl3_extra04_t02.model3.json",
       "cloudPath": "cloud/sub_wl3_extra04/sub_wl3_extra04_t02/sub_wl3_extra04_t02.model3.json",
-      "aliases": [
-        "路人04",
-        "路人",
-        "同学04"
-      ]
+      "aliases": ["路人04", "路人", "同学04"]
     },
     "sub_wl3_extra05": {
       "id": "sub_wl3_extra05",
@@ -4790,11 +4553,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_wl3_extra05_t04.model3.json",
       "cloudPath": "cloud/sub_wl3_extra05/sub_wl3_extra05_t04/sub_wl3_extra05_t04.model3.json",
-      "aliases": [
-        "路人05",
-        "路人",
-        "同学05"
-      ]
+      "aliases": ["路人05", "路人", "同学05"]
     },
     "sub_wl3_extra06": {
       "id": "sub_wl3_extra06",
@@ -4809,11 +4568,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_wl3_extra06_t01.model3.json",
       "cloudPath": "cloud/sub_wl3_extra06/sub_wl3_extra06_t01/sub_wl3_extra06_t01.model3.json",
-      "aliases": [
-        "路人06",
-        "路人",
-        "同学06"
-      ]
+      "aliases": ["路人06", "路人", "同学06"]
     },
     "sub_wl3_extra07": {
       "id": "sub_wl3_extra07",
@@ -4828,11 +4583,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_wl3_extra07_t07.model3.json",
       "cloudPath": "cloud/sub_wl3_extra07/sub_wl3_extra07_t07/sub_wl3_extra07_t07.model3.json",
-      "aliases": [
-        "路人07",
-        "路人",
-        "同学07"
-      ]
+      "aliases": ["路人07", "路人", "同学07"]
     },
     "sub_wl3_extra08": {
       "id": "sub_wl3_extra08",
@@ -4847,11 +4598,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_wl3_extra08_t03.model3.json",
       "cloudPath": "cloud/sub_wl3_extra08/sub_wl3_extra08_t03/sub_wl3_extra08_t03.model3.json",
-      "aliases": [
-        "路人08",
-        "路人",
-        "同学08"
-      ]
+      "aliases": ["路人08", "路人", "同学08"]
     },
     "sub_wondermascot": {
       "id": "sub_wondermascot",
@@ -4866,10 +4613,7 @@
       "isSubCharacter": true,
       "model3Path": "extra33_01_t02.model3.json",
       "cloudPath": "cloud/sub_wondermascot/extra33_01_t02/extra33_01_t02.model3.json",
-      "aliases": [
-        "乐园吉祥物",
-        "フェニくん"
-      ]
+      "aliases": ["乐园吉祥物", "フェニくん"]
     },
     "sub_yoshiki": {
       "id": "sub_yoshiki",
@@ -4884,10 +4628,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_yoshiki_t02.model3.json",
       "cloudPath": "cloud/sub_yoshiki/sub_yoshiki_t02/sub_yoshiki_t02.model3.json",
-      "aliases": [
-        "义树",
-        "yoshiki"
-      ]
+      "aliases": ["义树", "yoshiki"]
     },
     "sub_youta": {
       "id": "sub_youta",
@@ -4902,10 +4643,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_youta_t02.model3.json",
       "cloudPath": "cloud/sub_youta/sub_youta_t02/sub_youta_t02.model3.json",
-      "aliases": [
-        "阳太",
-        "youta"
-      ]
+      "aliases": ["阳太", "youta"]
     },
     "sub_yuina": {
       "id": "sub_yuina",
@@ -4920,9 +4658,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_fanminori_t01.model3.json",
       "cloudPath": "cloud/sub_yuina/sub_fanminori_t01/sub_fanminori_t01.model3.json",
-      "aliases": [
-        "唯奈"
-      ]
+      "aliases": ["唯奈"]
     },
     "sub_yukihira": {
       "id": "sub_yukihira",
@@ -4937,10 +4673,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_yukihira_t03.model3.json",
       "cloudPath": "cloud/sub_yukihira/sub_yukihira_t03/sub_yukihira_t03.model3.json",
-      "aliases": [
-        "雪平",
-        "yukihira"
-      ]
+      "aliases": ["雪平", "yukihira"]
     },
     "sub_yuuka": {
       "id": "sub_yuuka",
@@ -4955,10 +4688,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_longingactor_t03.model3.json",
       "cloudPath": "cloud/sub_yuuka/sub_longingactor_t03/sub_longingactor_t03.model3.json",
-      "aliases": [
-        "优香",
-        "yuuka"
-      ]
+      "aliases": ["优香", "yuuka"]
     },
     "v2_01ichika_april2025": {
       "id": "v2_01ichika_april2025",
@@ -8570,10 +8300,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_mikudayo_robot_t01.model3.json",
       "cloudPath": "cloud/v2_sub_mikurobo/sub_mikudayo_robot_t01/sub_mikudayo_robot_t01.model3.json",
-      "aliases": [
-        "初音机器人",
-        "ミクロボ"
-      ]
+      "aliases": ["初音机器人", "ミクロボ"]
     },
     "v2_sub_nenedayo": {
       "id": "v2_sub_nenedayo",
@@ -8588,11 +8315,7 @@
       "isSubCharacter": true,
       "model3Path": "sub_nenedayo_unit2_t03.model3.json",
       "cloudPath": "cloud/v2_sub_nenedayo/sub_nenedayo_unit2_t03/sub_nenedayo_unit2_t03.model3.json",
-      "aliases": [
-        "宁宁号",
-        "NeneRobo",
-        "ネネロボ"
-      ]
+      "aliases": ["宁宁号", "NeneRobo", "ネネロボ"]
     },
     "v2_sub_rivalidol_akari": {
       "id": "v2_sub_rivalidol_akari",
@@ -8607,10 +8330,7 @@
       "isSubCharacter": true,
       "model3Path": "v2_sub_rivalidol_akari_t07.model3.json",
       "cloudPath": "cloud/v2_sub_rivalidol_akari/v2_sub_rivalidol_akari_t07/v2_sub_rivalidol_akari_t07.model3.json",
-      "aliases": [
-        "明里",
-        "akari"
-      ]
+      "aliases": ["明里", "akari"]
     },
     "v2_sub_rivalidol_chiharu": {
       "id": "v2_sub_rivalidol_chiharu",
@@ -8625,10 +8345,7 @@
       "isSubCharacter": true,
       "model3Path": "v2_sub_rivalidol_chiharu_t08.model3.json",
       "cloudPath": "cloud/v2_sub_rivalidol_chiharu/v2_sub_rivalidol_chiharu_t08/v2_sub_rivalidol_chiharu_t08.model3.json",
-      "aliases": [
-        "千春",
-        "chiharu"
-      ]
+      "aliases": ["千春", "chiharu"]
     },
     "v2_sub_rivalidol_yu": {
       "id": "v2_sub_rivalidol_yu",
@@ -8643,10 +8360,7 @@
       "isSubCharacter": true,
       "model3Path": "v2_sub_rivalidol_yu_t07.model3.json",
       "cloudPath": "cloud/v2_sub_rivalidol_yu/v2_sub_rivalidol_yu_t07/v2_sub_rivalidol_yu_t07.model3.json",
-      "aliases": [
-        "悠",
-        "yu"
-      ]
+      "aliases": ["悠", "yu"]
     },
     "v2_sub_sanrio_cinnamoroll": {
       "id": "v2_sub_sanrio_cinnamoroll",

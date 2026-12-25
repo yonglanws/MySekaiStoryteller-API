@@ -1,6 +1,6 @@
 import { Ticker } from 'pixi.js'
 import * as FakeTimers from '@sinonjs/fake-timers'
-import { FRAME_MS, STORY_FPS } from '../../../../common/official/timing'
+import { STORY_FPS } from '../../../../common/official/timing'
 import { ExportLogger } from './ExportLogger'
 
 /** 假时钟计时器里这份步进要用的字段；其余字段不依赖。 */
@@ -85,7 +85,7 @@ export class VirtualClockController {
       let key = 'unknown'
       try {
         const fn = entry?.func as
-          | (Function & { name?: string; toString?: () => string })
+          | (((...args: unknown[]) => unknown) & { name?: string; toString?: () => string })
           | undefined
         const source = String(fn?.toString?.() ?? '')
           .replace(/\s+/g, ' ')
@@ -98,7 +98,9 @@ export class VirtualClockController {
       histogram.set(key, (histogram.get(key) ?? 0) + 1)
     }
     const top = [...histogram.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6)
-    this.logger.warn(`[Export] 步 ${atStep} pending 定时器 ${timers.size} 个，来源 top${top.length}：`)
+    this.logger.warn(
+      `[Export] 步 ${atStep} pending 定时器 ${timers.size} 个，来源 top${top.length}：`
+    )
     for (const [key, count] of top) {
       this.logger.warn(`[Export]   ${count} × ${key}`)
     }
@@ -369,7 +371,11 @@ export class VirtualClockController {
       const stepChanged = onStep?.(now)
       this.stepProfile.onStepMs += this.realNow() - onStepStart
       this.stepProfile.steps += 1
-      if (this.storyStepsTaken === 64 || this.storyStepsTaken === 512 || this.storyStepsTaken === 4096) {
+      if (
+        this.storyStepsTaken === 64 ||
+        this.storyStepsTaken === 512 ||
+        this.storyStepsTaken === 4096
+      ) {
         this.logPendingTimerSources(this.storyStepsTaken)
       }
       // 仅在本步有计时器触发或动画完成（或旧调用方未返回布尔值）时冲刷深层微任务链；

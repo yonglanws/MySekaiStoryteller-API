@@ -9,7 +9,9 @@ export default class AmbientColorSnippet extends BaseSnippet {
     const modelLayer = this.app.layerModel as unknown as ExtendedModelLayer | undefined
     modelLayer?.setAmbientColor?.(mode)
     // 背景层同步压暗/调色，避免人物与环境光撕裂
-    const backgroundLayer = this.app.layerBackground as unknown as ExtendedBackgroundLayer | undefined
+    const backgroundLayer = this.app.layerBackground as unknown as
+      | ExtendedBackgroundLayer
+      | undefined
     backgroundLayer?.setAmbientColor?.(mode)
   }
 }

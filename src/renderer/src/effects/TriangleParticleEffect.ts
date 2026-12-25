@@ -563,8 +563,7 @@ export class ScenarioEffectOverlay extends Container {
 
     if (this.preset === 'spotlight' || this.preset === 'dim') {
       this.reveal = Math.min(1, this.reveal + dt * 1.4)
-      const pulse =
-        this.preset === 'spotlight' ? 0.9 + 0.1 * Math.sin(this.elapsedSec * 0.8) : 1
+      const pulse = this.preset === 'spotlight' ? 0.9 + 0.1 * Math.sin(this.elapsedSec * 0.8) : 1
       this.backdrop.alpha = this.reveal * pulse
       return
     }

@@ -77,7 +77,7 @@
 
 - 版本号升级至 `1.0.0-beta.3`。
 - 默认行为兼容 `v1.0.0-beta2`；新增 `llm.modelHeaders`、TTS `unit` 与角色级 Irodori 参数均为可选配置。
-- 建议重新查看 [config.example.yaml](https://github.com/yonglanws/MySekaiStoryteller-API/blob/main/config.example.yaml) 中 TTS 与 LLM 新增注释示例；已有 `config.yaml` 无需改动即可升级。
+- 建议重新查看 [config.example.yaml](https://github.com/yonglanws/SekaiTheater/blob/main/config.example.yaml) 中 TTS 与 LLM 新增注释示例；已有 `config.yaml` 无需改动即可升级。
 
 ---
 

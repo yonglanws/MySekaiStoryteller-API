@@ -75,8 +75,14 @@ const THERAPY_CLICHE_PATTERNS: Array<{ re: RegExp; label: string }> = [
   { re: /提线木偶|伪善辞令|令人作呕|粉身碎骨|窒息的地狱/, label: '网文/AI 大词' },
   { re: /自导自演|自我感动|罪魁祸首|大逆不道|居心叵测|一具空壳|冠冕堂皇/, label: '舞台腔/AI 大词' },
   { re: /无声风暴|终极对决|救赎|羁绊/, label: '网文/AI 抒情大词' },
-  { re: /我们(?:都|不妨|可以)?(?:先)?冷静(?:一下)?|换位思考|各有各的道理|各有道理/, label: 'AI 劝和/端水套话' },
-  { re: /让我们(?:好好)?(?:谈谈|沟通|聊聊)|或许我们可以|作为(?:一个|一名)?(?:朋友|旁观者|局外人)[，,]?我(?:建议|觉得)/, label: 'AI 调解/建议腔' }
+  {
+    re: /我们(?:都|不妨|可以)?(?:先)?冷静(?:一下)?|换位思考|各有各的道理|各有道理/,
+    label: 'AI 劝和/端水套话'
+  },
+  {
+    re: /让我们(?:好好)?(?:谈谈|沟通|聊聊)|或许我们可以|作为(?:一个|一名)?(?:朋友|旁观者|局外人)[，,]?我(?:建议|觉得)/,
+    label: 'AI 调解/建议腔'
+  }
 ]
 
 /** 重写人设「用词语感与反AI约束 / 会说与绝不会说」中明确禁用的 AI 客服/公众号/元叙述腔。 */
@@ -436,9 +442,7 @@ export function reduceEllipsisOverload(
   const leadingLines = lines.filter((line) => /^[「『“"']?…/.test(line.content.trim()))
   const toleratedLeading = Math.ceil(lines.length * 0.2)
   if (leadingLines.length > toleratedLeading) {
-    const toFix = new Set(
-      leadingLines.slice(toleratedLeading).map((line) => line.id)
-    )
+    const toFix = new Set(leadingLines.slice(toleratedLeading).map((line) => line.id))
     for (const line of lines) {
       if (!toFix.has(line.id) || isProtected(line)) continue
       const next = line.content
@@ -1166,10 +1170,7 @@ export function repairDialogueAddresses(
       const honorificForms = wrongForms.map(
         (wrong) => `${escapeRe(wrong)}(?:${ADDRESS_HONORIFIC_SUFFIX})`
       )
-      const addressFormRe = new RegExp(
-        `(?:${honorificForms.join('|')}|${escapeRe(zh)})`,
-        'g'
-      )
+      const addressFormRe = new RegExp(`(?:${honorificForms.join('|')}|${escapeRe(zh)})`, 'g')
       next = next.replace(addressFormRe, (match) => (match === zh ? match : zh))
       // 2) 独立的错误称呼形式：先保护已存在的正确称呼，避免在 zh 内部二次替换
       const protectedNext = next.split(zh).join(placeholder)
@@ -1300,7 +1301,8 @@ export function repairAdjacentRepeatedLines(
   return { dialogue: { ...dialogue, lines: out }, removed }
 }
 
-const NON_CAST_CALL_PREFIX_RE = /(?:喂|哎|嘿|那个|等等|我说|听好|叫|喊|找|对|向|跟|和|请|让)[，,、\s]*$/
+const NON_CAST_CALL_PREFIX_RE =
+  /(?:喂|哎|嘿|那个|等等|我说|听好|叫|喊|找|对|向|跟|和|请|让)[，,、\s]*$/
 const NON_CAST_FOLLOW_RE =
   /^(?:[，,。！!？?、…~～\s」』”"）)]|你|您|快|别|这|那|过来|等等|听|看|怎么|干|也|还|呀|啊|呢|吧|说|道|问|来|去|走|君|酱|桑|亲|同学|前辈|学长|学姐|先生|小姐|老师)/
 
@@ -1350,14 +1352,19 @@ function nonCastCharacterIssues(
           const before = content.slice(0, start)
           const after = content.slice(end)
           const prevChar = start > 0 ? content[start - 1] : ''
-          const nextChar = after.length > 0 ? after[0] : ''
           const atBoundaryBefore =
-            start === 0 || /[，,。！!？?、…—\s「『“"'（(：:]/.test(prevChar) || NON_CAST_CALL_PREFIX_RE.test(before)
+            start === 0 ||
+            /[，,。！!？?、…—\s「『“"'（(：:]/.test(prevChar) ||
+            NON_CAST_CALL_PREFIX_RE.test(before)
           if (single) {
-            const honorificAfter = /^(?:君|酱|桑|亲|同学|前辈|学长|学姐|先生|小姐|老师|姐|哥)/.test(after)
+            const honorificAfter = /^(?:君|酱|桑|亲|同学|前辈|学长|学姐|先生|小姐|老师|姐|哥)/.test(
+              after
+            )
             const directCall =
               atBoundaryBefore &&
-              (honorificAfter || /^[，,。！!？?、…~～\s」』”"）)]/.test(after) || /^[你您快别这那过听看]/.test(after))
+              (honorificAfter ||
+                /^[，,。！!？?、…~～\s」』”"）)]/.test(after) ||
+                /^[你您快别这那过听看]/.test(after))
             if (!directCall) continue
           } else {
             if (!atBoundaryBefore) continue
@@ -1551,9 +1558,7 @@ export function lintDialogueFidelity(
         const withoutZh = zh ? content.replace(protectRe, ' ') : content
         for (const wrong of suffixForms) {
           const escaped = wrong.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-          const match = new RegExp(
-            `${escaped}(?:${ADDRESS_HONORIFIC_SUFFIX})`
-          ).exec(withoutZh)
+          const match = new RegExp(`${escaped}(?:${ADDRESS_HONORIFIC_SUFFIX})`).exec(withoutZh)
           if (match && match[0] !== zh) return match[0]
         }
         return undefined

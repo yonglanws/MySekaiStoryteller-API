@@ -17,15 +17,36 @@ test('normalizeVoiceUnit accepts unit labels and aliases', () => {
 })
 
 test('inferVoiceUnitFromPath reads unit outfits and human cast paths', () => {
-  assert.equal(inferVoiceUnitFromPath('cloud/21miku_band/21miku_band_3.0_f_t01/a.model3.json'), 'ln')
-  assert.equal(inferVoiceUnitFromPath('cloud/v2_21miku_idol/v2_21miku_idol_t01/a.model3.json'), 'mmj')
+  assert.equal(
+    inferVoiceUnitFromPath('cloud/21miku_band/21miku_band_3.0_f_t01/a.model3.json'),
+    'ln'
+  )
+  assert.equal(
+    inferVoiceUnitFromPath('cloud/v2_21miku_idol/v2_21miku_idol_t01/a.model3.json'),
+    'mmj'
+  )
   assert.equal(inferVoiceUnitFromPath('cloud/21miku_street/21miku_street_t01/a.model3.json'), 'vbs')
-  assert.equal(inferVoiceUnitFromPath('cloud/v2_21miku_wonder/v2_21miku_wonder_t01/a.model3.json'), 'wxs')
-  assert.equal(inferVoiceUnitFromPath('cloud/v2_21miku_night/v2_21miku_night_t01/a.model3.json'), 'n25')
-  assert.equal(inferVoiceUnitFromPath('cloud/17kanade_normal/17kanade_normal_3.1_f_t02/a.model3.json'), 'n25')
-  assert.equal(inferVoiceUnitFromPath('cloud/sub_mafuyumother/sub_mafuyumother_t05/a.model3.json'), 'n25')
+  assert.equal(
+    inferVoiceUnitFromPath('cloud/v2_21miku_wonder/v2_21miku_wonder_t01/a.model3.json'),
+    'wxs'
+  )
+  assert.equal(
+    inferVoiceUnitFromPath('cloud/v2_21miku_night/v2_21miku_night_t01/a.model3.json'),
+    'n25'
+  )
+  assert.equal(
+    inferVoiceUnitFromPath('cloud/17kanade_normal/17kanade_normal_3.1_f_t02/a.model3.json'),
+    'n25'
+  )
+  assert.equal(
+    inferVoiceUnitFromPath('cloud/sub_mafuyumother/sub_mafuyumother_t05/a.model3.json'),
+    'n25'
+  )
   assert.equal(inferVoiceUnitFromPath('cloud/sub_nagi/sub_nagi_t03/a.model3.json'), 'vbs')
-  assert.equal(inferVoiceUnitFromPath('cloud/21miku_normal/21miku_normal_3.0_f_t06/a.model3.json'), undefined)
+  assert.equal(
+    inferVoiceUnitFromPath('cloud/21miku_normal/21miku_normal_3.0_f_t06/a.model3.json'),
+    undefined
+  )
 })
 
 test('buildStoryModelUnitMap fills generic virtual singer models from the story cast majority', () => {

@@ -139,10 +139,7 @@ test('motion annotations distinguish style and pose variants for AI selection', 
     annotateMotionForDirection(undefined, 'm-normal-pride01'),
     'm-normal-pride01(得意挺胸)'
   )
-  assert.equal(
-    annotateMotionForDirection(undefined, 'm-normal-smug01'),
-    'm-normal-smug01(得意)'
-  )
+  assert.equal(annotateMotionForDirection(undefined, 'm-normal-smug01'), 'm-normal-smug01(得意)')
 })
 
 test('requirement #1: facial semantics block smile on sad/apologetic lines and stale backfill', () => {

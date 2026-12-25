@@ -610,7 +610,9 @@ export function classifyCategory(id, name, events) {
   ) {
     return '商业与餐饮'
   }
-  if (/房间|的房间|客厅|厨房|卧室|玄关|阳台|走廊（家）|公寓|宿舍|(?<!大|国)家(?!庭餐厅|具)/.test(name)) {
+  if (
+    /房间|的房间|客厅|厨房|卧室|玄关|阳台|走廊（家）|公寓|宿舍|(?<!大|国)家(?!庭餐厅|具)/.test(name)
+  ) {
     return '住宅与房间'
   }
   if (
@@ -812,8 +814,7 @@ export async function buildRichBackgroundIndex(options = {}) {
   const allBgIds = [...new Set([...catalogBgIds, ...remoteBgIds])]
 
   // 已有索引：语料被裁剪或缺失时，保留已有条目而不是退化成占位名
-  const baseFile =
-    options.base || (options.out && fs.existsSync(options.out) ? options.out : '')
+  const baseFile = options.base || (options.out && fs.existsSync(options.out) ? options.out : '')
   let existingBackgrounds = {}
   if (baseFile && fs.existsSync(baseFile)) {
     try {
@@ -1075,8 +1076,7 @@ export async function buildRichBackgroundIndex(options = {}) {
     name = normalizeTraditional(name)
     aliases = [...new Set(aliases.map(normalizeTraditional).filter(Boolean))]
 
-    const category =
-      override?.category || curated?.category || classifyCategory(id, name, events)
+    const category = override?.category || curated?.category || classifyCategory(id, name, events)
     const indoor = override?.indoor || curated?.indoor || classifyIndoor(id, name, category)
     let timeOfDay =
       override?.timeOfDay || curated?.timeOfDay || inferTimeOfDay(id, name, st, siblings)

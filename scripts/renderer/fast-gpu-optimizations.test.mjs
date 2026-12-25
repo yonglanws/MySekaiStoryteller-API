@@ -448,7 +448,11 @@ test('CubismWebGL2Optimizer skips zero-opacity drawables and batches consecutive
   const renderer = new FakeRenderer(fakeModel)
   new FakeInternalModel(renderer).updateWebGLContext(gl, 1)
   renderer.drawModel()
-  assert.equal(drawElementsCalls, 0, 'all 3 visible opaque drawables must coalesce into 1 multiDraw')
+  assert.equal(
+    drawElementsCalls,
+    0,
+    'all 3 visible opaque drawables must coalesce into 1 multiDraw'
+  )
   assert.equal(multiCalls.length, 1)
   assert.equal(multiCalls[0].count, 3)
   assert.deepEqual(multiCalls[0].counts, [6, 6, 6])

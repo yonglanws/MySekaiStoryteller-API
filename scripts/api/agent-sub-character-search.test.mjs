@@ -141,6 +141,12 @@ test('search_assets background rotation merges multiple queries instead of starv
   const result = JSON.parse(raw)
   const files = result.backgrounds.map((entry) => entry.file)
   assert.equal(files.length, 4)
-  assert.ok(files.some((file) => file.includes('classroom')), 'first query must be represented')
-  assert.ok(files.some((file) => file.includes('rooftop')), 'later query must not be starved')
+  assert.ok(
+    files.some((file) => file.includes('classroom')),
+    'first query must be represented'
+  )
+  assert.ok(
+    files.some((file) => file.includes('rooftop')),
+    'later query must not be starved'
+  )
 })

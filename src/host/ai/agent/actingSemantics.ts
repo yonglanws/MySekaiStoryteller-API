@@ -557,12 +557,19 @@ export function findModel(
   // 2. 模糊匹配：按命中词长度降序 + sub/亲属词优先，禁止「真冬的母亲」被「真冬」劫持
   if (!matched) {
     const qNoDe = q.replace(/的/g, '')
-    const kinshipQuery = /(?:母|妈|父|爸|姐|妹|兄|弟|哥|老师|老板|店长|幼年|童年|小时候|爷爷|祖父|奶奶|奶奶)/.test(q)
+    const kinshipQuery =
+      /(?:母|妈|父|爸|姐|妹|兄|弟|哥|老师|老板|店长|幼年|童年|小时候|爷爷|祖父|奶奶|奶奶)/.test(q)
     let bestScore = -1
     for (const m of searchPool) {
       for (const n of namesOf(m)) {
         const nNoDe = n.replace(/的/g, '')
-        if (!(n.includes(q) || q.includes(n) || (nNoDe.length >= 2 && (nNoDe.includes(qNoDe) || qNoDe.includes(nNoDe))))) {
+        if (
+          !(
+            n.includes(q) ||
+            q.includes(n) ||
+            (nNoDe.length >= 2 && (nNoDe.includes(qNoDe) || qNoDe.includes(nNoDe)))
+          )
+        ) {
           continue
         }
         // 查询含亲属/老师/童年词但当前候选是主角色（!isSubCharacter），大幅降权以免劫持

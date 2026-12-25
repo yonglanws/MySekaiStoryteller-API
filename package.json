@@ -8,13 +8,13 @@
   "contributors": [
     "yonglanws"
   ],
-  "homepage": "https://github.com/yonglanws/MySekaiStoryteller-API/",
+  "homepage": "https://github.com/yonglanws/SekaiTheater/",
   "repository": {
     "type": "git",
-    "url": "https://github.com/yonglanws/MySekaiStoryteller-API.git"
+    "url": "https://github.com/yonglanws/SekaiTheater.git"
   },
   "bugs": {
-    "url": "https://github.com/yonglanws/MySekaiStoryteller-API/issues"
+    "url": "https://github.com/yonglanws/SekaiTheater/issues"
   },
   "keywords": [
     "project-sekai",

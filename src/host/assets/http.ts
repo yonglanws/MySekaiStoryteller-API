@@ -3,7 +3,8 @@ import path from 'node:path'
 
 /** Moesekai 资源下载共用的 HTTP/落盘工具。 */
 
-export const ASSET_USER_AGENT = 'SekaiTheater/1.0 (formerly MySekaiStoryteller-API; moesekai asset fetcher)'
+export const ASSET_USER_AGENT =
+  'SekaiTheater/1.0 (formerly MySekaiStoryteller-API; moesekai asset fetcher)'
 export const CANONICAL_ASSET_ORIGINS = [
   'https://storage.pjsk.moe',
   'https://storage.exmeaning.com'

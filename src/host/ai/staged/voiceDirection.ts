@@ -275,7 +275,8 @@ export function normalizeVoiceDirectionPlan(
     if (!isRecord(item)) continue
     try {
       const rawEmotion = str(item.emotion ?? item.label ?? item.tone).trim()
-      const validEmotion = allowed.size === 0 ? rawEmotion : allowed.has(rawEmotion) ? rawEmotion : ''
+      const validEmotion =
+        allowed.size === 0 ? rawEmotion : allowed.has(rawEmotion) ? rawEmotion : ''
       const hasRichFields = Boolean(str(item.ttsCaption ?? item.caption ?? item.delivery).trim())
       if (!validEmotion && !hasRichFields) continue
 

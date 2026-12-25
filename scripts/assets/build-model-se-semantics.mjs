@@ -215,14 +215,31 @@ const NOTABLE_SUB_MAP = {
     shortName: '真冬母亲',
     unit: '25时，Nightcord de.',
     role: '朝比奈真冬的母亲',
-    aliases: ['真冬的母亲', '真冬妈妈', '真冬的妈妈', '真冬母亲', '真冬妈', '朝比奈母', '朝比奈太太']
+    aliases: [
+      '真冬的母亲',
+      '真冬妈妈',
+      '真冬的妈妈',
+      '真冬母亲',
+      '真冬妈',
+      '朝比奈母',
+      '朝比奈太太'
+    ]
   },
   sub_shinonomefather: {
     name: '东云慎英',
     shortName: '东云慎英',
     unit: '25时，Nightcord de.',
     role: '东云彰人与东云绘名的父亲',
-    aliases: ['东云慎英', '慎英', '东云父', '彰人的爸爸', '绘名的爸爸', '彰人爸爸', '绘名爸爸', 'shinei']
+    aliases: [
+      '东云慎英',
+      '慎英',
+      '东云父',
+      '彰人的爸爸',
+      '绘名的爸爸',
+      '彰人爸爸',
+      '绘名爸爸',
+      'shinei'
+    ]
   },
   sub_touyafather: {
     name: '青柳春道',

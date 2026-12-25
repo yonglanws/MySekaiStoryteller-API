@@ -75,7 +75,9 @@ export default class ChangeBackgroundImageSnippet extends BaseSnippet {
     } else {
       modelLayer?.setAmbientColor?.('normal')
     }
-    const backgroundLayer = this.app.layerBackground as unknown as ExtendedBackgroundLayer | undefined
+    const backgroundLayer = this.app.layerBackground as unknown as
+      | ExtendedBackgroundLayer
+      | undefined
     if (typeof backgroundLayer?.resetAmbientColor === 'function') {
       backgroundLayer.resetAmbientColor()
     } else {

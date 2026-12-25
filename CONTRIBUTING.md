@@ -11,8 +11,8 @@
 克隆并安装依赖：
 
 ```bash
-git clone https://github.com/yonglanws/MySekaiStoryteller-API.git
-cd MySekaiStoryteller-API
+git clone https://github.com/yonglanws/SekaiTheater.git
+cd SekaiTheater
 npm ci
 npm run build
 ```

@@ -822,7 +822,10 @@ test('ModelLayer cancels stale ambient color tweens via ambientGen and UIWaterma
   assert.equal(layer.layerContainer.filters, null, 'Cubism4-only layer must skip ColorMatrixFilter')
   const lastColor = appliedColors[appliedColors.length - 1]
   assert.ok(
-    lastColor[0] < 0.86 && lastColor[1] < 0.89 && lastColor[2] > lastColor[0] && Math.abs(lastColor[2] - 0.91) < 0.02,
+    lastColor[0] < 0.86 &&
+      lastColor[1] < 0.89 &&
+      lastColor[2] > lastColor[0] &&
+      Math.abs(lastColor[2] - 0.91) < 0.02,
     `Expected night modelColor, got [${lastColor}]`
   )
 

@@ -1295,7 +1295,9 @@ export default class VideoExportManager {
           // 收回时钟（瞬时 ChangeBgm / 换布局没有自己的计时器）。若仍先步进，
           // 每次让出都会白走一帧，开场 4 个瞬时片段就是 8 个故事帧（133ms）。
           const prepareOnlyFrame =
-            segmentPrepareOnly || frameIndex < startFrame || (endFrame >= 0 && frameIndex >= endFrame)
+            segmentPrepareOnly ||
+            frameIndex < startFrame ||
+            (endFrame >= 0 && frameIndex >= endFrame)
           if (prepareOnlyFrame) {
             await yieldMacrotask()
             if ((pumpPaused || !snippetDrivesClock) && !pumpDone) {
@@ -1324,8 +1326,9 @@ export default class VideoExportManager {
             !segmentPrepareOnly &&
             frameIndex >= startFrame &&
             (endFrame < 0 || frameIndex < endFrame)
-          ;(this.app as unknown as { setExportVertexUpdateSuppressed?: (v: boolean) => void })
-            .setExportVertexUpdateSuppressed?.(!shouldRenderFrame)
+          ;(
+            this.app as unknown as { setExportVertexUpdateSuppressed?: (v: boolean) => void }
+          ).setExportVertexUpdateSuppressed?.(!shouldRenderFrame)
 
           // 成片帧 n 就是故事帧 n：先推进到 floor(n×60/fps)，再渲染该帧的模拟结果。
           // 60fps 时帧 0 在 0 个故事步之后渲染（PlayCore 预热帧也在成片里）。
@@ -2675,8 +2678,9 @@ export default class VideoExportManager {
       this.signal?.removeEventListener('abort', abortFastWait)
       // 顶点更新抑制只属于导出快进；无论成功/失败/取消都必须恢复，避免空闲页面的模型永久不更新顶点。
       try {
-        ;(this.app as unknown as { setExportVertexUpdateSuppressed?: (v: boolean) => void })
-          .setExportVertexUpdateSuppressed?.(false)
+        ;(
+          this.app as unknown as { setExportVertexUpdateSuppressed?: (v: boolean) => void }
+        ).setExportVertexUpdateSuppressed?.(false)
       } catch {
         /* app may already be destroyed */
       }

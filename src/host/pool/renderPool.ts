@@ -1222,18 +1222,12 @@ export class RenderPool implements ExportDispatcher {
         shortNameByFullName.set(model.name, model.shortName)
       }
     }
-    const existingKeys = new Set(
-      characters.map((c) => `${c.characterName}\u0000${c.unit ?? ''}`)
-    )
+    const existingKeys = new Set(characters.map((c) => `${c.characterName}\u0000${c.unit ?? ''}`))
     const expanded = [...characters]
     for (const entry of characters) {
       const shortName = shortNameByFullName.get(entry.characterName)
       const key = `${shortName ?? ''}\u0000${entry.unit ?? ''}`
-      if (
-        shortName &&
-        shortName !== entry.characterName &&
-        !existingKeys.has(key)
-      ) {
+      if (shortName && shortName !== entry.characterName && !existingKeys.has(key)) {
         existingKeys.add(key)
         expanded.push({ ...entry, characterName: shortName })
       }

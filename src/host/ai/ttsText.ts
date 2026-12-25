@@ -39,7 +39,10 @@ export function sanitizeMusicNotes(text: string, speaker = ''): string {
   const singing = !banned && MUSIC_SINGING_CONTEXT_RE.test(value)
   const replacement = singing ? '🎵' : ''
   let cleaned = value.replace(/[♪♫♬♩]+/gu, replacement)
-  cleaned = cleaned.replace(/(🎵[\s]*){2,}/gu, '🎵').replace(/[ \t]{2,}/g, ' ').trim()
+  cleaned = cleaned
+    .replace(/(🎵[\s]*){2,}/gu, '🎵')
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim()
   return cleaned
 }
 
@@ -50,10 +53,7 @@ export function sanitizeMusicNotes(text: string, speaker = ''): string {
  * 3. 保留 Irodori 情绪表达 Emoji 并按安全白名单与单句预算（<=2）裁剪。
  */
 export function cleanTtsText(text: string, speaker = ''): string {
-  return enforceIrodoriEmojiBudget(
-    stripZeroWidthChars(sanitizeMusicNotes(text, speaker)),
-    2
-  )
+  return enforceIrodoriEmojiBudget(stripZeroWidthChars(sanitizeMusicNotes(text, speaker)), 2)
 }
 
 /**
@@ -245,9 +245,7 @@ export async function ensureJapaneseTtsText(
         for (let index = 0; index < chunk.length; index++) {
           const rawValue = output[index]
           const value =
-            typeof rawValue === 'string'
-              ? cleanTtsText(rawValue, chunk[index].speaker ?? '')
-              : ''
+            typeof rawValue === 'string' ? cleanTtsText(rawValue, chunk[index].speaker ?? '') : ''
           if (!value || !isJapaneseText(value)) {
             logger.warn(`[TTS] snippets[${chunk[index].snippetIndex}] 翻译结果不是日文，已忽略`)
             continue

@@ -987,7 +987,11 @@ test('modelNeedsRepair ignores motions the converter recorded as skippedEmptyMot
       defaultFacial: ''
     }
 
-    assert.equal(modelNeedsRepair(entry, modelJson), true, 'missing motion without sidecar needs repair')
+    assert.equal(
+      modelNeedsRepair(entry, modelJson),
+      true,
+      'missing motion without sidecar needs repair'
+    )
 
     fs.writeFileSync(
       path.join(dir, MOTION_BUNDLES_SIDECAR),

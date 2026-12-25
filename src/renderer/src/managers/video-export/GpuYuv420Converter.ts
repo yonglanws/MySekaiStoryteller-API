@@ -234,7 +234,14 @@ export class GpuYuv420Converter {
         powerPreference: 'high-performance'
       }) as WebGL2RenderingContext | null
       if (!gl) return null
-      return GpuYuv420Converter.createWithContext(gl, width, height, pboRingSize, pixelFormat, false)
+      return GpuYuv420Converter.createWithContext(
+        gl,
+        width,
+        height,
+        pboRingSize,
+        pixelFormat,
+        false
+      )
     } catch {
       return null
     }
@@ -400,7 +407,22 @@ export class GpuYuv420Converter {
     }
   }
 
-  private static captureGlState(gl: WebGL2RenderingContext) {
+  private static captureGlState(gl: WebGL2RenderingContext): {
+    activeTex: number
+    tex0: WebGLTexture | null
+    fbo: WebGLFramebuffer | null
+    viewport: Int32Array
+    program: WebGLProgram | null
+    vao: WebGLVertexArrayObject | null
+    arrayBuf: WebGLBuffer | null
+    pbo: WebGLBuffer | null
+    scissor: boolean
+    blend: boolean
+    depth: boolean
+    cull: boolean
+    colorMask: boolean[]
+    flipY: boolean
+  } {
     const activeTex = gl.getParameter(gl.ACTIVE_TEXTURE) as number
     gl.activeTexture(gl.TEXTURE0)
     const tex0 = gl.getParameter(gl.TEXTURE_BINDING_2D) as WebGLTexture | null

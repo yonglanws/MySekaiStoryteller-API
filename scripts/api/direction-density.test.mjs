@@ -22,8 +22,16 @@ const plan = {
 }
 
 const view = {
-  modelById: (id) => ({ id, path: '', motions: [], facials: [], defaultMotion: '', defaultFacial: '' }),
-  promptMotions: (model) => (model.id === 1 ? ['w-normal-nod01', 'w-normal-smile01'] : ['e-normal-sigh01']),
+  modelById: (id) => ({
+    id,
+    path: '',
+    motions: [],
+    facials: [],
+    defaultMotion: '',
+    defaultFacial: ''
+  }),
+  promptMotions: (model) =>
+    model.id === 1 ? ['w-normal-nod01', 'w-normal-smile01'] : ['e-normal-sigh01'],
   exampleMotion: () => 'w-normal-nod01',
   canonicalAnimation: (modelId, kind, name) => {
     if (kind !== 'motion') return null
@@ -54,7 +62,13 @@ test('density patch merges motions without touching existing direction', () => {
   }
   const merged = applyDirectionDensityPatch(
     direction,
-    { lines: [{ id: 'l2', motion: 'sigh' }, { id: 'l3', motion: 'nod' }, { id: 'l1', motion: 'nod' }] },
+    {
+      lines: [
+        { id: 'l2', motion: 'sigh' },
+        { id: 'l3', motion: 'nod' },
+        { id: 'l1', motion: 'nod' }
+      ]
+    },
     view,
     plan,
     dialogue
@@ -74,7 +88,12 @@ test('density patch ignores invalid motion names and unrelated ids', () => {
   const direction = { lines: [{ id: 'l2', facial: 'face_normal_01' }] }
   const merged = applyDirectionDensityPatch(
     direction,
-    { lines: [{ id: 'l9', motion: 'nod' }, { id: 'l2', motion: 'not-a-motion' }] },
+    {
+      lines: [
+        { id: 'l9', motion: 'nod' },
+        { id: 'l2', motion: 'not-a-motion' }
+      ]
+    },
     view,
     plan,
     dialogue

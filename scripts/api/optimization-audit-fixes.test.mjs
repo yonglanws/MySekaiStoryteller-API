@@ -201,7 +201,11 @@ test('Wait/delay unit protection clamps millisecond mis-fills and zeroes Wait de
   const wait = patched.story.snippets[0]
   assert.equal(wait.delay, 0)
   assert.equal(wait.data.duration, 1900, 'existing delay 700ms + op.delay 600ms + duration 600ms')
-  assert.equal(patched.story.snippets[1].delay, 10, 'non-Wait delay clamps to 10s in director review')
+  assert.equal(
+    patched.story.snippets[1].delay,
+    10,
+    'non-Wait delay clamps to 10s in director review'
+  )
 
   const inserted = applyDirectorReviewPatches(
     {
@@ -591,8 +595,7 @@ test('staging limits multi-cast stageGroup churn and recovers after BGM stop gap
         ...dialogue.lines.map((line, index) => ({
           lineId: line.id,
           stageGroup: {
-            activeCast:
-              index % 2 === 0 ? [names[0], names[1]] : [names[2], names[3]]
+            activeCast: index % 2 === 0 ? [names[0], names[1]] : [names[2], names[3]]
           }
         }))
       ]
@@ -602,7 +605,10 @@ test('staging limits multi-cast stageGroup churn and recovers after BGM stop gap
     dialogue
   )
   const groupEvents = staging.events.filter((event) => event.stageGroup)
-  assert.ok(groupEvents.length <= 8, `stageGroup changes should be capped, got ${groupEvents.length}`)
+  assert.ok(
+    groupEvents.length <= 8,
+    `stageGroup changes should be capped, got ${groupEvents.length}`
+  )
   for (let i = 1; i < groupEvents.length; i++) {
     assert.ok(
       groupEvents[i].lineIndex - groupEvents[i - 1].lineIndex >= 3,

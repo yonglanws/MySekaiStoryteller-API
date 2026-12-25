@@ -1,4 +1,4 @@
-import { Application, Assets, Container, Filter, Sprite, Texture } from 'pixi.js'
+import { Application, Assets, Container, Sprite, Texture } from 'pixi.js'
 import { UI_GAUSSIAN_BLUR_DEFAULT_DISTANCE, UIGaussianBlurFilter } from '../effects/OfficialFilters'
 import AnimationManager from '../managers/AnimationManager'
 import { backgroundStageRect } from '../../../common/official/backgroundStage'

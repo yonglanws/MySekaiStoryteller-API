@@ -34,11 +34,7 @@ export function alignSceneAmbient(
     const telopAmbient = ambientFromTimeText(options.telop)
     if (telopAmbient) next = telopAmbient
   }
-  if (
-    !options.isFlashback &&
-    options.backgroundEntry?.timeOfDay === '白天' &&
-    next === 'evening'
-  ) {
+  if (!options.isFlashback && options.backgroundEntry?.timeOfDay === '白天' && next === 'evening') {
     next = 'normal'
   }
   return next

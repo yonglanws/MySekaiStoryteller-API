@@ -249,7 +249,9 @@ function pickNamedBackgroundHit(
   const unitHint = unitHintOverride ?? inferUnitFromText(query)
 
   // 「自家世界 / 大家的家」里的「家」不是住宅房间线索，先剥掉再做房间归属匹配
-  const roomQuery = query.replace(/自家(?!的?(?:房间|卧室|客厅|房|屋|宅))/g, '').replace(/大家/g, '')
+  const roomQuery = query
+    .replace(/自家(?!的?(?:房间|卧室|客厅|房|屋|宅))/g, '')
+    .replace(/大家/g, '')
   if (ROOM_QUERY_RE.test(roomQuery)) {
     const wantsLivingRoom = /客厅|饭厅|厨房/.test(roomQuery)
     for (const character of CHARACTERS) {
@@ -259,9 +261,9 @@ function pickNamedBackgroundHit(
       const escFull = full.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
       const mentions =
         new RegExp(`${escFull}.{0,8}(?:房间|卧室|客厅|家)`).test(roomQuery) ||
-        new RegExp(`${escShort}(?:的|夜晚的|深夜的|黄昏的|白天的)?.{0,6}(?:房间|卧室|客厅|家)`).test(
-          roomQuery
-        ) ||
+        new RegExp(
+          `${escShort}(?:的|夜晚的|深夜的|黄昏的|白天的)?.{0,6}(?:房间|卧室|客厅|家)`
+        ).test(roomQuery) ||
         new RegExp(`(?:夜晚|深夜|黄昏|白天)的?${escShort}.{0,4}(?:房间|卧室|客厅|家)`).test(
           roomQuery
         ) ||
@@ -304,15 +306,18 @@ function pickNamedBackgroundHit(
     const matched = rawNames.filter((rawName) => {
       const c = compactText(rawName)
       const cNoDe = compactNoDe(rawName)
-      return (c.length >= 2 && query.includes(c)) || (cNoDe.length >= 3 && queryNoDe.includes(cNoDe))
+      return (
+        (c.length >= 2 && query.includes(c)) || (cNoDe.length >= 3 && queryNoDe.includes(cNoDe))
+      )
     })
     if (matched.length === 0) continue
-    const longest = matched
-      .map(compactText)
-      .reduce((a, b) => (b.length > a.length ? b : a))
+    const longest = matched.map(compactText).reduce((a, b) => (b.length > a.length ? b : a))
     if (UMBRELLA_BG_NAME_RE.test(longest)) continue
-    if (allNames.some((other) => other.length > longest.length && other.startsWith(longest))) continue
-    const isOwnName = matched.some((rawName) => compactText(rawName) === compactText(entry.name ?? ''))
+    if (allNames.some((other) => other.length > longest.length && other.startsWith(longest)))
+      continue
+    const isOwnName = matched.some(
+      (rawName) => compactText(rawName) === compactText(entry.name ?? '')
+    )
     hits.push({ entry, weight: longest.length + (isOwnName ? 1.5 : 0), ownerRoom: false })
   }
 
@@ -410,14 +415,14 @@ const VS_UNIT_OUTFIT_MATCHERS: Array<{
   },
   {
     unit: 'Wonderlands x Showtime',
-    queryRe:
-      /wonderlands|w[×x]?s(?:[^a-z]|$)|^ws|奇幻[的]?世界|乐园世界|奇幻乐园|_wonder\b/i,
+    queryRe: /wonderlands|w[×x]?s(?:[^a-z]|$)|^ws|奇幻[的]?世界|乐园世界|奇幻乐园|_wonder\b/i,
     cloudRe: /(?:^|[_-])wonder(?:$|[_-])|wxs/i,
     labelRe: /奇幻|乐园|wonder|ws风/i
   },
   {
     unit: 'Leo/need',
-    queryRe: /leo[\s/_-]*need|leoneed|雷欧尼|l\/n|(?:^|[^a-z])ln(?:[^a-z]|$)|教室世界|教室「世界」|_band\b/i,
+    queryRe:
+      /leo[\s/_-]*need|leoneed|雷欧尼|l\/n|(?:^|[^a-z])ln(?:[^a-z]|$)|教室世界|教室「世界」|_band\b/i,
     cloudRe: /(?:^|[_-])band(?:$|[_-])|(?:^|[_-])ln(?:$|[_-])/i,
     labelRe: /教室|leo/i
   },
@@ -709,7 +714,9 @@ function canonicalSekaiBgName(text: string): string | null {
   if (/教室(?:的)?(?:世界|「世界」|sekai)/i.test(s)) return '教室「世界」'
   if (/舞台(?:的)?(?:世界|「世界」|sekai)/i.test(s)) return '舞台「世界」'
   if (/街头(?:的)?(?:世界|「世界」|sekai)/i.test(s)) return '街头「世界」'
-  if (/(?:奇幻|乐园)(?:的)?(?:世界|「世界」|sekai)|奇幻乐园(?:的)?(?:世界|「世界」|sekai)/i.test(s)) {
+  if (
+    /(?:奇幻|乐园)(?:的)?(?:世界|「世界」|sekai)|奇幻乐园(?:的)?(?:世界|「世界」|sekai)/i.test(s)
+  ) {
     return '奇幻乐园「世界」'
   }
   return null
@@ -735,7 +742,8 @@ export function entriesShareLocation(a: CatalogImage, b: CatalogImage): boolean 
   const nb = namesOf(b)
   for (const x of na) {
     for (const y of nb) {
-      if (x === y || (x.length >= 4 && y.includes(x)) || (y.length >= 4 && x.includes(y))) return true
+      if (x === y || (x.length >= 4 && y.includes(x)) || (y.length >= 4 && x.includes(y)))
+        return true
     }
   }
   return false
@@ -744,8 +752,21 @@ export function entriesShareLocation(a: CatalogImage, b: CatalogImage): boolean 
 /** 判断两个背景是否属于同一类具体地点（用于「时段不符换同时段版本」时不把天台偷换成校门/外景）。 */
 function sameLocationKind(a: CatalogImage, b: CatalogImage): boolean {
   const genericTags = new Set([
-    '校园', '室外', '室内', '白天', '黄昏', '夜晚', '深夜', '通用',
-    '神山高校', '宫益坂女子学园', '商业与餐饮', '演出与排练', '住宅与房间', 'SEKAI世界', '世界'
+    '校园',
+    '室外',
+    '室内',
+    '白天',
+    '黄昏',
+    '夜晚',
+    '深夜',
+    '通用',
+    '神山高校',
+    '宫益坂女子学园',
+    '商业与餐饮',
+    '演出与排练',
+    '住宅与房间',
+    'SEKAI世界',
+    '世界'
   ])
   const ta = (a.tags ?? []).filter((t) => !genericTags.has(t) && !/^\d+月\d+日$/.test(t))
   const tb = new Set((b.tags ?? []).filter((t) => !genericTags.has(t)))
@@ -757,7 +778,9 @@ function sameLocationKind(a: CatalogImage, b: CatalogImage): boolean {
       .trim()
   const na = stripGeneric(a.name)
   const nb = stripGeneric(b.name)
-  return Boolean(na.length >= 2 && nb.length >= 2 && (na === nb || na.includes(nb) || nb.includes(na)))
+  return Boolean(
+    na.length >= 2 && nb.length >= 2 && (na === nb || na.includes(nb) || nb.includes(na))
+  )
 }
 
 /** 从带团前缀/括号备注的口语背景描述里提取干净的核心地点短语（如「VBS的livehouse」→「LiveHouse」）。 */
@@ -770,7 +793,10 @@ function extractCleanLocationPhrase(raw: string): string | null {
   if (lh && !/^(?:小型)?live\s*house$/i.test(s.replace(/\s+/g, ' '))) return 'LiveHouse'
   const sch = /(?:神山高校|神山高中|神高)\s*(空教室|天台|教室|走廊|校门|中庭|操场|音乐教室)/.exec(s)
   if (sch && compactText(s) !== compactText(sch[0])) return `神山高校 ${sch[1]}`
-  const miya = /(?:宫益坂女子学园|宫益坂女子高校|宫益坂|宮益坂|宫女)\s*(空教室|天台|教室|走廊|校门|中庭|操场)/.exec(s)
+  const miya =
+    /(?:宫益坂女子学园|宫益坂女子高校|宫益坂|宮益坂|宫女)\s*(空教室|天台|教室|走廊|校门|中庭|操场)/.exec(
+      s
+    )
   if (miya && compactText(s) !== compactText(miya[0])) return `宫益坂女子学园 ${miya[1]}`
   return null
 }
@@ -963,7 +989,9 @@ export class CatalogView {
     const isVsPool =
       isVsCharacterModel(baseModel) ||
       (normalizeUnit(baseModel.unit) === undefined &&
-        (/miku|rin|len|luka|meiko|kaito|初音|镜音|巡音/i.test(`${baseModel.name} ${baseModel.path}`) ||
+        (/miku|rin|len|luka|meiko|kaito|初音|镜音|巡音/i.test(
+          `${baseModel.name} ${baseModel.path}`
+        ) ||
           effectivePool.some((m) =>
             /(?:_night|_wonder|_band|_idol|_street)\b/i.test(m.cloudId ?? '')
           )))
@@ -972,14 +1000,12 @@ export class CatalogView {
       const vsMatcher =
         (explicitUnit
           ? VS_UNIT_OUTFIT_MATCHERS.find((entry) => entry.unit === explicitUnit)
-          : null) ??
-        VS_UNIT_OUTFIT_MATCHERS.find((entry) => entry.queryRe.test(query))
+          : null) ?? VS_UNIT_OUTFIT_MATCHERS.find((entry) => entry.queryRe.test(query))
       if (vsMatcher) {
         const vsHit =
           scorePool.find(
             (m) =>
-              vsMatcher.cloudRe.test(m.cloudId ?? '') ||
-              vsMatcher.labelRe.test(m.outfitLabel ?? '')
+              vsMatcher.cloudRe.test(m.cloudId ?? '') || vsMatcher.labelRe.test(m.outfitLabel ?? '')
           ) ?? scorePool.find((m) => vsMatcher.cloudRe.test(m.path))
         if (vsHit) return vsHit
       }
@@ -1034,7 +1060,10 @@ export class CatalogView {
         else if (label && label.includes(tok) && tok.length >= 2) score += 3
       }
 
-      if (score > bestScore || (score === bestScore && score > 0 && bestModel && m.id < bestModel.id)) {
+      if (
+        score > bestScore ||
+        (score === bestScore && score > 0 && bestModel && m.id < bestModel.id)
+      ) {
         bestScore = score
         bestModel = m
       }
@@ -1419,11 +1448,7 @@ export class CatalogView {
    * 背景选择：本地文件、云端 id（bg_a000301）与可读名（教室）及带时段/语义变体（如「神山高校 天台·黄昏」「考场」「神山高校教室」）都接受。
    * 返回登记项本身，调用方可拿到 file 与展示名。
    */
-  canonicalImageEntry(
-    value: unknown,
-    contextHint = '',
-    _depth = 0
-  ): CatalogImage | null {
+  canonicalImageEntry(value: unknown, contextHint = '', _depth = 0): CatalogImage | null {
     const raw = cleanPath(value)
     if (!raw) return null
     const details = this.imageDetailsList()
@@ -1498,16 +1523,13 @@ export class CatalogView {
       if (sekaiTarget) {
         const targetCompact = sekaiTarget.replace(/\s+/g, '')
         const sekais = effectiveDetails.filter(
-          (d) =>
-            d.category === 'SEKAI世界' && d.name.replace(/\s+/g, '') === targetCompact
+          (d) => d.category === 'SEKAI世界' && d.name.replace(/\s+/g, '') === targetCompact
         )
         const baseSekais = sekais.filter((d) => !d.name.includes('#') && !d.name.includes('衍生'))
         const poolS = baseSekais.length > 0 ? baseSekais : sekais
         if (poolS.length > 0) {
           return [...poolS].sort(
-            (a, b) =>
-              timeRank(a) - timeRank(b) ||
-              (a.id ?? a.file).localeCompare(b.id ?? b.file)
+            (a, b) => timeRank(a) - timeRank(b) || (a.id ?? a.file).localeCompare(b.id ?? b.file)
           )[0]
         }
       }
@@ -1729,7 +1751,10 @@ export class CatalogView {
     const nameHitRank = (detail: CatalogImage): number => {
       const nameLower = detail.name.toLowerCase()
       const compactName = nameLower.replace(/\s+/g, '')
-      if (nameLower.includes(fuzzyQuery) || (compactFuzzy.length >= 2 && compactName.includes(compactFuzzy)))
+      if (
+        nameLower.includes(fuzzyQuery) ||
+        (compactFuzzy.length >= 2 && compactName.includes(compactFuzzy))
+      )
         return 0
       if (
         (detail.aliases ?? []).some(
@@ -1742,9 +1767,8 @@ export class CatalogView {
         return 1
       return 2
     }
-    const genericSchoolQuery = /^(?:学校|校园|校内)?(?:走廊|楼道|教室|旧仓库|仓库|天台|操场|中庭|校门)$/.test(
-      stripped
-    )
+    const genericSchoolQuery =
+      /^(?:学校|校园|校内)?(?:走廊|楼道|教室|旧仓库|仓库|天台|操场|中庭|校门)$/.test(stripped)
     const byName = effectiveDetails
       .filter((detail) => {
         const nameLower = detail.name.toLowerCase()
@@ -1881,9 +1905,7 @@ export class CatalogView {
                 : 2
           return e.timeOfDay === timeHint ? 0 : 2
         }
-        return [...pool].sort(
-          (a, b) => rankT(a) - rankT(b) || a.file.localeCompare(b.file)
-        )[0].file
+        return [...pool].sort((a, b) => rankT(a) - rankT(b) || a.file.localeCompare(b.file))[0].file
       }
     }
 
@@ -2044,14 +2066,13 @@ export class CatalogView {
       (p) => ![...places].some((other) => other.length > p.length && other.includes(p))
     )
     if (topPlaces.length !== 1 && placeKeys.size !== 1) return null
-    const solePlace =
-      [...topPlaces].sort((a, b) => b.length - a.length)[0] ?? [...places][0]
+    const solePlace = [...topPlaces].sort((a, b) => b.length - a.length)[0] ?? [...places][0]
 
     // 泛词「房间/卧室」只有在同时点明了具体归属人（如「司的房间」）时才硬锁；
     // 否则「在房间打游戏」交由分幕场景自然选角主房间，避免强行锁到无关角色卧室。
     if (solePlace === '房间' || solePlace === '卧室') {
       const named = pickNamedBackgroundHit(compactRaw, this.imageDetailsList(), rawHints.timeHint)
-      return named?.ownerRoom ? usable(named.entry)?.file ?? null : null
+      return named?.ownerRoom ? (usable(named.entry)?.file ?? null) : null
     }
 
     // 若唯一地点是 SEKAI 世界名（含「教室的世界」「空白世界」），直接锁到官方同名 SEKAI 背景
@@ -2070,7 +2091,9 @@ export class CatalogView {
    * 提取用户在提示词里逐处写明的背景指令（如「要求背景是WEEKEND GARAGE」「要求背景是街头的sekai」），
    * 保留原文出现顺序供多场景逐幕对应；返回空数组表示用户没有逐处点背景。
    */
-  explicitBackgroundDirectives(text: string): Array<{ label: string; entry: CatalogImage; index: number }> {
+  explicitBackgroundDirectives(
+    text: string
+  ): Array<{ label: string; entry: CatalogImage; index: number }> {
     const raw = String(text ?? '').trim()
     if (!raw) return []
     const out: Array<{ label: string; entry: CatalogImage; index: number }> = []
@@ -2533,9 +2556,7 @@ export class CatalogView {
     }
     const keywords = extractQueryKeywords(query)
     const curatedIds = new Set(
-      CURATED_SCENARIO_SES.filter((c) => !isBannedGenerationSe(c.id)).map((c) =>
-        c.id.toLowerCase()
-      )
+      CURATED_SCENARIO_SES.filter((c) => !isBannedGenerationSe(c.id)).map((c) => c.id.toLowerCase())
     )
     const scored = this.seDetails
       .filter((detail) => !isBannedGenerationSe(detail.id ?? detail.file))

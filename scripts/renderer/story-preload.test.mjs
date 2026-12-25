@@ -195,10 +195,7 @@ test('preloadModels warms the entry fallback even when no snippet names a body m
     ]
   })
   await manager.preloadModels()
-  assert.deepEqual(
-    new Set(loaded),
-    new Set(['face_smile_01', 'w-normal-nod01', 'w-normal-sigh01'])
-  )
+  assert.deepEqual(new Set(loaded), new Set(['face_smile_01', 'w-normal-nod01', 'w-normal-sigh01']))
 })
 
 test('an uncached motion load holds the export clock until the file arrives', async () => {

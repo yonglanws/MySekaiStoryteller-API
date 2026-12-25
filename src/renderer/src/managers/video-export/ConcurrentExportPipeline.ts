@@ -390,9 +390,7 @@ export class ConcurrentExportPipeline {
               `TTS [${talk.index}] "${talk.speaker}": 无配置音色，按文本估算时长（预期静默）`
             )
           } else if (result.status === 'non_verbal_skip') {
-            this.logger.info(
-              `TTS [${talk.index}] "${talk.speaker}": 非语言/纯标点行，跳过合成`
-            )
+            this.logger.info(`TTS [${talk.index}] "${talk.speaker}": 非语言/纯标点行，跳过合成`)
           } else {
             this.metrics.ttsFailureCount++
             this.logger.warn(
@@ -493,7 +491,9 @@ export class ConcurrentExportPipeline {
       }
 
       const onReady = (): void => {
-        finish(this.ttsResults.get(snippetIndex) ?? { success: false, duration: 0, status: 'error' })
+        finish(
+          this.ttsResults.get(snippetIndex) ?? { success: false, duration: 0, status: 'error' }
+        )
       }
 
       let resolverSet = this.ttsWaitResolvers.get(snippetIndex)

@@ -144,7 +144,10 @@ export function mergeWaitDelayIntoData(
  * - >= 20 明显是把毫秒当秒填了，按毫秒换算（700 -> 0.7s）；
  * - 超过 maxSeconds 的夹断到 maxSeconds。
  */
-export function normalizeSnippetDelaySeconds(rawDelay: number, maxSeconds = SNIPPET_DELAY_MAX_SECONDS): number {
+export function normalizeSnippetDelaySeconds(
+  rawDelay: number,
+  maxSeconds = SNIPPET_DELAY_MAX_SECONDS
+): number {
   if (!Number.isFinite(rawDelay) || rawDelay <= 0) return 0
   let seconds = rawDelay >= 20 ? rawDelay / 1000 : rawDelay
   if (seconds > maxSeconds) seconds = maxSeconds
@@ -342,15 +345,14 @@ const THEATRICAL_MOTION_SHARE_CAPS: ReadonlyArray<readonly [RegExp, number]> = [
 
 const CALM_BODY_MOTION_RE = /-(?:nod|tilthead|pose|posenod|posetilthead)\d*$/i
 
-function pickCalmBodyMotion(
-  view: CatalogView,
-  modelId: number,
-  used: Set<string>
-): string {
+function pickCalmBodyMotion(view: CatalogView, modelId: number, used: Set<string>): string {
   const model = view.modelById(modelId)
   if (!model) return ''
   const promptSet = new Set(view.promptMotions(model))
-  const pool = [...view.promptMotions(model), ...(model.motions ?? []).filter((m) => !promptSet.has(m))]
+  const pool = [
+    ...view.promptMotions(model),
+    ...(model.motions ?? []).filter((m) => !promptSet.has(m))
+  ]
     .filter(
       (name) =>
         CALM_BODY_MOTION_RE.test(name) &&
@@ -359,7 +361,10 @@ function pickCalmBodyMotion(
         !facialSemanticsMod.inspectModelMotion(model.path, name).contextTag &&
         !used.has(name)
     )
-    .sort((a, b) => Number(/^[wm]-normal/i.test(b)) - Number(/^[wm]-normal/i.test(a)) || a.localeCompare(b))
+    .sort(
+      (a, b) =>
+        Number(/^[wm]-normal/i.test(b)) - Number(/^[wm]-normal/i.test(a)) || a.localeCompare(b)
+    )
   for (const name of pool) {
     const verified = ensureRealCatalogAnimation(view, modelId, 'motion', name)
     if (verified) return verified
@@ -410,7 +415,8 @@ function capTheatricalBodyMotions(
   }
 }
 
-function isRestrainedActor(modelName: string, modelPath: string): boolean {  if (typeof personasValidationApi.characterActingProfile === 'function') {
+function isRestrainedActor(modelName: string, modelPath: string): boolean {
+  if (typeof personasValidationApi.characterActingProfile === 'function') {
     return personasValidationApi.characterActingProfile(`${modelName} ${modelPath}`).restrained
   }
   return /真冬|mafuyu/i.test(`${modelName} ${modelPath}`)
@@ -3446,7 +3452,7 @@ function alignStoryAmbientColors(
       flushSegment(i)
       const d = isRecord(snippets[i].data) ? (snippets[i].data as JsonRecord) : {}
       const imageId = toNumber(d.imageId, Number.NaN)
-      currentImage = Number.isFinite(imageId) ? imageById.get(imageId) ?? '' : ''
+      currentImage = Number.isFinite(imageId) ? (imageById.get(imageId) ?? '') : ''
       segmentStart = i + 1
     }
   }
@@ -3469,7 +3475,12 @@ function normalizeMotionConcurrency(story: JsonRecord, warn?: (message: string) 
   }
   const lastByModel = new Map<number, LastMotion>()
   const removed = new Set<number>()
-  const dropBodyMotion = (snippet: JsonRecord, data: JsonRecord, index: number, reason: string): void => {
+  const dropBodyMotion = (
+    snippet: JsonRecord,
+    data: JsonRecord,
+    index: number,
+    reason: string
+  ): void => {
     const motionName = toStr(data.motion).trim()
     delete data.motion
     if (!toStr(data.facial).trim()) {
@@ -4259,9 +4270,7 @@ export function validateAndFixStory(
         continue
       }
       if (resolved.remapped) {
-        warn(
-          `snippets[${index}] ${kind} '${rawFile}' 不在本地 SE 目录，已映射为 ${resolved.file}`
-        )
+        warn(`snippets[${index}] ${kind} '${rawFile}' 不在本地 SE 目录，已映射为 ${resolved.file}`)
       }
       data.file = resolved.file
       data.volume = Math.min(4, Math.max(0, toNumber(data.volume, 1)))

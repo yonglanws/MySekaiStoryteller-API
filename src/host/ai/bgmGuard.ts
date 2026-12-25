@@ -890,17 +890,17 @@ function candidateBgmNames(detail: Partial<CatalogBgm>): string[] {
   for (const part of parts) {
     const clean = part
       .replace(/^.*?区域主题曲\s*/i, '')
-      .replace(/^(?:虚拟歌手|虚拟歌姬|25时，Nightcord de\.|Leo\/need|MORE MORE JUMP!|Vivid BAD SQUAD|Wonderlands\S*Showtime)\s*/i, '')
+      .replace(
+        /^(?:虚拟歌手|虚拟歌姬|25时，Nightcord de\.|Leo\/need|MORE MORE JUMP!|Vivid BAD SQUAD|Wonderlands\S*Showtime)\s*/i,
+        ''
+      )
       .trim()
     if (clean.length >= 2 && !/主题曲$/.test(clean)) add(clean)
   }
   return [...out]
 }
 
-export function matchBgmDetailByName(
-  details: CatalogBgm[],
-  rawCandidate: string
-): string | null {
+export function matchBgmDetailByName(details: CatalogBgm[], rawCandidate: string): string | null {
   const candidateRaw = String(rawCandidate ?? '')
     .trim()
     .replace(/\.mp3$/i, '')
@@ -930,8 +930,7 @@ export function matchBgmDetailByName(
   const paren = /^(.*?)\s*[（(]\s*([^（）()]+?)\s*[）)]\s*$/.exec(candidateRaw)
   if (paren) {
     return (
-      matchBgmDetailByName(details, paren[2] ?? '') ??
-      matchBgmDetailByName(details, paren[1] ?? '')
+      matchBgmDetailByName(details, paren[2] ?? '') ?? matchBgmDetailByName(details, paren[1] ?? '')
     )
   }
 
@@ -949,10 +948,11 @@ export function matchBgmDetailByName(
         (a, b) => String(a.name).length - String(b.name).length || a.file.localeCompare(b.file)
       )
       const topName = stripTrailingBgmIdParen(sorted[0].name).length
-      const sameTop = sorted.filter(
-        (d) => stripTrailingBgmIdParen(d.name).length === topName
-      )
-      if (sameTop.length === 1 && normCandidate.includes(normalizeBgmLookupText(stripTrailingBgmIdParen(sorted[0].name)))) {
+      const sameTop = sorted.filter((d) => stripTrailingBgmIdParen(d.name).length === topName)
+      if (
+        sameTop.length === 1 &&
+        normCandidate.includes(normalizeBgmLookupText(stripTrailingBgmIdParen(sorted[0].name)))
+      ) {
         return sorted[0].file
       }
     }
@@ -970,7 +970,11 @@ export function findUserRequestedBgm(details: CatalogBgm[], text: string): strin
   const source = String(text ?? '')
   if (!source || details.length === 0) return null
 
-  if (/(?:不要|不用|不需要|无|不加|别开)\s*(?:任何)?\s*(?:bgm|背景音乐|配乐)|纯干音|只要干音/i.test(source)) {
+  if (
+    /(?:不要|不用|不需要|无|不加|别开)\s*(?:任何)?\s*(?:bgm|背景音乐|配乐)|纯干音|只要干音/i.test(
+      source
+    )
+  ) {
     return 'silence'
   }
 
@@ -1156,7 +1160,8 @@ export function sanitizeStorySekaiBgms(
   const userBgmLock = options.promptText
     ? findUserRequestedBgm(view.bgmDetailsList(), options.promptText)
     : null
-  const userBgmLockStem = userBgmLock && userBgmLock !== 'silence' ? normalizeBgmStem(userBgmLock) : ''
+  const userBgmLockStem =
+    userBgmLock && userBgmLock !== 'silence' ? normalizeBgmStem(userBgmLock) : ''
 
   const snippets = story.snippets
   for (let i = 0; i < snippets.length; i++) {

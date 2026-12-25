@@ -111,7 +111,8 @@ const baseStory = () => ({
     },
     {
       id: 1018,
-      model: 'cloud/18mafuyu_normal/18mafuyu_normal_3.0_f_t05/18mafuyu_normal_3.0_f_t05.model3.json',
+      model:
+        'cloud/18mafuyu_normal/18mafuyu_normal_3.0_f_t05/18mafuyu_normal_3.0_f_t05.model3.json',
       normal_scale: 2.1,
       small_scale: 1.8,
       anchor: 0.5
@@ -119,7 +120,13 @@ const baseStory = () => ({
   ],
   images: [{ id: 1, image: 'cloud/bg_a000102' }],
   snippets: [
-    { type: 'ChangeLayoutMode', wait: false, progressBehavior: 'Now', delay: 0, data: { mode: 'Normal' } },
+    {
+      type: 'ChangeLayoutMode',
+      wait: false,
+      progressBehavior: 'Now',
+      delay: 0,
+      data: { mode: 'Normal' }
+    },
     {
       type: 'ChangeBackgroundImage',
       wait: true,
@@ -223,7 +230,13 @@ const baseStory = () => ({
         facial: 'face_normal_01'
       }
     },
-    { type: 'BlackOut', wait: true, progressBehavior: 'WaitFinished', delay: 0, data: { duration: 600 } }
+    {
+      type: 'BlackOut',
+      wait: true,
+      progressBehavior: 'WaitFinished',
+      delay: 0,
+      data: { duration: 600 }
+    }
   ]
 })
 
@@ -356,19 +369,18 @@ test('StoryWriter.revise applies replacements/insertions/background and re-trans
   assert.equal(talks[2].data.content, '今天也辛苦了。')
   assert.equal(talks[2].data.speaker, '真冬')
   assert.equal(result.story.images[0].image, 'cloud/bg_a002202')
-  assert.ok(
-    talks[1].data.ttsText.includes('日本語'),
-    '被修改的句子要重新翻译日文 ttsText'
-  )
-  assert.ok(
-    talks[2].data.ttsText.includes('日本語'),
-    '新增的句子也要翻译日文 ttsText'
-  )
+  assert.ok(talks[1].data.ttsText.includes('日本語'), '被修改的句子要重新翻译日文 ttsText')
+  assert.ok(talks[2].data.ttsText.includes('日本語'), '新增的句子也要翻译日文 ttsText')
   assert.equal(result.meta.revisionSummary, '把第二句改得更克制，补一句真冬的回应，换到宫女校门')
-  assert.ok(result.meta.warnings.some((warning) => warning.includes('司')), '忽略越权插入要有告警')
-  assert.ok(mock.requests.some((request) =>
-    request.messages.some((message) => String(message.content).includes('当前剧本台词稿'))
-  ))
+  assert.ok(
+    result.meta.warnings.some((warning) => warning.includes('司')),
+    '忽略越权插入要有告警'
+  )
+  assert.ok(
+    mock.requests.some((request) =>
+      request.messages.some((message) => String(message.content).includes('当前剧本台词稿'))
+    )
+  )
 })
 
 test('revise passes user address/pronoun/reading rules into the TTS translation prompt', async (t) => {
@@ -387,8 +399,7 @@ test('revise passes user address/pronoun/reading rules into the TTS translation 
   )
   const result = await writer.revise({
     story: baseStory(),
-    instruction:
-      '把第一句改成对司的问候。设定上笑梦称呼司为司君（司くん），要求司自称我（おれ）',
+    instruction: '把第一句改成对司的问候。设定上笑梦称呼司为司君（司くん），要求司自称我（おれ）',
     translateForTts: true
   })
   assert.equal(
@@ -399,7 +410,8 @@ test('revise passes user address/pronoun/reading rules into the TTS translation 
     (request.messages ?? []).some((message) => String(message.content).includes('中日翻译'))
   )
   assert.ok(translationRequest, '应发起日文翻译请求')
-  const system = translationRequest.messages.find((message) => message.role === 'system')?.content ?? ''
+  const system =
+    translationRequest.messages.find((message) => message.role === 'system')?.content ?? ''
   assert.ok(system.includes('用户指定的称呼/自称/读音设定'))
   assert.ok(system.includes('司くん'))
   assert.ok(system.includes('おれ'))

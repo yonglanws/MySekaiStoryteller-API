@@ -691,9 +691,7 @@ export class CloudCatalogService {
       // 背景名/别名随构建内置的 background-names.json 修正而即时刷新，不等远端缓存过期
       if (Array.isArray(cached.backgrounds)) {
         cached.backgrounds = cached.backgrounds.map((b) =>
-          backgroundNames[b.id]
-            ? { ...b, ...backgroundMetaOf(b.id) }
-            : b
+          backgroundNames[b.id] ? { ...b, ...backgroundMetaOf(b.id) } : b
         )
       }
       this.snapshot = cached

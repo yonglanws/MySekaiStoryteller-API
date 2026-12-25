@@ -653,7 +653,9 @@ test('TTS diagnostics split unconfigured voices, non-verbal skips, and real Irod
   assert.equal(report.summary.ttsFailedLines, 1)
   for (const index of [1, 2, 4]) {
     assert.equal(
-      report.anomalies.some((line) => line.includes(`snippets[${index}]`) && /TTS 时长|日文 ttsText/.test(line)),
+      report.anomalies.some(
+        (line) => line.includes(`snippets[${index}]`) && /TTS 时长|日文 ttsText/.test(line)
+      ),
       false,
       `snippets[${index}] must not trigger false Irodori anomalies:\n${report.anomalies.join('\n')}`
     )

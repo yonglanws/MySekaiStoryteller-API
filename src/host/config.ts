@@ -1015,7 +1015,9 @@ function applyEnvOverrides(
               ? entry.fallbackModels.map((name) => String(name))
               : [],
             extraBody:
-              entry.extraBody && typeof entry.extraBody === 'object' && !Array.isArray(entry.extraBody)
+              entry.extraBody &&
+              typeof entry.extraBody === 'object' &&
+              !Array.isArray(entry.extraBody)
                 ? (entry.extraBody as Record<string, unknown>)
                 : {}
           }

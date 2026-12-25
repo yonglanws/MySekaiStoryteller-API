@@ -20,7 +20,11 @@ import {
   isMotionCompatibleWithLine
 } from '../../out-host/host/ai/facialSemantics.js'
 import { CatalogView } from '../../out-host/host/ai/prompt.js'
-import { composeStory, normalizeDirection, normalizeStaging } from '../../out-host/host/ai/staged.js'
+import {
+  composeStory,
+  normalizeDirection,
+  normalizeStaging
+} from '../../out-host/host/ai/staged.js'
 import { validateAndFixStory } from '../../out-host/host/ai/validate.js'
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
@@ -132,7 +136,12 @@ function makeCapView() {
     ],
     images: ['cloud/bg_a000401.webp'],
     imageDetails: [
-      { id: 'bg_a000401', file: 'cloud/bg_a000401.webp', name: '宫益坂女子学园 教室', source: 'cloud' }
+      {
+        id: 'bg_a000401',
+        file: 'cloud/bg_a000401.webp',
+        name: '宫益坂女子学园 教室',
+        source: 'cloud'
+      }
     ],
     voices: [],
     bgm: [],
@@ -173,7 +182,11 @@ test('validate caps theatrical body motions at the official share', () => {
   }))
   const dialogue = { title: '占比收敛', lines }
   const staging = normalizeStaging(
-    { scenes: [{ id: 's1', fromLineId: 'l1', background: 'cloud/bg_a000401.webp', activeCast: ['绘名'] }] },
+    {
+      scenes: [
+        { id: 's1', fromLineId: 'l1', background: 'cloud/bg_a000401.webp', activeCast: ['绘名'] }
+      ]
+    },
     view,
     plan,
     dialogue

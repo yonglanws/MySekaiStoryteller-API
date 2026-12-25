@@ -41,19 +41,19 @@ const MODEL_IDS = {
   '15nene_normal': 1015,
   '16rui_normal': 1016,
   '17kanade_normal': 1017,
-  'v2_17kanade_school': 2251,
+  v2_17kanade_school: 2251,
   '18mafuyu_normal': 1018,
   '19ena_normal': 1019,
   '20mizuki_normal': 1020,
   '21miku_normal': 1021,
   '21miku_night': 2390,
-  'v2_21miku_night': 2391,
+  v2_21miku_night: 2391,
   '22rin_normal': 1022,
   '26kaito_night': 2398,
-  'v2_05minori_lesson': 2061,
-  'v2_06haruka_lesson': 2063,
-  'v2_07airi_lesson': 2102,
-  'v2_08shizuku_lesson': 2120,
+  v2_05minori_lesson: 2061,
+  v2_06haruka_lesson: 2063,
+  v2_07airi_lesson: 2102,
+  v2_08shizuku_lesson: 2120,
   '05minori_sports': 2052,
   '06haruka_sports': 2083
 }
@@ -176,7 +176,8 @@ test('practice-room prompt dedupes outfits and picks lesson outfits consistently
     },
     view,
     {
-      scene: '后续，mmj线，几人原本是在练习室的时候爆发的末日，雫则是因为忘带手机回家一趟，这个时候变成伪人了',
+      scene:
+        '后续，mmj线，几人原本是在练习室的时候爆发的末日，雫则是因为忘带手机回家一趟，这个时候变成伪人了',
       personas: [],
       targetMinutes: 3
     }
@@ -488,7 +489,8 @@ const reviseStory = () => ({
     },
     {
       id: 1008,
-      model: 'cloud/08shizuku_normal/08shizuku_normal_3.0_f_t03/08shizuku_normal_3.0_f_t03.model3.json',
+      model:
+        'cloud/08shizuku_normal/08shizuku_normal_3.0_f_t03/08shizuku_normal_3.0_f_t03.model3.json',
       normal_scale: 2.1,
       small_scale: 1.8,
       anchor: 0.5
@@ -499,7 +501,13 @@ const reviseStory = () => ({
     { id: 2, image: 'cloud/bg_f000601' }
   ],
   snippets: [
-    { type: 'ChangeLayoutMode', wait: false, progressBehavior: 'Now', delay: 0, data: { mode: 'Normal' } },
+    {
+      type: 'ChangeLayoutMode',
+      wait: false,
+      progressBehavior: 'Now',
+      delay: 0,
+      data: { mode: 'Normal' }
+    },
     {
       type: 'ChangeBackgroundImage',
       wait: true,
@@ -507,7 +515,13 @@ const reviseStory = () => ({
       delay: 0,
       data: { imageId: 1 }
     },
-    { type: 'PlaceInfo', wait: false, progressBehavior: 'Now', delay: 0, data: { text: 'MORE MORE HOUSE' } },
+    {
+      type: 'PlaceInfo',
+      wait: false,
+      progressBehavior: 'Now',
+      delay: 0,
+      data: { text: 'MORE MORE HOUSE' }
+    },
     {
       type: 'LayoutAppear',
       wait: true,
@@ -590,7 +604,13 @@ const reviseStory = () => ({
       delay: 0,
       data: { imageId: 1 }
     },
-    { type: 'PlaceInfo', wait: false, progressBehavior: 'Now', delay: 0, data: { text: '日野森家' } },
+    {
+      type: 'PlaceInfo',
+      wait: false,
+      progressBehavior: 'Now',
+      delay: 0,
+      data: { text: '日野森家' }
+    },
     {
       type: 'Talk',
       wait: true,
@@ -637,7 +657,13 @@ const reviseStory = () => ({
         moveSpeed: 'Normal'
       }
     },
-    { type: 'BlackOut', wait: true, progressBehavior: 'WaitFinished', delay: 0, data: { duration: 600 } }
+    {
+      type: 'BlackOut',
+      wait: true,
+      progressBehavior: 'WaitFinished',
+      delay: 0,
+      data: { duration: 600 }
+    }
   ]
 })
 
@@ -708,7 +734,6 @@ test('legacy background patch infers target place from instruction', async () =>
   assert.equal(imageById.get(2), 'cloud/bg_f000601')
 })
 
-
 const mikuStory = () => ({
   models: [
     {
@@ -728,7 +753,13 @@ const mikuStory = () => ({
   ],
   images: [{ id: 1, image: 'cloud/bg_e000401' }],
   snippets: [
-    { type: 'ChangeLayoutMode', wait: false, progressBehavior: 'Now', delay: 0, data: { mode: 'Normal' } },
+    {
+      type: 'ChangeLayoutMode',
+      wait: false,
+      progressBehavior: 'Now',
+      delay: 0,
+      data: { mode: 'Normal' }
+    },
     {
       type: 'ChangeBackgroundImage',
       wait: true,
@@ -839,7 +870,13 @@ const mikuStory = () => ({
         moveSpeed: 'Normal'
       }
     },
-    { type: 'BlackOut', wait: true, progressBehavior: 'WaitFinished', delay: 0, data: { duration: 600 } }
+    {
+      type: 'BlackOut',
+      wait: true,
+      progressBehavior: 'WaitFinished',
+      delay: 0,
+      data: { duration: 600 }
+    }
   ]
 })
 

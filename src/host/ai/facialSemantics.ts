@@ -321,18 +321,10 @@ function classifyCurves(facialName: string, curves: Map<string, number>): Facial
       mouthForm
     }
   }
-  if (
-    /^face_(?:trouble|worry|baffling|hawawa|dizzy|guruguru)/.test(lower) &&
-    !darkPrefix
-  ) {
+  if (/^face_(?:trouble|worry|baffling|hawawa|dizzy|guruguru)/.test(lower) && !darkPrefix) {
     return {
       role: mouthForm >= 0.2 ? 'wry_smile' : 'trouble',
-      label:
-        mouthForm >= 0.2
-          ? '苦笑/勉强笑'
-          : /baffling/.test(lower)
-            ? '困惑/为难'
-            : '困扰/为难',
+      label: mouthForm >= 0.2 ? '苦笑/勉强笑' : /baffling/.test(lower) ? '困惑/为难' : '困扰/为难',
       fromMotion3: true,
       mouthForm
     }
@@ -576,20 +568,19 @@ function classifyMotionByName(motionName: string): MotionInspection {
   const clean = motionName.trim()
   const lower = clean.toLowerCase()
   const { style, stem } = parseMotionStem(clean)
-  const styleHint =
-    style.startsWith('cool')
-      ? '从容'
-      : style.startsWith('cute')
-        ? '可爱'
-        : style.startsWith('happy')
-          ? '开朗'
-          : style.startsWith('adult')
-            ? '沉稳'
-            : style.startsWith('proud')
-              ? '自信'
-              : style.startsWith('tsukasa')
-                ? '司式夸张'
-                : ''
+  const styleHint = style.startsWith('cool')
+    ? '从容'
+    : style.startsWith('cute')
+      ? '可爱'
+      : style.startsWith('happy')
+        ? '开朗'
+        : style.startsWith('adult')
+          ? '沉稳'
+          : style.startsWith('proud')
+            ? '自信'
+            : style.startsWith('tsukasa')
+              ? '司式夸张'
+              : ''
   const withStyle = (label: string): string => (styleHint ? `${styleHint}·${label}` : label)
 
   if (

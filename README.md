@@ -41,8 +41,8 @@
 内置多阶段 `Dockerfile`（自带完整版 Playwright Chromium、Rust 原生导出器、58 份内置 PJSK 人设 `/app/personas/pjsk`、`ffmpeg`、中文字体及 Mesa/VAAPI/Vulkan 驱动），支持**纯环境变量零 `config.yaml` 启动**、云端素材按需拉取，并默认开启 `init: true` 与 Linux glibc 低碎片参数（`MALLOC_ARENA_MAX=2`、`MALLOC_MMAP_THRESHOLD_=131072`）：
 
 ```bash
-git clone https://github.com/yonglanws/MySekaiStoryteller-API.git
-cd MySekaiStoryteller-API
+git clone https://github.com/yonglanws/SekaiTheater.git
+cd SekaiTheater
 
 # 复制环境变量模板，填入 MSS_LLM_API_KEY（以及可选的 MSS_LLM_BASE_URL / MSS_LLM_MODEL）
 cp .env.example .env
@@ -71,8 +71,8 @@ docker compose -f docker-compose.yml -f docker-compose.nvidia.yml up -d
 以下命令在仓库根目录执行（Windows 推荐 PowerShell 或 Git Bash）：
 
 ```bash
-git clone https://github.com/yonglanws/MySekaiStoryteller-API.git
-cd MySekaiStoryteller-API
+git clone https://github.com/yonglanws/SekaiTheater.git
+cd SekaiTheater
 npm ci
 
 # 如果机器上没有安装 Chrome 或 Edge，再补装 Chromium

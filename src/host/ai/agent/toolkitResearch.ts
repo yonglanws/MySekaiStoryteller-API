@@ -574,7 +574,12 @@ export async function executeResearchTool(
     }
     if (wantsAll || kindSet.has('background')) {
       const bgMap = new Map<string, Record<string, unknown>>()
-      const perQueryLists = queryList.map((q) => view.imagePromptChoices(Math.max(4, Math.ceil(limit / Math.max(1, queryList.length)) + 2), q))
+      const perQueryLists = queryList.map((q) =>
+        view.imagePromptChoices(
+          Math.max(4, Math.ceil(limit / Math.max(1, queryList.length)) + 2),
+          q
+        )
+      )
       // 轮转合并多组关键词结果，防止首个 query 填满 limit 饿死后续 query
       let idx = 0
       while (bgMap.size < limit) {

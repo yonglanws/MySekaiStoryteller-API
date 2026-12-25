@@ -54,12 +54,7 @@ function makeView() {
       model(1003, '望月穗波', '穗波', 'Leo/need', 3),
       model(1004, '日野森志步', '志步', 'Leo/need', 4)
     ],
-    images: [
-      'cloud/bg_a000102',
-      'cloud/bg_a002202',
-      'cloud/bg_a000401',
-      'cloud/bg_d000201'
-    ],
+    images: ['cloud/bg_a000102', 'cloud/bg_a002202', 'cloud/bg_a000401', 'cloud/bg_d000201'],
     imageDetails: [
       {
         id: 'bg_a000102',
@@ -231,7 +226,10 @@ test('Ln 线群像提示词会把串到 WS 的选角纠回 Leo/need', () => {
   )
   const names = plan.cast.map((member) => member.name)
   assert.ok(names.includes('咲希'))
-  assert.ok(names.every((name) => ['一歌', '咲希', '穗波', '志步'].includes(name)), names.join(','))
+  assert.ok(
+    names.every((name) => ['一歌', '咲希', '穗波', '志步'].includes(name)),
+    names.join(',')
+  )
 })
 
 test('「只需要这一句」保持短句：提取原句、不扩写、只保留点名角色', () => {
@@ -255,7 +253,10 @@ test('「只需要这一句」保持短句：提取原句、不扩写、只保�
   )
   assert.equal(plan.understanding?.singleLineRequest, true)
   assert.deepEqual(plan.understanding?.quotedLines, ['老子才是老大'])
-  assert.deepEqual(plan.cast.map((member) => member.name), ['宁宁'])
+  assert.deepEqual(
+    plan.cast.map((member) => member.name),
+    ['宁宁']
+  )
 
   const dialoguePrompt = buildDialoguePrompt(view, plan, {
     scene: prompt,
@@ -265,10 +266,7 @@ test('「只需要这一句」保持短句：提取原句、不扩写、只保�
   assert.ok(dialoguePrompt.user.includes('只演这一句/短句'))
   assert.ok(dialoguePrompt.user.includes('范围 1~3 句'))
 
-  const single = normalizeDialogue(
-    { turns: [{ speaker: '宁宁', lines: ['老子才是老大'] }] },
-    plan
-  )
+  const single = normalizeDialogue({ turns: [{ speaker: '宁宁', lines: ['老子才是老大'] }] }, plan)
   assert.ok(single, '单句请求允许 1 句台词')
   assert.equal(single.lines[0].content, '老子才是老大')
 
@@ -394,9 +392,7 @@ test('被 max_tokens 截断的 JSON 能回收最后一个完整条目', () => {
     extractJson(truncated, { finishReason: 'length', maxTokens: 16384, salvage: true }),
     repaired
   )
-  assert.throws(() =>
-    extractJson(truncated, { finishReason: 'length', maxTokens: 16384 })
-  )
+  assert.throws(() => extractJson(truncated, { finishReason: 'length', maxTokens: 16384 }))
   const voicePlan = normalizeVoiceDirectionPlan(
     repaired,
     {

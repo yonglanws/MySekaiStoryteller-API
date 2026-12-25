@@ -122,8 +122,7 @@ export default class UIWatermark extends Text {
       return lower.includes('mysekaistoryteller') && lower.includes('生成')
     }
     const customOnly = customLines.filter((line) => !isLegacyBuiltinLine(line))
-    this.lines =
-      customOnly.length > 0 ? customOnly : [WATERMARK_LINE_1, WATERMARK_LINE_2]
+    this.lines = customOnly.length > 0 ? customOnly : [WATERMARK_LINE_1, WATERMARK_LINE_2]
     this.text = this.lines.join('\n')
     this.updateLayout()
   }

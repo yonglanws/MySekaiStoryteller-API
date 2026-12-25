@@ -1689,9 +1689,7 @@ test('strips Wonderhoy from non-Emu speakers and tense scenes', () => {
 
 test('keeps one cheerful Wonderhoy when Emu herself says it', () => {
   const story = {
-    models: [
-      { id: 3, model: '14emu_normal/14emu_normal_3.0_f_t05/14emu_normal.model3.json' }
-    ],
+    models: [{ id: 3, model: '14emu_normal/14emu_normal_3.0_f_t05/14emu_normal.model3.json' }],
     snippets: [
       {
         type: 'Talk',

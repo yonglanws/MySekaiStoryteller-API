@@ -158,9 +158,9 @@ export function buildStagingPrompt(
     const unitKey = canonicalBgmUnitKey(view.modelById(member.modelId)?.unit)
     if (unitKey) castUnits.add(unitKey)
   }
-  const unitFilteredPool = (filteredBgmChoices.length > 0 ? filteredBgmChoices : rawBgmChoices).filter(
-    (detail) => isBgmUnitCompatible(detail, castUnits)
-  )
+  const unitFilteredPool = (
+    filteredBgmChoices.length > 0 ? filteredBgmChoices : rawBgmChoices
+  ).filter((detail) => isBgmUnitCompatible(detail, castUnits))
   const bgmPool =
     unitFilteredPool.length > 0
       ? [...unitFilteredPool]
@@ -412,18 +412,13 @@ export function fallbackStaging(
     if (activeCast.length === 0) {
       activeCast = plan.cast.slice(0, Math.min(2, plan.cast.length)).map((c) => c.modelId)
     }
-    const sceneBgHint = [
-      ps.placeInfo,
-      ps.telop,
-      ambientTimeHint(ps.ambient),
-      ps.summary,
-      castHint
-    ]
+    const sceneBgHint = [ps.placeInfo, ps.telop, ambientTimeHint(ps.ambient), ps.summary, castHint]
       .filter(Boolean)
       .join(' ')
-    const placeBg = !ps.isFlashback && !ps.isSekai
-      ? resolveScenePlaceBackground(view, ps.placeInfo, ps.telop, sceneBgHint)
-      : ''
+    const placeBg =
+      !ps.isFlashback && !ps.isSekai
+        ? resolveScenePlaceBackground(view, ps.placeInfo, ps.telop, sceneBgHint)
+        : ''
     const bg = placeBg || normalizeBackground(view, ps.background, sceneBgHint)
     const bgDetail = view.canonicalImageEntry(bg)
     const ambient = alignSceneAmbient(ps.ambient, {
@@ -506,7 +501,9 @@ export function pickOpeningBgmForScene(
         ? allSafeDescribed
         : view
             .bgmDetailsList()
-            .filter((detail) => isBgmAllowedInScene(detail.file, sceneCtx, detail) && unitOk(detail))
+            .filter(
+              (detail) => isBgmAllowedInScene(detail.file, sceneCtx, detail) && unitOk(detail)
+            )
   if (pool.length === 0) return ''
 
   const openingEmos = dialogue.lines.slice(0, 12).map((l) => (l.emotion ?? '').trim())
@@ -671,9 +668,7 @@ function enrichStagingBaseline(
         excludeFiles: usedSafeBgms,
         allowedUnits,
         userRequested: Boolean(
-          plan.userBgmLock &&
-            plan.userBgmLock !== 'silence' &&
-            scene.bgm === plan.userBgmLock
+          plan.userBgmLock && plan.userBgmLock !== 'silence' && scene.bgm === plan.userBgmLock
         )
       })
       if (decision.replaced) {
@@ -866,7 +861,13 @@ function enrichStagingBaseline(
       const fallbackFile =
         lastPlayFile ||
         nextPlay?.file ||
-        pickOpeningBgmForScene(view, plan, dialogue, sceneContextAt(0).summary ?? '', sceneContextAt(0))
+        pickOpeningBgmForScene(
+          view,
+          plan,
+          dialogue,
+          sceneContextAt(0).summary ?? '',
+          sceneContextAt(0)
+        )
       if (!fallbackFile) continue
       additions.push({ lineIndex: recoveryLine, file: fallbackFile })
     }
@@ -1097,7 +1098,6 @@ function capStageGroupChurn(
     }
     const sceneIndex = sceneIndexAt(event.lineIndex)
     const targetSize = event.stageGroup.activeCast.length
-    const previousSize = currentSize.get(sceneIndex) ?? targetSize
     const targetSignature = signatureOf(event.stageGroup.activeCast)
     const previousSignature = currentSignature.get(sceneIndex) ?? ''
 
@@ -1185,7 +1185,9 @@ export function normalizeStaging(
     const lockedBg = plannedScene ? plan.sceneBackgroundLocks?.[plannedScene.id] : undefined
     const isFlashback = toBool(item.isFlashback ?? item.flashback ?? plannedScene?.isFlashback)
     let isSekai = toBool(item.isSekai ?? item.sekai ?? plannedScene?.isSekai)
-    let transitionIn = normalizeTransitionKind(item.transitionIn ?? item.transition ?? plannedScene?.transitionIn)
+    let transitionIn = normalizeTransitionKind(
+      item.transitionIn ?? item.transition ?? plannedScene?.transitionIn
+    )
     if (isFlashback && transitionIn === 'black') transitionIn = 'flashback'
     if (isSekai && transitionIn === 'black' && !lockedBg) transitionIn = 'sekaiIn'
     const bgmRaw = str(item.bgm ?? plannedScene?.bgm).trim()

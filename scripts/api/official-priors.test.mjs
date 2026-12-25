@@ -132,7 +132,9 @@ test('promptMotions gives the official workhorse families enough variants', () =
   assert.ok(motions.includes('m-normal13-pose') || motions.includes('m-normal-pose01'))
   assert.ok(motions.includes('m-normal13-nod') || motions.includes('m-normal-nod01'))
 
-  const tilthead = motions.filter((name) => name.endsWith('-tilthead') || name.includes('-tilthead'))
+  const tilthead = motions.filter(
+    (name) => name.endsWith('-tilthead') || name.includes('-tilthead')
+  )
   const pose = motions.filter((name) => name.endsWith('-pose'))
   assert.ok(tilthead.length >= 6, `expected >=6 tilthead candidates, got ${tilthead.length}`)
   assert.ok(pose.length >= 2, `expected >=2 pose candidates, got ${pose.length}`)
@@ -165,11 +167,47 @@ test('official priors keep talk-level motion coverage near three quarters', () =
 
 test('official slot tables cover every curated family with a positive count', () => {
   const motionKinds = new Set(OFFICIAL_MOTION_PROMPT_KINDS.map(([kind]) => kind))
-  for (const kind of ['tilthead', 'nod', 'pose', 'relief', 'forward', 'lookdown', 'trouble', 'sad', 'sigh', 'shakehead', 'think', 'lookaway', 'blushed', 'shy', 'glad', 'surprise', 'angry', 'posenod', 'posetilthead', 'greeting', 'smug', 'wink']) {
+  for (const kind of [
+    'tilthead',
+    'nod',
+    'pose',
+    'relief',
+    'forward',
+    'lookdown',
+    'trouble',
+    'sad',
+    'sigh',
+    'shakehead',
+    'think',
+    'lookaway',
+    'blushed',
+    'shy',
+    'glad',
+    'surprise',
+    'angry',
+    'posenod',
+    'posetilthead',
+    'greeting',
+    'smug',
+    'wink'
+  ]) {
     assert.ok(motionKinds.has(kind), `missing motion family ${kind}`)
   }
   const facialKinds = new Set(OFFICIAL_FACIAL_PROMPT_KINDS.map(([kind]) => kind))
-  for (const kind of ['face_smile', 'face_surprise', 'face_smallmouth', 'face_serious', 'face_sad', 'face_trouble', 'face_closeeye', 'face_angry', 'face_normal', 'face_cry', 'face_worry', 'face_shy']) {
+  for (const kind of [
+    'face_smile',
+    'face_surprise',
+    'face_smallmouth',
+    'face_serious',
+    'face_sad',
+    'face_trouble',
+    'face_closeeye',
+    'face_angry',
+    'face_normal',
+    'face_cry',
+    'face_worry',
+    'face_shy'
+  ]) {
     assert.ok(facialKinds.has(kind), `missing facial family ${kind}`)
   }
 })

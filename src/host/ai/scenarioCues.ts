@@ -310,9 +310,9 @@ export function resolveScenarioSe(query: unknown): ScenarioSeCue | null {
 }
 
 export function sePromptList(): string {
-  return CURATED_SCENARIO_SES.filter((cue) => !isBannedGenerationSe(cue.id)).map(
-    (cue) => `- ${cue.file}（${cue.category}）：${cue.description}`
-  ).join('\n')
+  return CURATED_SCENARIO_SES.filter((cue) => !isBannedGenerationSe(cue.id))
+    .map((cue) => `- ${cue.file}（${cue.category}）：${cue.description}`)
+    .join('\n')
 }
 
 export const CURATED_SCENARIO_EFFECTS = [

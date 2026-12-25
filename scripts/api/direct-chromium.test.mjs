@@ -49,7 +49,10 @@ test('buildDirectChromiumArgs preserves Vulkan/LNA features and toggles remote d
   })
 
   assert.ok(standaloneArgs.includes('--disable-dev-shm-usage'))
-  assert.equal(standaloneArgs.some((a) => a.startsWith('--remote-debugging-')), false)
+  assert.equal(
+    standaloneArgs.some((a) => a.startsWith('--remote-debugging-')),
+    false
+  )
   assert.equal(standaloneArgs.at(-1), 'http://127.0.0.1:9881/?worker=w1&token=abc')
 })
 
@@ -127,7 +130,10 @@ test('DirectBrowser opens and closes targets via HTTP-only DevTools endpoint pre
 
   // Now check shared HTTP-only mode using a tiny wrapper script that ignores chromium flags
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mss-fake-chrome-'))
-  const wrapperPath = path.join(tmpDir, process.platform === 'win32' ? 'fake-chrome.cjs' : 'fake-chrome.sh')
+  const wrapperPath = path.join(
+    tmpDir,
+    process.platform === 'win32' ? 'fake-chrome.cjs' : 'fake-chrome.sh'
+  )
   fs.writeFileSync(
     wrapperPath,
     `process.stderr.write("DevTools listening on ws://127.0.0.1:${port}/devtools/browser/fake\\n"); setInterval(() => {}, 10000);`

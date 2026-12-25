@@ -99,12 +99,11 @@ test('room time variants beat noisy dialogue stats, but 25-ji rooms never use st
 
   const midnight = { timeHits: { day: 0, evening: 0, night: 0, midnight: 1 } }
   assert.equal(
-    inferTimeOfDay(
+    inferTimeOfDay('bg_e000201', '真冬的房间', midnight, [
       'bg_e000201',
-      '真冬的房间',
-      midnight,
-      ['bg_e000201', 'bg_e000202', 'bg_e000203']
-    ),
+      'bg_e000202',
+      'bg_e000203'
+    ]),
     '夜晚',
     '25时房间同基底变体是机位而非时段，01 不能标成白天'
   )

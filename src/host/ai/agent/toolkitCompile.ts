@@ -493,9 +493,7 @@ export async function executeCompileDialogueWorkflow(
       const dirLines: StagedDirectionLine[] = dialogue.lines.map((line, idx) => {
         const meta = explicitLineMeta.get(idx)
         // 非 Cast 说话人绝不静默回落到 cast[0]（会把别人的台词和动作张冠李戴）。
-        const member = plan.cast.find(
-          (c) => c.name === line.speaker || c.fullName === line.speaker
-        )
+        const member = plan.cast.find((c) => c.name === line.speaker || c.fullName === line.speaker)
         if (!member) {
           return {
             id: line.id,

@@ -67,7 +67,6 @@ import {
   estimateDialogueSeconds,
   extractPromptAddressRules,
   extractPromptStructure,
-  extractQuotedLines,
   extractRequiredSpokenLines,
   isSingleLineRequest,
   resolveStoryMinutes,
@@ -469,7 +468,9 @@ interface BackgroundRevisionInstruction {
 }
 
 /** 从「日野森家改成雫房间的背景」「live那段的背景改成VBS的livehouse背景（就是我引用的这个）」里解析目标场景与目标背景。 */
-export function parseBackgroundRevisionInstruction(instruction: string): BackgroundRevisionInstruction {
+export function parseBackgroundRevisionInstruction(
+  instruction: string
+): BackgroundRevisionInstruction {
   const text = String(instruction ?? '')
     .replace(/^.*?剧本修改\s*#\w+\s*/i, '')
     .replace(/（[^）]*(?:引用|图片|如图|这个|那张|这张)[^）]*）/g, '')
@@ -520,9 +521,7 @@ function findCastMemberForText(
   if (!clean) return null
   const direct = castMembers.find(
     (member) =>
-      member.name === clean ||
-      member.fullName === clean ||
-      String(member.modelId) === clean
+      member.name === clean || member.fullName === clean || String(member.modelId) === clean
   )
   if (direct) return direct
   return (
@@ -575,7 +574,10 @@ interface StoryBackgroundSegment {
 }
 
 /** 把扁平 snippets 切成按 ChangeBackgroundImage 划分的场景段，供 revise 精确替换某一幕的背景。 */
-function collectStoryBackgroundSegments(story: StoryData, view: CatalogView): StoryBackgroundSegment[] {
+function collectStoryBackgroundSegments(
+  story: StoryData,
+  view: CatalogView
+): StoryBackgroundSegment[] {
   const imageById = new Map<number, string>()
   for (const image of story.images ?? []) {
     if (typeof image.id === 'number' && typeof image.image === 'string') {
@@ -589,7 +591,7 @@ function collectStoryBackgroundSegments(story: StoryData, view: CatalogView): St
     bgSnippetIndex: number,
     imageId?: number
   ): StoryBackgroundSegment => {
-    const file = imageId !== undefined ? imageById.get(imageId) ?? '' : ''
+    const file = imageId !== undefined ? (imageById.get(imageId) ?? '') : ''
     const entry = file ? view.canonicalImageEntry(file) : null
     const segment: StoryBackgroundSegment = {
       index: segments.length + 1,
@@ -624,7 +626,12 @@ function collectStoryBackgroundSegments(story: StoryData, view: CatalogView): St
       if (typeof data.text === 'string' && data.text.trim()) active.placeText = data.text.trim()
     } else if (snippet.type === 'Telop') {
       const data = (snippet.data ?? {}) as Record<string, unknown>
-      const text = typeof data.text === 'string' ? data.text : typeof data.content === 'string' ? data.content : ''
+      const text =
+        typeof data.text === 'string'
+          ? data.text
+          : typeof data.content === 'string'
+            ? data.content
+            : ''
       if (text.trim()) active.telop = text.trim()
     } else if (snippet.type === 'Talk') {
       const data = (snippet.data ?? {}) as Record<string, unknown>
@@ -645,9 +652,9 @@ function applySingleUserAssetLocks(story: StoryData, view: CatalogView, prompt: 
       img = { id: nextId, image: bgLock }
       story.images.push(img)
     }
-    const firstBgSnippet = story.snippets.find(
-      (s) => s.type === 'ChangeBackgroundImage'
-    ) as { data?: { imageId?: number } } | undefined
+    const firstBgSnippet = story.snippets.find((s) => s.type === 'ChangeBackgroundImage') as
+      | { data?: { imageId?: number } }
+      | undefined
     if (firstBgSnippet?.data) {
       firstBgSnippet.data.imageId = img.id
     } else {
@@ -663,9 +670,9 @@ function applySingleUserAssetLocks(story: StoryData, view: CatalogView, prompt: 
 
   const userBgm = findUserRequestedBgm(view.bgmDetailsList(), prompt)
   if (!userBgm || userBgm === 'silence') return
-  const firstBgm = story.snippets.find(
-    (s) => s.type === 'ChangeBgm' && !s.data.stop
-  ) as { data?: { file?: string; stop?: boolean } } | undefined
+  const firstBgm = story.snippets.find((s) => s.type === 'ChangeBgm' && !s.data.stop) as
+    | { data?: { file?: string; stop?: boolean } }
+    | undefined
   if (firstBgm?.data) {
     firstBgm.data.file = userBgm
     firstBgm.data.stop = false
@@ -1110,7 +1117,9 @@ export class StoryWriter {
     const view = new CatalogView(this.catalog.get())
     const personas = this.getPersonas()
     type TalkSnippet = Extract<StoryData['snippets'][number], { type: 'Talk' }>
-    const talkEntries = story.snippets.filter((snippet): snippet is TalkSnippet => snippet.type === 'Talk')
+    const talkEntries = story.snippets.filter(
+      (snippet): snippet is TalkSnippet => snippet.type === 'Talk'
+    )
     if (talkEntries.length === 0) {
       throw new StoryGenerationError('剧本里没有可修改的台词', [])
     }
@@ -1236,7 +1245,9 @@ export class StoryWriter {
       .map((segment) => {
         const place = segment.placeText || segment.telop || '未标注'
         const bg = segment.backgroundName || segment.backgroundFile || '未知'
-        const bgId = segment.backgroundFile ? `（${segment.backgroundFile.replace(/^cloud\//, '')}）` : ''
+        const bgId = segment.backgroundFile
+          ? `（${segment.backgroundFile.replace(/^cloud\//, '')}）`
+          : ''
         return `- 场景${segment.index}：地点「${place}」｜当前背景「${bg}」${bgId}`
       })
       .join('\n')
@@ -1252,7 +1263,9 @@ export class StoryWriter {
           emotion: '平静'
         }
       ],
-      backgroundChanges: [{ target: '要换背景的场景地点或场景编号', background: '可用背景名或 id' }],
+      backgroundChanges: [
+        { target: '要换背景的场景地点或场景编号', background: '可用背景名或 id' }
+      ],
       castChanges: [{ from: '当前在场角色名', to: '目标造型名或 modelId（仅当用户要求换造型时）' }]
     }
     const system = [
@@ -1377,9 +1390,7 @@ ${JSON.stringify(examplePatch, null, 2)}
       if (!clean) return null
       const direct = castMembers.find(
         (member) =>
-          member.name === clean ||
-          member.fullName === clean ||
-          String(member.modelId) === clean
+          member.name === clean || member.fullName === clean || String(member.modelId) === clean
       )
       if (direct) return direct
       const resolved = resolveModel(view, personas, clean)
@@ -1437,9 +1448,7 @@ ${JSON.stringify(examplePatch, null, 2)}
     const findModelId = (name: string): number | null =>
       resolveCastMemberForSpeaker(name)?.modelId ?? null
     const nameForModelId = (id: number): string =>
-      castMembers.find((member) => member.modelId === id)?.name ??
-      modelNames.get(id) ??
-      `角色${id}`
+      castMembers.find((member) => member.modelId === id)?.name ?? modelNames.get(id) ?? `角色${id}`
 
     let appliedChanges = 0
     const containsModelId = (value: unknown, id: number): boolean => {
@@ -1547,7 +1556,8 @@ ${JSON.stringify(examplePatch, null, 2)}
       insertionByAfter.set(insertion.after, list)
     }
     const replacementByIndex = new Map<number, RevisionPatch['replacements'][number]>()
-    for (const replacement of patch.replacements) replacementByIndex.set(replacement.index, replacement)
+    for (const replacement of patch.replacements)
+      replacementByIndex.set(replacement.index, replacement)
     const deletionSet = new Set(patch.deletions)
 
     const makeTalk = (
@@ -1783,7 +1793,9 @@ ${JSON.stringify(examplePatch, null, 2)}
                 appliedChanges += 1
               }
             } else {
-              warnings.push(`忽略改说话人：角色「${replacement.speaker}」不在当前出场角色或角色目录中`)
+              warnings.push(
+                `忽略改说话人：角色「${replacement.speaker}」不在当前出场角色或角色目录中`
+              )
             }
           }
           if (replacement.content && replacement.content !== data.content) {
@@ -1823,7 +1835,8 @@ ${JSON.stringify(examplePatch, null, 2)}
         (item) =>
           (item.target ?? '').replace(/\s+/g, '') ===
             (parsedBgInstruction.target ?? '').replace(/\s+/g, '') &&
-          item.background.replace(/\s+/g, '') === parsedBgInstruction.background!.replace(/\s+/g, '')
+          item.background.replace(/\s+/g, '') ===
+            parsedBgInstruction.background!.replace(/\s+/g, '')
       )
       if (!dup) {
         backgroundChanges.push({
@@ -1877,12 +1890,11 @@ ${JSON.stringify(examplePatch, null, 2)}
               matched = strongMatches
             } else {
               // 像「live那段」这类靠剧情内容定位的指代：在台词与背景类别里找相关度最高的一段
-              const synonymRe =
-                /^(?:live|livehouse|演出|演唱|唱歌|舞台|表演)$/i.test(coreTarget)
-                  ? /live|演出|演唱|唱歌|舞台|表演|livehouse/i
-                  : coreTarget.length >= 1
-                    ? new RegExp(coreTarget.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i')
-                    : null
+              const synonymRe = /^(?:live|livehouse|演出|演唱|唱歌|舞台|表演)$/i.test(coreTarget)
+                ? /live|演出|演唱|唱歌|舞台|表演|livehouse/i
+                : coreTarget.length >= 1
+                  ? new RegExp(coreTarget.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i')
+                  : null
               let bestSeg: StoryBackgroundSegment | null = null
               let bestScore = 0
               for (const segment of segments) {
@@ -1945,8 +1957,7 @@ ${JSON.stringify(examplePatch, null, 2)}
         }
         const needsNewImageId = matched.filter(
           (segment) =>
-            typeof segment.imageId !== 'number' ||
-            !replaceWholeImage.includes(segment.imageId)
+            typeof segment.imageId !== 'number' || !replaceWholeImage.includes(segment.imageId)
         )
         if (needsNewImageId.length > 0) {
           const imageId = assignNewImageId()
@@ -2457,8 +2468,7 @@ ${JSON.stringify(examplePatch, null, 2)}
       personas,
       targetMinutes
     })
-    const singleLine =
-      Boolean(plan.understanding?.singleLineRequest) || isSingleLineRequest(prompt)
+    const singleLine = Boolean(plan.understanding?.singleLineRequest) || isSingleLineRequest(prompt)
     const dialogueMaxLines = singleLine ? 4 : Math.max(12, Math.round(targetMinutes * 18))
     this.logger.info(
       `[AI] 共享上下文前缀 ${sharedPrefix.length} 字符（${plan.cast.length} 名角色）`
@@ -3081,7 +3091,12 @@ ${JSON.stringify(examplePatch, null, 2)}
           'direction-repair',
           buildDirectionRepairPrompt(view, plan, dialogue, promptOptions, directionRaw, staging)
         )
-        direction = normalizeDirection(parseStageJson(repair, 'direction-repair'), view, plan, dialogue)
+        direction = normalizeDirection(
+          parseStageJson(repair, 'direction-repair'),
+          view,
+          plan,
+          dialogue
+        )
       } catch (error) {
         if (options.signal?.aborted) throw error
         details.push(`表演设计重写：${errorMessage(error)}`)
@@ -3300,7 +3315,9 @@ ${JSON.stringify(examplePatch, null, 2)}
               }
             )
             if (patched.skippedCount > 0) {
-              this.logger.warn(`[AI] director-review 跳过 ${patched.skippedCount} 项越权/越界的舞台修补`)
+              this.logger.warn(
+                `[AI] director-review 跳过 ${patched.skippedCount} 项越权/越界的舞台修补`
+              )
             }
             if (patched.appliedCount > 0) {
               try {

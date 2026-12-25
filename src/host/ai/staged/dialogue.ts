@@ -1,10 +1,5 @@
 import { selectUnitFewShotExcerpts } from '../corpusExamples'
-import {
-  findSpokenInnerMonologue,
-  isStageDirectionParenthetical,
-  splitSpokenContent,
-  type DialogueLintIssue
-} from '../dialogueLinter'
+import { splitSpokenContent, type DialogueLintIssue } from '../dialogueLinter'
 
 export { splitSpokenContent } from '../dialogueLinter'
 import {
@@ -65,7 +60,8 @@ export function buildDialoguePrompt(
   plan: StagedCastPlan,
   options: StagedPromptOptions
 ): StagedMessages {
-  const singleLine = Boolean(plan.understanding?.singleLineRequest) || isSingleLineRequest(options.scene)
+  const singleLine =
+    Boolean(plan.understanding?.singleLineRequest) || isSingleLineRequest(options.scene)
   const budget = singleLine ? 2 : lineBudget(options.targetMinutes)
   const dialogueContextText = [
     options.scene,
@@ -406,7 +402,10 @@ export function buildDialogueMissingCastPrompt(
   const missingList = missing.map((name) => name.trim()).filter(Boolean)
   const previousJson = JSON.stringify(previous, null, 2)
   return {
-    system: base.system.replace('第二轮：只写台词稿', 'dialogue-cast-repair 阶段：补齐缺失角色的台词'),
+    system: base.system.replace(
+      '第二轮：只写台词稿',
+      'dialogue-cast-repair 阶段：补齐缺失角色的台词'
+    ),
     user: `${base.user}\n\n## 上一轮台词稿的问题
 出场角色 ${missingList.join('、')} 一句台词都没有。用户明确要求/剧情需要这些角色参与，不能把他们的戏并进别人的独白里，也不能让在场角色对着空气说话。
 请基于上一轮台词稿重写完整台词稿：保留已有剧情走向、用户指定台词与说话人顺序，让 ${missingList.join('、')} 各自开口（每人至少 1~2 句），并把原本由别人代说的内容改回本人说。

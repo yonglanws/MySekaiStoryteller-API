@@ -33,8 +33,7 @@ const SIMPLIFIED_CHINESE_MARKER =
  */
 function withoutQuotedForeignTerms(text: string): string {
   const stripped = text.replace(/[「『“"]([^」』”"]{1,8})[」』”"]/g, (whole, inner: string) =>
-    !KANA.test(inner) &&
-    (SIMPLIFIED_CHINESE_MARKER.test(inner) || CHINESE_MARKER.test(inner))
+    !KANA.test(inner) && (SIMPLIFIED_CHINESE_MARKER.test(inner) || CHINESE_MARKER.test(inner))
       ? ''
       : whole
   )

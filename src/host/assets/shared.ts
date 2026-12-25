@@ -55,7 +55,8 @@ export function pickMotionDonor<T extends MotionDonorSource>(
   target: Pick<MotionDonorSource, 'id' | 'characterId'>,
   candidates: readonly T[]
 ): T | null {
-  const unusable = (id: string): boolean => /(?:^|[_-])back(?:\d*)$/i.test(id) || /black\d*$/i.test(id)
+  const unusable = (id: string): boolean =>
+    /(?:^|[_-])back(?:\d*)$/i.test(id) || /black\d*$/i.test(id)
   const isV2 = (id: string): boolean => id.startsWith('v2_')
 
   if (typeof target.characterId === 'number') {

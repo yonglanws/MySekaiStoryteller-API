@@ -133,11 +133,7 @@ export const DEFAULT_TTS_CONFIG: TTSConfig = {
   }
 }
 
-export type TtsResultKind =
-  | 'ok'
-  | 'unconfigured_voice'
-  | 'non_verbal_skip'
-  | 'error'
+export type TtsResultKind = 'ok' | 'unconfigured_voice' | 'non_verbal_skip' | 'error'
 
 export interface TTSResult {
   audioBuffer: ArrayBuffer
@@ -212,10 +208,7 @@ export class TTSService {
   }
 
   setCharacterVoice(characterName: string, voiceConfig: CharacterVoiceConfig): void {
-    this.characterConfigs.set(
-      this.voiceConfigKey(characterName, voiceConfig.unit),
-      voiceConfig
-    )
+    this.characterConfigs.set(this.voiceConfigKey(characterName, voiceConfig.unit), voiceConfig)
   }
 
   getCharacterVoice(characterName: string, unit?: string): CharacterVoiceConfig | undefined {
@@ -907,7 +900,10 @@ export class TTSService {
               body: JSON.stringify(payload)
             }),
             new Promise<never>((_, reject) => {
-              ipcTimeoutId = setTimeout(() => reject(new Error('TTS IPC proxy timed out')), timeoutMs)
+              ipcTimeoutId = setTimeout(
+                () => reject(new Error('TTS IPC proxy timed out')),
+                timeoutMs
+              )
             })
           ])
         } finally {

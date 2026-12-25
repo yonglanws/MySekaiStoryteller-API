@@ -64,7 +64,9 @@ test('Japanese sentence with a leftover simplified-Chinese fragment is sent back
   // 台词在讨论中文汉字时，日文译文会保留「吧」「呀」这类被引号括起的原字；
   // 只要假名在引号外、且引号里是短中文词，不应被当成漏翻。
   assert.equal(
-    isJapaneseSpeechText('KAITOの「唱」の字、すごくきれいだね。最後の「吧」の字は私が締めくくるよ。'),
+    isJapaneseSpeechText(
+      'KAITOの「唱」の字、すごくきれいだね。最後の「吧」の字は私が締めくくるよ。'
+    ),
     true
   )
   assert.equal(isJapaneseSpeechText('「你们的歌をそのまま再現したい」'), false)

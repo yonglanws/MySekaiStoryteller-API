@@ -954,13 +954,11 @@ function effectiveBodyMotions(entry: CloudModelEntry, resourcesDir: string): str
 }
 
 /** 自身动作包为空的模型，找出可借用动作的同角色服装（支持 26 主角与 sub_* 配角）。 */
-function findMotionDonor(
-  entry: CloudModelEntry,
-  ctx: CloudAssetContext
-): CloudModelEntry | null {
+function findMotionDonor(entry: CloudModelEntry, ctx: CloudAssetContext): CloudModelEntry | null {
   if (!ctx.catalog) return null
   const isSubTarget =
-    typeof entry.characterId !== 'number' && entry.id.toLowerCase().replace(/^v2_/, '').startsWith('sub_')
+    typeof entry.characterId !== 'number' &&
+    entry.id.toLowerCase().replace(/^v2_/, '').startsWith('sub_')
   if (typeof entry.characterId !== 'number' && !isSubTarget) return null
   const pool = ctx.catalog.models
     .filter((candidate) => {
@@ -1035,7 +1033,9 @@ async function lendDonorMotions(
   }
 
   const model3 = JSON.parse(fs.readFileSync(modelJson, 'utf-8')) as {
-    FileReferences?: { Motions?: Record<string, Array<{ File: string; FadeInTime: number; FadeOutTime: number }>> }
+    FileReferences?: {
+      Motions?: Record<string, Array<{ File: string; FadeInTime: number; FadeOutTime: number }>>
+    }
   }
   if (!model3.FileReferences) model3.FileReferences = {}
   const indexed = { ...(model3.FileReferences.Motions ?? {}) }
@@ -1203,7 +1203,12 @@ async function ensureModel(
     )
     const resolvedRel = `cloud/${result.path}`
     entry.path = resolvedRel
-    const actualModelJson = path.join(ctx.resourcesDir, 'models', 'cloud', ...result.path.split('/'))
+    const actualModelJson = path.join(
+      ctx.resourcesDir,
+      'models',
+      'cloud',
+      ...result.path.split('/')
+    )
     ctx.logger.info(
       `[Cloud] Live2D 模型 ${entry.id} → models/cloud/${result.path}（${result.motions} 动作 / ${result.facials} 表情）`
     )

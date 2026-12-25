@@ -73,7 +73,10 @@ function writeMaterializedModel(dir, model3Name, model3, files = {}) {
   for (const [name, content] of Object.entries(files)) {
     fs.writeFileSync(path.join(dir, name), content)
   }
-  fs.writeFileSync(path.join(dir, '.motion-bundles.json'), JSON.stringify({ version: 1, bundles: ['live2d/motion/12touya_motion_base'] }))
+  fs.writeFileSync(
+    path.join(dir, '.motion-bundles.json'),
+    JSON.stringify({ version: 1, bundles: ['live2d/motion/12touya_motion_base'] })
+  )
   fs.writeFileSync(path.join(dir, model3Name), JSON.stringify(model3))
 }
 
@@ -101,7 +104,10 @@ test('pickMotionDonor prefers the same generation, then the default outfit, and 
     '同世代里默认服装优先'
   )
   assert.equal(
-    pickMotionDonor(src('12touya_unit', []), [src('v2_12touya_casual', ['m-adult05-nod']), src('12touya_sports02', [])]).id,
+    pickMotionDonor(src('12touya_unit', []), [
+      src('v2_12touya_casual', ['m-adult05-nod']),
+      src('12touya_sports02', [])
+    ]).id,
     'v2_12touya_casual',
     '空包不能当供体；同代没有时可跨世代借用'
   )
@@ -118,7 +124,8 @@ test('pickMotionDonor prefers the same generation, then the default outfit, and 
     '同系配角变体可以互借动作'
   )
   assert.equal(
-    pickMotionDonor(sub('sub_arata02', []), [sub('sub_arata', ['m-a']), sub('sub_emu', ['m-b'])]).id,
+    pickMotionDonor(sub('sub_arata02', []), [sub('sub_arata', ['m-a']), sub('sub_emu', ['m-b'])])
+      .id,
     'sub_arata',
     '同词干优先，不跨人物借用'
   )
@@ -136,7 +143,11 @@ test('pickMotionDonor prefers the same generation, then the default outfit, and 
     '12touya_sports',
     '背面与剪影模型不能当供体'
   )
-  assert.equal(pickMotionDonor(src('12touya_unit', []), [src('12touya_unit', ['m-a'])]), null, '不会选到自己')
+  assert.equal(
+    pickMotionDonor(src('12touya_unit', []), [src('12touya_unit', ['m-a'])]),
+    null,
+    '不会选到自己'
+  )
 })
 
 test('ResourceCatalog lends the motion list of a patched same-character outfit to an empty-pack outfit', () => {
@@ -144,7 +155,13 @@ test('ResourceCatalog lends the motion list of a patched same-character outfit t
   const logger = new Logger({ minLevel: 6 })
 
   // 供体已物化（模拟线上手工补全过的 12touya_normal）：目录登记为空，但本地 model3.json 里有动作。
-  const donorDir = path.join(resourcesDir, 'models', 'cloud', '12touya_normal', '12touya_normal_3.0_f_t03')
+  const donorDir = path.join(
+    resourcesDir,
+    'models',
+    'cloud',
+    '12touya_normal',
+    '12touya_normal_3.0_f_t03'
+  )
   writeMaterializedModel(
     donorDir,
     DONOR_JSON,
@@ -231,7 +248,13 @@ test('resolveStoryCloudAssets copies donor motion files into an already material
     'Touya.physics3.json': '{}',
     'Touya.2048': 'tex'
   }
-  const donorDir = path.join(resourcesDir, 'models', 'cloud', '12touya_normal', '12touya_normal_3.0_f_t03')
+  const donorDir = path.join(
+    resourcesDir,
+    'models',
+    'cloud',
+    '12touya_normal',
+    '12touya_normal_3.0_f_t03'
+  )
   writeMaterializedModel(
     donorDir,
     DONOR_JSON,
@@ -244,11 +267,26 @@ test('resolveStoryCloudAssets copies donor motion files into an already material
         }
       }
     },
-    { ...coreFiles, 'motions/m-adult-nod01.motion3.json': '{"Curves":[{"Id":"ParamAngleX"}]}', 'motions/face_smile_01.motion3.json': '{"Curves":[{"Id":"ParamEyeLSmile"}]}' }
+    {
+      ...coreFiles,
+      'motions/m-adult-nod01.motion3.json': '{"Curves":[{"Id":"ParamAngleX"}]}',
+      'motions/face_smile_01.motion3.json': '{"Curves":[{"Id":"ParamEyeLSmile"}]}'
+    }
   )
   // 目标服装已物化但动作包为空（线上 12touya_unit 的现状）。
-  const targetDir = path.join(resourcesDir, 'models', 'cloud', '12touya_unit', '12touya_unit_3.0_f_t05')
-  writeMaterializedModel(targetDir, TARGET_JSON, { FileReferences: { ...core, Motions: {} } }, coreFiles)
+  const targetDir = path.join(
+    resourcesDir,
+    'models',
+    'cloud',
+    '12touya_unit',
+    '12touya_unit_3.0_f_t05'
+  )
+  writeMaterializedModel(
+    targetDir,
+    TARGET_JSON,
+    { FileReferences: { ...core, Motions: {} } },
+    coreFiles
+  )
   const targetJson = path.join(targetDir, TARGET_JSON)
 
   const catalog = cloudSnapshot([
@@ -278,8 +316,15 @@ test('resolveStoryCloudAssets copies donor motion files into an already material
     '动作文件逐字节复制到目标服装目录'
   )
   assert.ok(fs.existsSync(path.join(targetDir, 'motions', 'face_smile_01.motion3.json')))
-  assert.equal(JSON.parse(fs.readFileSync(targetJson, 'utf-8')).FileReferences.Moc, 'Touya.moc3', '原有核心引用不被改写')
-  assert.ok(messages.some((message) => message.includes('借用 1 动作 / 1 表情')), messages.join('\n'))
+  assert.equal(
+    JSON.parse(fs.readFileSync(targetJson, 'utf-8')).FileReferences.Moc,
+    'Touya.moc3',
+    '原有核心引用不被改写'
+  )
+  assert.ok(
+    messages.some((message) => message.includes('借用 1 动作 / 1 表情')),
+    messages.join('\n')
+  )
 
   // 借用完成后再物化一次是空操作：不重复复制、日志里不再出现借用记录。
   const messageCount = messages.length
@@ -385,12 +430,17 @@ test('resolveStoryCloudAssets materializes a not-yet-cached donor from the catal
     const targetJson = path.join(resourcesDir, 'models', ...catalog.models[1].path.split('/'))
     const index = JSON.parse(fs.readFileSync(targetJson, 'utf-8')).FileReferences.Motions
     assert.deepEqual(Object.keys(index), ['w-normal-nod01'])
-    assert.ok(fs.existsSync(path.join(path.dirname(targetJson), 'motions', 'w-normal-nod01.motion3.json')))
+    assert.ok(
+      fs.existsSync(path.join(path.dirname(targetJson), 'motions', 'w-normal-nod01.motion3.json'))
+    )
     assert.ok(
       fs.existsSync(path.join(resourcesDir, 'models', ...catalog.models[0].path.split('/'))),
       '供体被一并物化'
     )
-    assert.ok(messages.some((message) => message.includes('借用 1 动作 / 0 表情')), messages.join('\n'))
+    assert.ok(
+      messages.some((message) => message.includes('借用 1 动作 / 0 表情')),
+      messages.join('\n')
+    )
   } finally {
     server.close()
     await once(server, 'close')
@@ -486,9 +536,10 @@ test('an outfit with its own motions never borrows, even when the same-character
     assert.deepEqual(result.missing, [], messages.join('\n'))
     assert.equal(result.models, 1)
     const targetJson = path.join(resourcesDir, 'models', ...catalog.models[1].path.split('/'))
-    assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(targetJson, 'utf-8')).FileReferences.Motions), [
-      'w-normal-nod01'
-    ])
+    assert.deepEqual(
+      Object.keys(JSON.parse(fs.readFileSync(targetJson, 'utf-8')).FileReferences.Motions),
+      ['w-normal-nod01']
+    )
     assert.ok(!messages.some((message) => message.includes('借用')), messages.join('\n'))
     assert.ok(
       !fs.existsSync(path.join(resourcesDir, 'models', ...catalog.models[0].path.split('/'))),

@@ -402,7 +402,11 @@ test('BackgroundLayer applies ambient color via sprite tint, coexists with blur,
     (Math.round(0.9 * 255) << 16) | (Math.round(0.8 * 255) << 8) | Math.round(0.66 * 255)
 
   bg.setAmbientColor('night')
-  assert.equal(container.filters, null, 'ambient color must not attach an offscreen ColorMatrixFilter')
+  assert.equal(
+    container.filters,
+    null,
+    'ambient color must not attach an offscreen ColorMatrixFilter'
+  )
   assert.equal(sprite.tint, expectedNight)
   assert.equal(fadeSprite.tint, expectedNight)
 
