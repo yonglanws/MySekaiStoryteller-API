@@ -1,6 +1,6 @@
 # 贡献指南 / Contributing Guide
 
-感谢你关注 **MySekaiStoryteller-API**！欢迎提交 Issue、Bug 修复、性能优化、测试补充与文档改进。
+感谢你关注 **SekaiTheater**（原名 **MySekaiStoryteller-API**）！欢迎提交 Issue、Bug 修复、性能优化、测试补充与文档改进。
 
 ## 开发环境准备
 

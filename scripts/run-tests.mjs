@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Cross-platform auto-discovery test runner for MySekaiStoryteller-API.
+ * Cross-platform auto-discovery test runner for SekaiTheater (formerly MySekaiStoryteller-API).
  *
  * Usage:
  *   node scripts/run-tests.mjs                    # all unit tests (excludes scripts/stories/)

@@ -1,10 +1,10 @@
 <div align="center">
 
-# MySekaiStoryteller-API
+# SekaiTheater
 
 **无头纯 API 的 Project SEKAI 风格 Live2D 视频渲染服务**
 
-*Headless HTTP API server for Project SEKAI-style Live2D video rendering & AI scriptwriting*
+*原名：MySekaiStoryteller-API · Headless HTTP API server for Project SEKAI-style Live2D video rendering & AI scriptwriting*
 
 <a href="#它能做什么">它能做什么</a> ·
 <a href="#docker-一键部署">Docker 一键部署</a> ·
@@ -164,7 +164,7 @@ node -e 'const fs = require("node:fs"); process.stdout.write(JSON.stringify({sto
 
 ## English Summary
 
-**MySekaiStoryteller-API** is a headless, API-only Project SEKAI-style Live2D video rendering and AI scriptwriting server built on Node.js (≥ 20), Playwright + PixiJS/Live2D, and a native Rust export/audio engine (`native/mss-export-rs`).
+**SekaiTheater**（原名 **MySekaiStoryteller-API**）is a headless, API-only Project SEKAI-style Live2D video rendering and AI scriptwriting server built on Node.js (≥ 20), Playwright + PixiJS/Live2D, and a native Rust export/audio engine (`native/mss-export-rs`).
 
 - **Zero-local-asset startup**: Cloud catalog indexes **574** Live2D models, **1,402** backgrounds, **421** BGM tracks, and **1,991** SE cues on demand (`cloudOnly: true` in default templates; set `cloudOnly: false` to enable local `resources/` overrides).
 - **Built-in personas & 3-stage AI writer**: Bundles **58** rewritten PJSK character personas in `personas/pjsk/` (auto-discovered locally and in Docker) plus OpenAI-compatible 3-stage script generation (`staged` / `hybrid` / `single`) and semantic RAG.

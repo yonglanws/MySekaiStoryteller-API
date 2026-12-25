@@ -23,7 +23,7 @@ import { collectEmotionLabels } from '../common/tts/irodori'
 import { needsJapaneseTtsPreflight } from '../common/tts/speechText'
 
 /**
- * MySekaiStoryteller-API 纯 API 渲染宿主。
+ * SekaiTheater（原名 MySekaiStoryteller-API）纯 API 渲染宿主。
  *
  * 组成（单端口 9881）：
  * - VideoApiServer  视频导出 API（与旧版端点契约一致）
@@ -93,7 +93,7 @@ async function bootstrap(): Promise<void> {
   const encoderProbe = detectAvailableGpuEncoder(config.video.codec)
 
   logger.info(
-    `Starting MySekaiStoryteller-API host: root=${config.rootDir}, port=${config.server.port}, workers=${config.render.workers}, encoder=${config.video.encoder} (detected: pending)`
+    `Starting SekaiTheater host (formerly MySekaiStoryteller-API): root=${config.rootDir}, port=${config.server.port}, workers=${config.render.workers}, encoder=${config.video.encoder} (detected: pending)`
   )
 
   const bridgeToken = crypto.randomBytes(32).toString('hex')

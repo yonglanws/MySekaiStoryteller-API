@@ -1,7 +1,7 @@
 {
-  "name": "my-sekai-storyteller-api",
+  "name": "sekai-theater",
   "version": "1.0.0-beta.4",
-  "description": "Headless pure-API Live2D video rendering framework in Project SEKAI style",
+  "description": "SekaiTheater (formerly MySekaiStoryteller-API) — headless pure-API Live2D video rendering framework in Project SEKAI style",
   "license": "GPL-3.0",
   "main": "./out-host/host/main.js",
   "author": "GuangChen2333",

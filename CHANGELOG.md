@@ -1,6 +1,6 @@
 # 更新日志 / Changelog
 
-本文件记录 **MySekaiStoryteller-API** 的主要版本变更。
+本文件记录 **SekaiTheater**（原名 **MySekaiStoryteller-API**）的主要版本变更。
 
 ---
 

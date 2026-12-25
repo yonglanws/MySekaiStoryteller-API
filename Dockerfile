@@ -1,5 +1,5 @@
 # =============================================================================
-# MySekaiStoryteller-API — Production Multi-Stage Dockerfile
+# SekaiTheater (formerly MySekaiStoryteller-API) — Production Multi-Stage Dockerfile
 # =============================================================================
 # Build (default international mirrors):
 #   docker build -t mysekai-storyteller-api .

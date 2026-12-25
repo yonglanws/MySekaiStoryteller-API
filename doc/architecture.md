@@ -2,7 +2,7 @@
 
 [返回 README](../README.md) · [文档总览](README.md) · [开发与验证](development.md) · [API 参考](api.md)
 
-MySekaiStoryteller-API 是一个单进程 Node.js 渲染宿主，对外暴露纯 HTTP API，内部编排 **AI 剧本生成管线**、**云端素材按需物化**、**Playwright 无头 WebGL2 渲染池**与**原生 Rust 导出/混音/二进制 WebSocket 桥接引擎**，最终输出符合官方 60Hz 演出语义的 MP4 视频与逐帧诊断报告。
+SekaiTheater（原名 MySekaiStoryteller-API）是一个单进程 Node.js 渲染宿主，对外暴露纯 HTTP API，内部编排 **AI 剧本生成管线**、**云端素材按需物化**、**Playwright 无头 WebGL2 渲染池**与**原生 Rust 导出/混音/二进制 WebSocket 桥接引擎**，最终输出符合官方 60Hz 演出语义的 MP4 视频与逐帧诊断报告。
 
 ## 总体数据流
 

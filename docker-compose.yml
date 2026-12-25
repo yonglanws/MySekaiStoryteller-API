@@ -1,5 +1,5 @@
 # =============================================================================
-# MySekaiStoryteller-API — Default Docker Compose
+# SekaiTheater (formerly MySekaiStoryteller-API) — Default Docker Compose
 # =============================================================================
 # Quick start:
 #   cp .env.example .env          # Edit MSS_LLM_API_KEY / MSS_LLM_BASE_URL / MSS_LLM_MODEL
