@@ -6,10 +6,21 @@
  * 参考音频、LoRA adapter、caption 都是 **服务端可见路径/文本**，不是浏览器上传的文件。
  */
 
+import {
+  type IrodoriVariant,
+  isIrodoriV5,
+  isIrodoriV5Mf,
+  isIrodoriV5Rf,
+  resolveV5StyleCaption,
+  sanitizeV5TaggedText
+} from './irodoriV5'
+
 export type IrodoriResponseFormat = 'wav' | 'mp3' | 'ogg'
 export type IrodoriTimbreLockMode = 'normal' | 'off'
 
 export interface IrodoriDefaults {
+  /** 推理模型变体：默认 v4；v5-mf 使用 4-step MeanFlow；v5-rf 使用带完整 CFG 的 RF 与内联英文标签 */
+  variant?: IrodoriVariant
   model: string
   responseFormat: IrodoriResponseFormat
   numSteps: number
@@ -30,6 +41,22 @@ export interface IrodoriDefaults {
   timbreLockMode?: IrodoriTimbreLockMode
   /** 特殊场景（ttsSpecialScene=true）时的 cfg_scale_caption 引导强度（默认 3.6） */
   specialSceneCfgScaleCaption?: number
+  /** v5-mf：启用清晰度 style_caption 拼接 */
+  clarityStyleEnabled?: boolean
+  /** v5-mf：清晰度 style_caption 兜底文本（缺省用内置默认） */
+  defaultStyleCaption?: string
+  /** v5-mf：候选采样数（>1 时发送 num_candidates） */
+  numCandidates?: number
+  /** v5-mf：续写参考音频（需与 originalText 同时非空才发送） */
+  continuationWav?: string
+  /** v5-mf：续写参考音频对应原文 */
+  originalText?: string
+  /** v5-rf：可选采样时间步调度模式 */
+  tScheduleMode?: string
+  /** v5-rf：可选 style CFG 覆盖 */
+  cfgScaleStyle?: number
+  /** v5-rf：可选 tag CFG 强度 */
+  cfgScaleTag?: number
 }
 
 export interface IrodoriVoiceConfig {
@@ -64,6 +91,24 @@ export interface IrodoriLineOverride {
   cfgScaleCaption?: number
   /** 可选：当前句情绪标签，用于在构造请求前剥离与悲伤/愤怒冲突的欢快表情 */
   emotion?: string
+  /** v5-mf 逐句覆盖：清晰度 style_caption 开关 */
+  clarityStyleEnabled?: boolean
+  /** v5-mf 逐句覆盖：默认清晰度 style_caption */
+  defaultStyleCaption?: string
+  /** v5-mf 逐句覆盖：候选采样数 */
+  numCandidates?: number
+  /** v5-mf 逐句覆盖：续写参考音频 */
+  continuationWav?: string
+  /** v5-mf 逐句覆盖：续写参考音频对应原文 */
+  originalText?: string
+  /** 逐句覆盖：时长缩放（仅 v5 分支读取） */
+  durationScale?: number
+  /** v5-rf 逐句覆盖：可选采样时间步调度模式 */
+  tScheduleMode?: string
+  /** v5-rf 逐句覆盖：可选 style CFG */
+  cfgScaleStyle?: number
+  /** v5-rf 逐句覆盖：可选 tag CFG */
+  cfgScaleTag?: number
 }
 
 export interface ResolveIrodoriVoiceOptions {
@@ -577,15 +622,34 @@ export function buildIrodoriSpeechRequest(
   lineOverride?: IrodoriLineOverride
 ): Record<string, unknown> {
   const isSpecialScene = Boolean(lineOverride?.ttsSpecialScene)
+  const isV5 = isIrodoriV5(defaults.variant)
+  const isV5Mf = isIrodoriV5Mf(defaults.variant)
+  const isV5Rf = isIrodoriV5Rf(defaults.variant)
   const overrideEmotion = lineOverride?.emotion
   const cleanedLineCaption = lineOverride?.ttsCaption?.trim()
     ? sanitizeIrodoriCaption(lineOverride.ttsCaption, overrideEmotion)
     : ''
   const rawCaption = cleanedLineCaption || voice.caption
-  const normalized = normalizeIrodoriSpeechText(input, rawCaption, overrideEmotion)
-  const finalInput = normalized.skip ? '' : normalized.text
-  const finalCaption =
-    normalized.caption ?? sanitizeIrodoriCaption(rawCaption ?? '', overrideEmotion)
+  let finalInput = ''
+  let finalCaption = ''
+  if (isV5) {
+    // v5 使用内联英文标签表达情绪，跳过 v4 的非语言 emoji 注入/欢快表情剥离，
+    // 保留台词中已有的显式 emoji，再做 v5 标签清洗与非语言裸标点护栏。
+    const v5Source = String(input ?? '').replace(UNSAFE_EMOJI_PATTERN, '')
+    const probe = v5Source
+      .replace(/\[[^\]]*\]/g, '')
+      .replace(/<\/?[A-Za-z][A-Za-z0-9_-]*>/g, '')
+      .trim()
+    finalInput =
+      !probe || BARE_NON_VERBAL_PATTERN.test(probe)
+        ? ''
+        : sanitizeV5TaggedText(v5Source, { emotion: overrideEmotion })
+    finalCaption = sanitizeIrodoriCaption(rawCaption ?? '', overrideEmotion)
+  } else {
+    const normalized = normalizeIrodoriSpeechText(input, rawCaption, overrideEmotion)
+    finalInput = normalized.skip ? '' : normalized.text
+    finalCaption = normalized.caption ?? sanitizeIrodoriCaption(rawCaption ?? '', overrideEmotion)
+  }
 
   const payload: Record<string, unknown> = {
     model: text(defaults.model) || 'irodori-tts',
@@ -679,6 +743,77 @@ export function buildIrodoriSpeechRequest(
     defaults.speakerKvMaxLayers > 0
   ) {
     irodori.speaker_kv_max_layers = defaults.speakerKvMaxLayers
+  }
+
+  if (isV5) {
+    delete irodori.lora_adapter
+    delete irodori.caption
+    const clarityStyleEnabled =
+      lineOverride?.clarityStyleEnabled ?? defaults.clarityStyleEnabled ?? false
+    const styleCaption = resolveV5StyleCaption(finalCaption, {
+      clarityEnabled: clarityStyleEnabled,
+      defaultStyleCaption: lineOverride?.defaultStyleCaption ?? defaults.defaultStyleCaption
+    })
+    if (styleCaption) irodori.style_caption = styleCaption
+    const lineDurationScale = lineOverride?.durationScale ?? defaults.durationScale
+    if (Number.isFinite(lineDurationScale)) irodori.duration_scale = lineDurationScale
+    const numCandidates = lineOverride?.numCandidates ?? defaults.numCandidates
+    if (typeof numCandidates === 'number' && Number.isFinite(numCandidates) && numCandidates > 1) {
+      irodori.num_candidates = numCandidates
+    }
+    const continuationWav = text(lineOverride?.continuationWav ?? defaults.continuationWav)
+    const originalText = text(lineOverride?.originalText ?? defaults.originalText)
+    if (continuationWav && originalText) {
+      irodori.continuation_wav = continuationWav
+      irodori.original_text = originalText
+    }
+  }
+
+  if (isV5Mf) {
+    delete irodori.cfg_scale_text
+    delete irodori.cfg_scale_caption
+    delete irodori.cfg_scale_speaker
+    delete irodori.speaker_kv_scale
+    delete irodori.speaker_kv_min_t
+    delete irodori.speaker_kv_max_layers
+    const requestedSteps = voice.numSteps ?? defaults.numSteps
+    irodori.num_steps =
+      Number.isFinite(requestedSteps) && requestedSteps > 0 ? Math.min(4, requestedSteps) : 4
+  }
+
+  if (isV5Rf) {
+    // RF 非 MeanFlow：保留完整 CFG 与 speaker_kv_*，num_steps 默认 24、上限 40（不压到 4）。
+    const defaultsExtra = defaults as unknown as Record<string, unknown>
+    const overrideExtra = (lineOverride ?? {}) as Record<string, unknown>
+    const requestedSteps = voice.numSteps ?? defaults.numSteps
+    irodori.num_steps =
+      Number.isFinite(requestedSteps) && requestedSteps > 0 ? Math.min(40, requestedSteps) : 24
+
+    const tScheduleMode = text(
+      lineOverride?.tScheduleMode ??
+        defaults.tScheduleMode ??
+        overrideExtra.t_schedule_mode ??
+        defaultsExtra.t_schedule_mode
+    )
+    if (tScheduleMode) irodori.t_schedule_mode = tScheduleMode
+
+    const cfgScaleStyle =
+      lineOverride?.cfgScaleStyle ??
+      defaults.cfgScaleStyle ??
+      overrideExtra.cfg_scale_style ??
+      defaultsExtra.cfg_scale_style
+    if (typeof cfgScaleStyle === 'number' && Number.isFinite(cfgScaleStyle)) {
+      irodori.cfg_scale_style = cfgScaleStyle
+    }
+
+    const cfgScaleTag =
+      lineOverride?.cfgScaleTag ??
+      defaults.cfgScaleTag ??
+      overrideExtra.cfg_scale_tag ??
+      defaultsExtra.cfg_scale_tag
+    if (typeof cfgScaleTag === 'number' && Number.isFinite(cfgScaleTag)) {
+      irodori.cfg_scale_tag = cfgScaleTag
+    }
   }
 
   if (Object.keys(irodori).length > 0) payload.irodori = irodori

@@ -8,6 +8,7 @@ import {
   sanitizeIrodoriCaption,
   stripJoyfulIrodoriEmojis
 } from '../../common/tts/irodori'
+import { isIrodoriV5 } from '../../common/tts/irodoriV5'
 
 /** 零宽字符（ZWSP / ZWNJ / Word Joiner / BOM；保留 \u200D ZWJ 以免破坏 😮‍💨 等 Irodori 组合 Emoji） */
 const ZERO_WIDTH_CHARS_RE = /[\u200B\u200C\u2060\uFEFF]/gu
@@ -593,8 +594,9 @@ function scoreSpecialClimax(emotion: string, profile: TalkSignalProfile): number
  */
 export function alignStoryTtsEmotionsAndCaptions(
   story: StoryData,
-  options: { emotionLabels?: string[] } = {}
+  options: { emotionLabels?: string[]; ttsVariant?: string } = {}
 ): AlignTtsEmotionsResult {
+  const isV5 = isIrodoriV5(options.ttsVariant)
   const allowedLabels = new Set(
     (options.emotionLabels ?? []).map((label) => label.trim()).filter(Boolean)
   )
@@ -774,33 +776,36 @@ export function alignStoryTtsEmotionsAndCaptions(
           .trim()
       }
 
-      const tokens = extractIrodoriEmojis(nextTts)
-      if (isSadOrCrying) {
-        const isDesperateCry =
-          p.isCryFacial && (p.isShouting || p.hasCryOrBreakupCue || p.data.ttsSpecialScene === true)
-        const chosen =
-          isDesperateCry || (p.isShouting && emo === '伤心')
-            ? '😭'
-            : p.isSighMotion &&
-                !p.isCryFacial &&
-                !p.hasPositiveSurfaceWords &&
-                !p.hasCryOrBreakupCue
-              ? '😮‍💨'
-              : '🥺'
-        nextTts = ensureSorrowEmojiFraming(nextTts, chosen, p, emo)
-      } else if (isAngryOrTense) {
-        const hasAngry = tokens.some((tok) => ANGRY_EMOJI_SET.has(tok))
-        if (!hasAngry && (p.isAngryFacial || p.isShouting)) {
-          nextTts = prependOrAnchorEmoji(nextTts, '😠')
+      if (!isV5) {
+        const tokens = extractIrodoriEmojis(nextTts)
+        if (isSadOrCrying) {
+          const isDesperateCry =
+            p.isCryFacial &&
+            (p.isShouting || p.hasCryOrBreakupCue || p.data.ttsSpecialScene === true)
+          const chosen =
+            isDesperateCry || (p.isShouting && emo === '伤心')
+              ? '😭'
+              : p.isSighMotion &&
+                  !p.isCryFacial &&
+                  !p.hasPositiveSurfaceWords &&
+                  !p.hasCryOrBreakupCue
+                ? '😮‍💨'
+                : '🥺'
+          nextTts = ensureSorrowEmojiFraming(nextTts, chosen, p, emo)
+        } else if (isAngryOrTense) {
+          const hasAngry = tokens.some((tok) => ANGRY_EMOJI_SET.has(tok))
+          if (!hasAngry && (p.isAngryFacial || p.isShouting)) {
+            nextTts = prependOrAnchorEmoji(nextTts, '😠')
+          }
+        } else if (isShocked) {
+          const hasShock = tokens.some((tok) => SHOCK_EMOJI_SET.has(tok))
+          if (!hasShock && (p.isShockFacial || /[？?][！!]|[！!][？?]/.test(p.content))) {
+            nextTts = prependOrAnchorEmoji(nextTts, '😲')
+          }
         }
-      } else if (isShocked) {
-        const hasShock = tokens.some((tok) => SHOCK_EMOJI_SET.has(tok))
-        if (!hasShock && (p.isShockFacial || /[？?][！!]|[！!][？?]/.test(p.content))) {
-          nextTts = prependOrAnchorEmoji(nextTts, '😲')
-        }
-      }
 
-      nextTts = enforceIrodoriEmojiBudget(nextTts, 2)
+        nextTts = enforceIrodoriEmojiBudget(nextTts, 2)
+      }
       if (nextTts !== p.ttsText) {
         p.data.ttsText = nextTts
         p.ttsText = nextTts

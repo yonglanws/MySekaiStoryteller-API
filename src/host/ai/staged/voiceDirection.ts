@@ -1,4 +1,5 @@
 import { sanitizeIrodoriCaption } from '../../../common/tts/irodori'
+import { isIrodoriV5, V5_MF_VOICE_DIRECTION_RULES } from '../../../common/tts/irodoriV5'
 import { isGenuineCalmResolution } from '../officialLinter'
 import { actingPersonaPrompt } from '../personas'
 import {
@@ -121,6 +122,7 @@ export function buildEmotionPrompt(
       '2. ttsCaption 必须严格只写表演与韵律（2~4 个简短日语短语），严禁出现任何年龄/性别/基础声线词（如「若い女性」「少女」「少年」「低い声」「高い声」「幼い声」「アニメ声」「ロリ」等），否则会与角色 LoRA/参考音频冲突。',
       '3. 严禁把真正的情绪爆发、哭腔、喊叫、脆弱道歉或震惊错标为「平静」；哭泣/悲伤对峙途中即便出现安抚（「没关系的」）、克制解释或绝望叹息（「可窗户纸一旦破了，我就再也没办法安心笑出来了」），也必须全段持续保持「伤心」，绝不中途掉回「平静」；只有到真正释怀和解或夕阳余韵收尾时，才允许自然过渡到舒缓的「平静」或「开心」。',
       '4. ttsSpecialScene 仅用于全片真正的高潮爆发/哭喊/哽咽/耳语/回忆转折（占比严格 <= 15%）。只输出一个 JSON 对象。',
+      ...(isIrodoriV5(options.ttsVariant) ? [V5_MF_VOICE_DIRECTION_RULES] : []),
       options.systemPrompt?.trim() ?? ''
     ]
       .filter(Boolean)

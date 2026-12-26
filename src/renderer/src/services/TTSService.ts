@@ -329,7 +329,15 @@ export class TTSService {
       }
     }
 
-    if (this.config.provider === 'irodori' && !isJapaneseSpeechText(text)) {
+    // 仅用于本地语种判定：剥离 v5 ASCII 方括号标签与作用域标签，不改写实际发送的 text。
+    const speechLangProbe =
+      this.config.provider === 'irodori'
+        ? text
+            .replace(/\[[^\]]*\]/g, '')
+            .replace(/<\/?[A-Za-z][A-Za-z0-9_-]*>/g, '')
+            .trim()
+        : text
+    if (this.config.provider === 'irodori' && !isJapaneseSpeechText(speechLangProbe)) {
       // 绝不把中文/非日文送去 Irodori：宁可这一句没有声音，也不能读出错误语言。
       const message = `IrodoriTTS requires Japanese text; refusing non-Japanese line: "${text.slice(0, 30)}"`
       this.logger.error(message)
@@ -520,6 +528,14 @@ export class TTSService {
 
     const cacheKey = [
       'irodori',
+      this.config.irodori.variant ?? 'v4',
+      lineOverride?.durationScale ?? this.config.irodori.durationScale ?? '',
+      lineOverride?.continuationWav ?? this.config.irodori.continuationWav ?? '',
+      lineOverride?.originalText ?? this.config.irodori.originalText ?? '',
+      lineOverride?.numCandidates ?? this.config.irodori.numCandidates ?? '',
+      (lineOverride?.clarityStyleEnabled ?? this.config.irodori.clarityStyleEnabled)
+        ? 'clarity1'
+        : 'clarity0',
       characterName,
       emotion,
       timbreLockMode,

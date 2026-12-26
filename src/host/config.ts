@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import yaml from 'js-yaml'
 import { z } from 'zod'
+import { resolveIrodoriVariantFromEnv } from '../common/tts/irodoriV5'
 
 /**
  * 宿主统一配置。
@@ -187,7 +188,16 @@ const IrodoriSchema = z.object({
   /** 特殊场景（ttsSpecialScene=true）时的 cfg_scale_caption 引导强度 */
   specialSceneCfgScaleCaption: z.number().positive().default(4.2),
   /** 内置 AI 提示词可用的情绪标签；角色 emotions 里的标签也会自动并入 */
-  emotionLabels: z.array(z.string()).default([])
+  emotionLabels: z.array(z.string()).default([]),
+  /** Irodori 变体：默认 undefined 表示 v4，不污染旧配置快照 */
+  variant: z.enum(['v4', 'v5-mf', 'v5-rf']).optional(),
+  clarityStyleEnabled: z.boolean().optional(),
+  defaultStyleCaption: z.string().optional(),
+  numCandidates: z.number().int().min(1).max(4).optional(),
+  /** v5-rf 可选采样时间步调度模式与额外 CFG 覆盖 */
+  tScheduleMode: z.string().optional(),
+  cfgScaleStyle: z.number().optional(),
+  cfgScaleTag: z.number().optional()
 })
 
 const TtsSchema = z.object({
@@ -855,6 +865,9 @@ function applyEnvOverrides(
     if (Number.isFinite(v) && v > 0) config.tts.timeoutMs = v
   }
   if (env.MSS_IRODORI_MODEL) config.tts.irodori.model = env.MSS_IRODORI_MODEL
+  if (env.MSS_IRODORI_VARIANT) {
+    config.tts.irodori.variant = resolveIrodoriVariantFromEnv(env)
+  }
   if (env.MSS_IRODORI_NUM_STEPS) {
     const v = parseInt(env.MSS_IRODORI_NUM_STEPS, 10)
     if (Number.isFinite(v) && v > 0) config.tts.irodori.numSteps = v
