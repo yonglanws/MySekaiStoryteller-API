@@ -14,6 +14,8 @@ import type { VideoSettings } from '../config'
 import { writeExportDiagnosticsAsync } from '../exportDiagnostics'
 import { checkEncodeSize, detectAvailableGpuEncoder } from '../../shared/ffmpeg'
 import { getRustExporterInfoSync } from '../export/rustExporter'
+import { getActiveBridgeTempPaths } from '../bridge/bridgeLifecycle'
+import { sweepStaleTempEntries } from './tempSweep'
 
 export interface ApiExportRequest {
   story: StoryData
@@ -183,17 +185,18 @@ const CLEANUP_EXTENSIONS = new Set(['.mp4', '.json', '.log', '.txt'])
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1'])
 const ORPHAN_FRAMES_VIDEO_RE = /^\.mss-frames-video-.*\.mp4$/
 
-/** 导出临时文件（帧目录 / 帧管道 / 混音 WAV）前缀，超过保留期后由宿主清扫 */
-const TEMP_SWEEP_PREFIXES = [
+/**
+ * S 自建导出临时文件（帧目录 / 帧管道 / 混音 WAV）专属 `mss-` 前缀，超过保留期后由宿主清扫。
+ * 不再清理通用 `playwright_` / `.org.chromium.` 前缀，避免误删其他浏览器实例仍在使用的临时目录。
+ */
+export const TEMP_SWEEP_PREFIXES = [
   'mss-fpipe-',
   'mss-hf-',
   'mss-export-',
   'mss-api-audio-',
   'mss-audio-',
   'mss-fast-',
-  'mss-segs-',
-  'playwright_',
-  '.org.chromium.'
+  'mss-segs-'
 ]
 const TEMP_FILE_MAX_AGE_MS = 6 * 60 * 60 * 1000
 
@@ -265,6 +268,7 @@ export class VideoApiServer {
   private readonly corsOrigins: string[]
   private readonly rateLimitMaxEntries: number
   private readonly tempFileMaxAgeMs: number
+  private readonly activeTempPathsProvider?: () => string[]
   /** 导出前预处理（Irodori 日语 ttsText 预检等）；失败直接拒绝任务。 */
   private readonly storyPreparer: ((story: StoryData) => Promise<void>) | null
   private cleanupInterval: ReturnType<typeof setInterval> | null = null
@@ -307,6 +311,8 @@ export class VideoApiServer {
       rateLimitMaxEntries?: number
       /** 临时文件清扫保留时长（默认 6 小时） */
       tempFileMaxAgeMs?: number
+      /** 额外活动临时路径提供者（默认合并 bridgeLifecycle 全局活动注册表） */
+      activeTempPathsProvider?: () => string[]
     }
   ) {
     this.logger = logger
@@ -342,6 +348,7 @@ export class VideoApiServer {
       options.rateLimitMaxEntries ?? RATE_LIMIT_MAX_ENTRIES_DEFAULT
     )
     this.tempFileMaxAgeMs = Math.max(0, options.tempFileMaxAgeMs ?? TEMP_FILE_MAX_AGE_MS)
+    this.activeTempPathsProvider = options.activeTempPathsProvider
     this.storyPreparer = options.prepareStory ?? null
     this.ensureOutputDir()
     this.app = express()
@@ -536,49 +543,38 @@ export class VideoApiServer {
   }
 
   /**
-   * 清扫 tmpdir 下与输出目录下泄漏的导出临时文件（帧目录、帧管道、中间 MP4、混音 WAV）。
+   * 清扫 tmpdir 下与输出目录下泄漏的 S 专属导出临时文件（`mss-*` 帧目录/帧管道/混音 WAV、`.mss-frames-video-*.mp4`）。
    * 正常路径由桥接层 finally 删除；取消/崩溃/重试遗留的靠这里兜底。
-   * 在途文件被持续追加，mtime 不会超过保留期，不会被误删。
+   * 安全约束：① 目录自身或第一层子项 mtime 在保留期内一律不删；② 命中 bridgeLifecycle 活动注册路径或
+   * 自定义 `activeTempPathsProvider` 路径的目录一律跳过；③ 通用 `playwright_` / `.org.chromium.` 不在清理范围。
    */
   private cleanupStaleTempFiles(): { filesCleaned: number } {
-    const now = Date.now()
-    let cleaned = 0
-    let cleanedBytes = 0
-
-    const sweepDir = (dir: string, matcher: (name: string) => boolean): void => {
-      let entries: string[]
+    const activePaths = new Set<string>(getActiveBridgeTempPaths())
+    if (this.activeTempPathsProvider) {
       try {
-        entries = fs.readdirSync(dir)
-      } catch {
-        return
-      }
-      for (const name of entries) {
-        if (!matcher(name)) continue
-        const fullPath = path.join(dir, name)
-        try {
-          const stats = fs.statSync(fullPath)
-          if (!stats.isFile() && !stats.isDirectory()) continue
-          if (now - stats.mtimeMs < this.tempFileMaxAgeMs) continue
-          if (stats.isDirectory()) {
-            fs.rmSync(fullPath, { recursive: true, force: true })
-          } else {
-            fs.unlinkSync(fullPath)
-          }
-          cleaned++
-          cleanedBytes += stats.size
-        } catch {
-          /* 并发删除或权限问题：忽略单项失败 */
+        for (const p of this.activeTempPathsProvider()) {
+          if (p) activePaths.add(p)
         }
+      } catch {
+        // provider 异常时仍保留 bridgeLifecycle 全局注册表保护
       }
     }
-
-    sweepDir(
-      tmpdir(),
-      (name) =>
-        TEMP_SWEEP_PREFIXES.some((prefix) => name.startsWith(prefix)) ||
-        ORPHAN_FRAMES_VIDEO_RE.test(name)
-    )
-    sweepDir(this.outputDir, (name) => ORPHAN_FRAMES_VIDEO_RE.test(name))
+    const maxAgeMs = this.tempFileMaxAgeMs
+    const tmpResult = sweepStaleTempEntries({
+      tmpDir: tmpdir(),
+      maxAgeMs,
+      prefixes: TEMP_SWEEP_PREFIXES,
+      filePatterns: [ORPHAN_FRAMES_VIDEO_RE],
+      activePaths
+    })
+    const outResult = sweepStaleTempEntries({
+      tmpDir: this.outputDir,
+      maxAgeMs,
+      filePatterns: [ORPHAN_FRAMES_VIDEO_RE],
+      activePaths
+    })
+    const cleaned = tmpResult.filesCleaned + outResult.filesCleaned
+    const cleanedBytes = tmpResult.cleanedBytes + outResult.cleanedBytes
 
     if (cleaned > 0) {
       this.logger.info(
@@ -1754,7 +1750,30 @@ export class VideoApiServer {
     this.taskRecords.clear()
 
     if (this.server) {
-      this.server.close()
+      const srv = this.server
+      srv.close()
+      // 时序安全：main.ts 的 shutdown() 在调用 apiServer.stop() 之前已完成
+      // beginDraining() -> 503 拒新 -> 在途导出排空轮询 -> pool.stop()（含 wsHub.closeAll()）。
+      // 先立即关空闲 keep-alive；再用两层 setImmediate（不占用 FakeTimers 的 setTimeout 计数）跨过
+      // pending.reject 微任务与一轮 poll I/O，确保 HTTP 500 响应送达客户端后再 closeAllConnections()。
+      if (typeof srv.closeIdleConnections === 'function') {
+        try {
+          srv.closeIdleConnections()
+        } catch {
+          // ignore closeIdleConnections failure
+        }
+      }
+      setImmediate(() => {
+        setImmediate(() => {
+          try {
+            if (typeof srv.closeAllConnections === 'function') {
+              srv.closeAllConnections()
+            }
+          } catch {
+            // ignore closeAllConnections failure on already-closed server
+          }
+        })
+      })
       this.server = null
       this.logger.info('[API] Video Export API server stopped')
     }

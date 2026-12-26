@@ -18,6 +18,7 @@ export interface BridgeController {
   cleanupWorker(workerId: string): Promise<void>
   disposeAll(): Promise<void>
   activePipeSessionCount(): number
+  getActiveTempPaths(): string[]
 }
 
 export interface PipeStreamEntry {
@@ -54,6 +55,16 @@ const TEMP_TOMBSTONE_MAX_ENTRIES = 500
 const MAX_PIPE_FRAME_COUNT_ENTRIES = 8
 
 const activeBridgeControllers = new Set<BridgeController>()
+
+/** 汇总当前所有存活 bridge controller 注册的活动临时路径（供宿主临时目录清扫跳过活跃路径）。 */
+export function getActiveBridgeTempPaths(): string[] {
+  const out = new Set<string>()
+  for (const ctrl of activeBridgeControllers) {
+    for (const p of ctrl.getActiveTempPaths()) out.add(p)
+  }
+  return Array.from(out)
+}
+
 let processBeforeExitHooked = false
 
 function ensureBeforeExitCleanup(): void {
@@ -95,6 +106,8 @@ export interface BridgeLifecycle {
   isUnderTombstonedPath(targetPath: string): boolean
   registerTempPath(targetPath: string, workerId: string | null, taskId: string | null): void
   unregisterTempPath(targetPath: string): void
+  getActiveTempPaths(): string[]
+  isTempPathActive(targetPath: string): boolean
   cleanupTempPath(targetPath: string, tombstone: boolean): Promise<void>
   closeCachedFileHandle(filePath: string): Promise<void>
   closeCachedFileHandlesUnder(targetPath: string): Promise<void>
@@ -215,6 +228,31 @@ export function createBridgeLifecycle(opts: {
       }
       set.add(resolved)
     }
+  }
+
+  function getActiveTempPaths(): string[] {
+    const out = new Set<string>()
+    for (const set of taskTempPaths.values()) {
+      for (const p of set) out.add(p)
+    }
+    for (const set of workerTempPaths.values()) {
+      for (const p of set) out.add(p)
+    }
+    return Array.from(out)
+  }
+
+  function isTempPathActive(targetPath: string): boolean {
+    if (!targetPath) return false
+    const candidate = path.resolve(targetPath)
+    const normCandidate = normalizePathForCompare(candidate)
+    for (const active of getActiveTempPaths()) {
+      const normActive = normalizePathForCompare(active)
+      if (normCandidate === normActive) return true
+      if (isStrictlyWithinRoot(candidate, active) || isStrictlyWithinRoot(active, candidate)) {
+        return true
+      }
+    }
+    return false
   }
 
   function unregisterTempPath(targetPath: string): void {
@@ -540,7 +578,8 @@ export function createBridgeLifecycle(opts: {
     },
     activePipeSessionCount(): number {
       return framesPipeSessions.size
-    }
+    },
+    getActiveTempPaths
   }
 
   activeBridgeControllers.add(controller)
@@ -555,6 +594,8 @@ export function createBridgeLifecycle(opts: {
     isUnderTombstonedPath,
     registerTempPath,
     unregisterTempPath,
+    getActiveTempPaths,
+    isTempPathActive,
     cleanupTempPath,
     closeCachedFileHandle,
     closeCachedFileHandlesUnder,

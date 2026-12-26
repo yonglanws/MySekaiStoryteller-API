@@ -505,7 +505,12 @@ test('Startup temp sweep cleans stale mss-fpipe-*, mss-hf-*, and .mss-frames-vid
   await writeFile(staleOutMp4, 'out-mp4')
 
   const ancient = new Date(Date.now() - 8 * 60 * 60 * 1000)
+  // P1-15 content-mtime rule: directories with fresh child mtimes are treated as actively written,
+  // so stale leak fixtures must age child entries as well as the directory itself.
+  await utimes(path.join(staleFpipe, 'video.mp4'), ancient, ancient)
   await utimes(staleFpipe, ancient, ancient)
+  await utimes(path.join(staleHf, 'frames', 'frame-000001.jpg'), ancient, ancient)
+  await utimes(path.join(staleHf, 'frames'), ancient, ancient)
   await utimes(staleHf, ancient, ancient)
   await utimes(staleTmpMp4, ancient, ancient)
   await utimes(staleOutMp4, ancient, ancient)
