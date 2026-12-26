@@ -1124,6 +1124,53 @@ mod tests {
     }
 
     #[test]
+    fn golden_vectors_soft_limiter_match_spec() {
+        let raw = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../../test-vectors/audio-soft-limiter.json"
+        ));
+        let doc: serde_json::Value = serde_json::from_str(raw).unwrap();
+        let tolerance = doc["tolerance"].as_f64().unwrap();
+        let ceiling = doc["ceiling"].as_f64().unwrap();
+        let max_i16 = (ceiling * 32768.0).floor() as i32;
+
+        let mut max_err = 0.0_f64;
+        for case in doc["cases"].as_array().unwrap() {
+            let input = &case["input"];
+            let x = match input {
+                serde_json::Value::Number(n) => n.as_f64().unwrap() as f32,
+                serde_json::Value::String(s) => match s.as_str() {
+                    "NaN" => f32::NAN,
+                    "Infinity" => f32::INFINITY,
+                    "-Infinity" => f32::NEG_INFINITY,
+                    other => panic!("unknown input sentinel: {other}"),
+                },
+                _ => panic!("unexpected input value: {input}"),
+            };
+            let expected = case["expected"].as_f64().unwrap();
+            let y = soft_limit_sample(x);
+            let q = float_to_i16_sample(x);
+            assert!(i32::from(q).abs() <= max_i16, "i16 output {q} exceeded ceiling {max_i16}");
+            assert!(
+                f64::from(y).abs() <= ceiling + tolerance,
+                "float output {y} exceeded ceiling {ceiling}"
+            );
+            if !x.is_finite() {
+                assert_eq!(y, 0.0, "non-finite input must map to exact 0");
+                assert_eq!(q, 0, "non-finite input i16 must map to exact 0");
+            } else {
+                let err = (f64::from(y) - expected).abs();
+                max_err = max_err.max(err);
+                assert!(
+                    err <= tolerance,
+                    "soft_limit_sample({x}) = {y}, expected {expected}, err {err} > {tolerance}"
+                );
+            }
+        }
+        eprintln!("[P2-8] mss-audio soft_limit_sample golden max_abs_err = {max_err:.12e}");
+    }
+
+    #[test]
     fn wav_output_never_exceeds_minus1_dbfs_ceiling() {
         let tmp = std::env::temp_dir().join(format!("mss-limiter-test-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&tmp);

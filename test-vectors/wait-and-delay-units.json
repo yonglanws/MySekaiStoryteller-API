@@ -1,0 +1,49 @@
+{
+  "schema": "theater-golden/v1/wait-and-delay-units",
+  "description": "Cross-repo timing unit safety invariants at AI/raw normalization boundaries. Each repo asserts its own declared unit contract (S: snippet.delay seconds, Wait.data.duration ms, raw API caps; B: *Sec fields in seconds with storySchema bounds; N: all-seconds snippet delays/durations) plus universal non-negativity, finiteness, upper bound, and continuity (no thousand-fold step cliff) properties.",
+  "rawProbeInputs": [
+    -100,
+    -1,
+    -0.001,
+    0,
+    0.001,
+    0.5,
+    1,
+    2.5,
+    5,
+    6,
+    10,
+    15,
+    19.99,
+    20,
+    30,
+    500,
+    1000,
+    86400,
+    1000000000
+  ],
+  "aiContinuityScan": {
+    "targetDescription": "S host AI waitDelayToMs (and analogous raw delay-to-ms heuristic) scanned in ms-equivalent output",
+    "from": 15,
+    "to": 30,
+    "step": 0.5,
+    "maxAdjacentDeltaMs": 2000
+  },
+  "sContracts": {
+    "snippetDelayUnit": "seconds",
+    "snippetDelayMaxSeconds": 15,
+    "waitDataDurationUnit": "ms",
+    "aiWaitMaxDurationMs": 8000,
+    "rawWaitMaxDurationMs": 30000
+  },
+  "bContracts": {
+    "durationUnit": "seconds",
+    "nonNegativeRequired": true,
+    "maxVideoSeconds": 900,
+    "recommendedWaitBeatMaxSec": 30
+  },
+  "nContracts": {
+    "durationUnit": "seconds",
+    "nonNegativeRequired": true
+  }
+}

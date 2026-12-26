@@ -25,3 +25,5 @@ personas
 native/mss-export-rs/target
 doc/optimization-audit-2026-12-18.md
 doc/cross-repo-parity-2026-12-26.md
+# Cross-repo golden vectors must stay byte-identical across S/N/B (P2-8)
+test-vectors/

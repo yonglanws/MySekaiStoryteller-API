@@ -1,0 +1,69 @@
+{
+  "schema": "theater-golden/v1/audio-soft-limiter",
+  "description": "-1 dBFS tanh soft-knee peak limiter. JSON string sentinels \"NaN\"/\"Infinity\"/\"-Infinity\" decode to IEEE non-finite numbers. Expected y computed from spec formula (not copied from any repo source).",
+  "knee": 0.75,
+  "ceiling": 0.8912509,
+  "tolerance": 0.00001,
+  "cases": [
+    {
+      "input": -2,
+      "expected": -0.8912508941864395
+    },
+    {
+      "input": -1.5,
+      "expected": -0.8912439965975334
+    },
+    {
+      "input": -0.8912509,
+      "expected": -0.8575758599634922
+    },
+    {
+      "input": -0.75,
+      "expected": -0.75
+    },
+    {
+      "input": -0.5,
+      "expected": -0.5
+    },
+    {
+      "input": 0,
+      "expected": 0
+    },
+    {
+      "input": 0.5,
+      "expected": 0.5
+    },
+    {
+      "input": 0.75,
+      "expected": 0.75
+    },
+    {
+      "input": 0.8912509,
+      "expected": 0.8575758599634922
+    },
+    {
+      "input": 1,
+      "expected": 0.8832841356410037
+    },
+    {
+      "input": 1.5,
+      "expected": 0.8912439965975334
+    },
+    {
+      "input": 2,
+      "expected": 0.8912508941864395
+    },
+    {
+      "input": "NaN",
+      "expected": 0
+    },
+    {
+      "input": "Infinity",
+      "expected": 0
+    },
+    {
+      "input": "-Infinity",
+      "expected": 0
+    }
+  ]
+}

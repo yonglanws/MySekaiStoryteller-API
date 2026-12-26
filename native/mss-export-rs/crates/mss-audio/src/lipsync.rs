@@ -218,4 +218,98 @@ mod tests {
         assert_eq!(*env.values.last().unwrap(), 0.0);
         assert!(env.values[15] >= 0.2);
     }
+
+    #[test]
+    fn golden_vectors_lipsync_60hz_match_spec() {
+        let raw = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../../test-vectors/lipsync-60hz.json"
+        ));
+        let doc: serde_json::Value = serde_json::from_str(raw).unwrap();
+        let signal = &doc["signal"];
+        let sr = signal["sampleRate"].as_u64().unwrap() as u32;
+        let total = signal["totalSamples"].as_u64().unwrap() as usize;
+        assert_eq!(signal["fps"].as_u64().unwrap(), 60);
+
+        let mut pcm = vec![0.0_f32; total];
+        for seg in signal["segments"].as_array().unwrap() {
+            let start = seg["startSample"].as_u64().unwrap() as usize;
+            let end = seg["endSampleExclusive"].as_u64().unwrap() as usize;
+            match seg["type"].as_str().unwrap() {
+                "silence" => {}
+                "sine" => {
+                    let freq = seg["frequencyHz"].as_f64().unwrap();
+                    let amp = seg["amplitude"].as_f64().unwrap();
+                    let origin = seg["phaseOriginSample"].as_u64().unwrap() as f64;
+                    for i in start..end {
+                        let phase = 2.0 * std::f64::consts::PI * freq * (i as f64 - origin) / f64::from(sr);
+                        pcm[i] = (amp * phase.sin()) as f32;
+                    }
+                }
+                other => panic!("unknown signal segment type: {other}"),
+            }
+        }
+
+        let env = build_lip_sync_envelope(&[&pcm[..]], sr, Some(1.0));
+        let values: Vec<f64> = env.values.iter().map(|v| f64::from(*v)).collect();
+        let b = &doc["timingBounds"];
+
+        let zero_from = b["mustBeZeroStepRange"][0].as_u64().unwrap() as usize;
+        let zero_to = b["mustBeZeroStepRange"][1].as_u64().unwrap() as usize;
+        assert!(zero_to <= values.len(), "values too short for mustBeZeroStepRange: {}", values.len());
+        for (i, v) in values.iter().enumerate().take(zero_to).skip(zero_from) {
+            assert_eq!(*v, 0.0, "expected exact 0 at step {i}, got {v}");
+        }
+
+        let first_nz = values.iter().position(|v| *v > 0.0).map(|i| i as i64).unwrap_or(-1);
+        let fnz_lo = b["firstNonZeroStepRange"][0].as_i64().unwrap();
+        let fnz_hi = b["firstNonZeroStepRange"][1].as_i64().unwrap();
+        assert!(
+            first_nz >= fnz_lo && first_nz <= fnz_hi,
+            "firstNonZero {first_nz} outside [{fnz_lo}, {fnz_hi}]"
+        );
+
+        let mean_lo = b["activeMeanStepRange"][0].as_u64().unwrap() as usize;
+        let mean_hi = b["activeMeanStepRange"][1].as_u64().unwrap() as usize;
+        assert!(mean_lo < mean_hi && mean_hi <= values.len());
+        let active_mean = values[mean_lo..mean_hi].iter().sum::<f64>() / (mean_hi - mean_lo) as f64;
+        let am_lo = b["activeMeanRange"][0].as_f64().unwrap();
+        let am_hi = b["activeMeanRange"][1].as_f64().unwrap();
+        assert!(active_mean >= am_lo && active_mean <= am_hi, "activeMean {active_mean} outside [{am_lo}, {am_hi}]");
+
+        let qt_from = b["quietTailStepRange"][0].as_u64().unwrap() as usize;
+        let qt_to = b["quietTailStepRange"][1].as_u64().unwrap() as usize;
+        let qt_max = b["quietTailMaxValue"].as_f64().unwrap();
+        for (i, v) in values.iter().enumerate().skip(qt_from).take(qt_to - qt_from + 1) {
+            assert!(*v <= qt_max, "quietTail[{i}] = {v} > {qt_max}");
+        }
+
+        if env.release_step >= 0 {
+            let rs = env.release_step as usize;
+            let rel_max = b["releaseStepIfPresentMaxValue"].as_f64().unwrap();
+            assert!(rs < values.len() && values[rs] <= rel_max, "release step {rs} value {} > {rel_max}", values[rs]);
+        }
+
+        let sp = &doc["snReferenceSpotChecks"];
+        assert_eq!(sp["targetValueScale"].as_f64().unwrap(), 1.0);
+        let tol = sp["tolerance"].as_f64().unwrap();
+        let mut max_err = 0.0_f64;
+        for pt in sp["points"].as_array().unwrap() {
+            let step = pt["step"].as_u64().unwrap() as usize;
+            let expected = pt["expected"].as_f64().unwrap();
+            assert!(step < values.len(), "spot step {step} >= len {}", values.len());
+            let err = (values[step] - expected).abs();
+            max_err = max_err.max(err);
+            assert!(
+                err <= tol,
+                "lipsync spot step {step}: actual {}, expected {expected}, err {err} > {tol}",
+                values[step]
+            );
+        }
+        eprintln!(
+            "[P2-8] mss-audio lipsync 60Hz golden spot max_abs_err = {max_err:.12e} (steps={}, release_step={})",
+            values.len(),
+            env.release_step
+        );
+    }
 }

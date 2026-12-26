@@ -1,0 +1,92 @@
+{
+  "schema": "theater-golden/v1/bridge-header-16b",
+  "description": "16-byte little-endian bridge frame header. offsetOrCountDecimal is an unsigned decimal integer string (64-bit safe, includes u64::MAX append sentinel and values > 2^53? note all here <=2^63, parse via BigInt). Bytes 6..8 reserved are 0 on encode.",
+  "headerBytes": 16,
+  "kinds": {
+    "writeFileAt": 1,
+    "pipeFrame": 2,
+    "repeatFrame": 3,
+    "pipeFrameChunk": 4
+  },
+  "flags": {
+    "writeFileAt": 0,
+    "chunkFirst": 1,
+    "pipeDedup": 2,
+    "chunkLast": 2
+  },
+  "appendOffsetDecimal": "18446744073709551615",
+  "cases": [
+    {
+      "name": "write-file-at-zero-offset",
+      "streamId": 1,
+      "kind": 1,
+      "flags": 0,
+      "reserved": 0,
+      "offsetOrCountDecimal": "0",
+      "hex": "01000000010000000000000000000000"
+    },
+    {
+      "name": "write-file-at-append-sentinel",
+      "streamId": 7,
+      "kind": 1,
+      "flags": 0,
+      "reserved": 0,
+      "offsetOrCountDecimal": "18446744073709551615",
+      "hex": "0700000001000000ffffffffffffffff"
+    },
+    {
+      "name": "pipe-frame-default",
+      "streamId": 42,
+      "kind": 2,
+      "flags": 0,
+      "reserved": 0,
+      "offsetOrCountDecimal": "1",
+      "hex": "2a000000020000000100000000000000"
+    },
+    {
+      "name": "pipe-frame-dedup-flag",
+      "streamId": 3,
+      "kind": 2,
+      "flags": 2,
+      "reserved": 0,
+      "offsetOrCountDecimal": "5",
+      "hex": "03000000020200000500000000000000"
+    },
+    {
+      "name": "repeat-frame-count",
+      "streamId": 99,
+      "kind": 3,
+      "flags": 0,
+      "reserved": 0,
+      "offsetOrCountDecimal": "37",
+      "hex": "63000000030000002500000000000000"
+    },
+    {
+      "name": "chunk-first",
+      "streamId": 12,
+      "kind": 4,
+      "flags": 1,
+      "reserved": 0,
+      "offsetOrCountDecimal": "0",
+      "hex": "0c000000040100000000000000000000"
+    },
+    {
+      "name": "chunk-last-large-seq",
+      "streamId": 12,
+      "kind": 4,
+      "flags": 2,
+      "reserved": 0,
+      "offsetOrCountDecimal": "1234567890123",
+      "hex": "0c00000004020000cb04fb711f010000"
+    },
+    {
+      "name": "max-u32-stream-and-64bit-count",
+      "streamId": 4294967295,
+      "kind": 2,
+      "flags": 0,
+      "reserved": 0,
+      "offsetOrCountDecimal": "72623859724405768",
+      "hex": "ffffffff02000000084c170104030201"
+    }
+  ]
+}

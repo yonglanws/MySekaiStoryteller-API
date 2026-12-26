@@ -1,0 +1,318 @@
+{
+  "schema": "theater-golden/v1/duck-envelope",
+  "description": "BGM duck envelope spans. endSample null = open-ended to buffer end. Case tolerance 5e-4 covers both release x=i/N and x=(i+1)/N conventions (difference <=2.2e-5 at sr=48000); rangeAssertions apply with tolerance too. Maps kind voice -> level 0.65 curve 1-(1-x)^1.5, kind se -> level 0.80 curve linear; repos whose internal API applies voice curve to BGM only should map spans of kind voice onto their voice duck function and kind se spans onto their SE-equivalent duck function (for mixed cases assert min semantics).",
+  "sampleRate": 48000,
+  "totalSamples": 48000,
+  "tolerance": 0.0005,
+  "cases": [
+    {
+      "name": "normal-voice",
+      "spans": [
+        {
+          "startSample": 12000,
+          "endSample": 18000,
+          "kind": "voice"
+        }
+      ],
+      "samplePoints": [
+        {
+          "index": 0,
+          "expected": 1
+        },
+        {
+          "index": 11999,
+          "expected": 1
+        },
+        {
+          "index": 12000,
+          "expected": 0.65
+        },
+        {
+          "index": 15000,
+          "expected": 0.65
+        },
+        {
+          "index": 17999,
+          "expected": 0.65
+        },
+        {
+          "index": 18000,
+          "expected": 0.65
+        },
+        {
+          "index": 24000,
+          "expected": 0.772668331506585
+        },
+        {
+          "index": 29999,
+          "expected": 0.876240845009271
+        },
+        {
+          "index": 30000,
+          "expected": 0.876256313292354
+        },
+        {
+          "index": 47999,
+          "expected": 1
+        }
+      ],
+      "minExpected": 0.65,
+      "maxExpected": 1,
+      "rangeAssertions": [
+        {
+          "from": 0,
+          "to": 12000,
+          "min": 1,
+          "max": 1
+        },
+        {
+          "from": 12000,
+          "to": 18000,
+          "min": 0.65,
+          "max": 0.65
+        },
+        {
+          "from": 42000,
+          "to": 48000,
+          "min": 1,
+          "max": 1
+        }
+      ]
+    },
+    {
+      "name": "overlapping-voice-and-se",
+      "spans": [
+        {
+          "startSample": 6000,
+          "endSample": 15000,
+          "kind": "voice"
+        },
+        {
+          "startSample": 9000,
+          "endSample": 21000,
+          "kind": "se"
+        }
+      ],
+      "samplePoints": [
+        {
+          "index": 5999,
+          "expected": 1
+        },
+        {
+          "index": 6000,
+          "expected": 0.65
+        },
+        {
+          "index": 9500,
+          "expected": 0.65
+        },
+        {
+          "index": 14999,
+          "expected": 0.65
+        },
+        {
+          "index": 15000,
+          "expected": 0.65
+        },
+        {
+          "index": 21000,
+          "expected": 0.772668331506585
+        },
+        {
+          "index": 25000,
+          "expected": 0.833333333333333
+        },
+        {
+          "index": 30000,
+          "expected": 0.875
+        },
+        {
+          "index": 45000,
+          "expected": 1
+        }
+      ],
+      "minExpected": 0.65,
+      "maxExpected": 1,
+      "rangeAssertions": [
+        {
+          "from": 9000,
+          "to": 15000,
+          "min": 0.65,
+          "max": 0.65
+        }
+      ]
+    },
+    {
+      "name": "start-greater-than-end",
+      "spans": [
+        {
+          "startSample": 30000,
+          "endSample": 10000,
+          "kind": "voice"
+        }
+      ],
+      "samplePoints": [
+        {
+          "index": 0,
+          "expected": 1
+        },
+        {
+          "index": 29999,
+          "expected": 1
+        },
+        {
+          "index": 30000,
+          "expected": 0.65
+        },
+        {
+          "index": 36000,
+          "expected": 0.772668331506585
+        },
+        {
+          "index": 47999,
+          "expected": 0.956239062044284
+        }
+      ],
+      "minExpected": 0.65,
+      "maxExpected": 1,
+      "rangeAssertions": [
+        {
+          "from": 0,
+          "to": 30000,
+          "min": 1,
+          "max": 1
+        }
+      ]
+    },
+    {
+      "name": "end-beyond-total",
+      "spans": [
+        {
+          "startSample": 40000,
+          "endSample": 999999,
+          "kind": "voice"
+        }
+      ],
+      "samplePoints": [
+        {
+          "index": 0,
+          "expected": 1
+        },
+        {
+          "index": 39999,
+          "expected": 1
+        },
+        {
+          "index": 40000,
+          "expected": 0.65
+        },
+        {
+          "index": 45000,
+          "expected": 0.65
+        },
+        {
+          "index": 47999,
+          "expected": 0.65
+        }
+      ],
+      "minExpected": 0.65,
+      "maxExpected": 1,
+      "rangeAssertions": [
+        {
+          "from": 0,
+          "to": 40000,
+          "min": 1,
+          "max": 1
+        },
+        {
+          "from": 40000,
+          "to": 48000,
+          "min": 0.65,
+          "max": 0.65
+        }
+      ]
+    },
+    {
+      "name": "both-beyond-total",
+      "spans": [
+        {
+          "startSample": 999000,
+          "endSample": 1000000,
+          "kind": "voice"
+        }
+      ],
+      "samplePoints": [
+        {
+          "index": 0,
+          "expected": 1
+        },
+        {
+          "index": 24000,
+          "expected": 1
+        },
+        {
+          "index": 47999,
+          "expected": 1
+        }
+      ],
+      "minExpected": 1,
+      "maxExpected": 1,
+      "rangeAssertions": [
+        {
+          "from": 0,
+          "to": 48000,
+          "min": 1,
+          "max": 1
+        }
+      ]
+    },
+    {
+      "name": "open-ended-voice",
+      "spans": [
+        {
+          "startSample": 12000,
+          "endSample": null,
+          "kind": "voice"
+        }
+      ],
+      "samplePoints": [
+        {
+          "index": 0,
+          "expected": 1
+        },
+        {
+          "index": 11999,
+          "expected": 1
+        },
+        {
+          "index": 12000,
+          "expected": 0.65
+        },
+        {
+          "index": 30000,
+          "expected": 0.65
+        },
+        {
+          "index": 47999,
+          "expected": 0.65
+        }
+      ],
+      "minExpected": 0.65,
+      "maxExpected": 1,
+      "rangeAssertions": [
+        {
+          "from": 0,
+          "to": 12000,
+          "min": 1,
+          "max": 1
+        },
+        {
+          "from": 12000,
+          "to": 48000,
+          "min": 0.65,
+          "max": 0.65
+        }
+      ]
+    }
+  ]
+}

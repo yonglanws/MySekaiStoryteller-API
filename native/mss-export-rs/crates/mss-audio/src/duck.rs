@@ -263,4 +263,80 @@ mod tests {
         assert_eq!(resolve_loop_sample_index(150, 200, Some(50), Some(150)), 50);
         assert_eq!(resolve_loop_sample_index(265, 200, Some(50), Some(150)), 65);
     }
+
+    #[test]
+    fn golden_vectors_duck_envelope_match_spec() {
+        let raw = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../../test-vectors/duck-envelope.json"
+        ));
+        let doc: serde_json::Value = serde_json::from_str(raw).unwrap();
+        let sample_rate = doc["sampleRate"].as_u64().unwrap() as u32;
+        let total_samples = doc["totalSamples"].as_u64().unwrap() as usize;
+        let tol = doc["tolerance"].as_f64().unwrap();
+
+        let mut max_err = 0.0_f64;
+        for case in doc["cases"].as_array().unwrap() {
+            let name = case["name"].as_str().unwrap();
+            let spans: Vec<DuckSpan> = case["spans"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|s| DuckSpan {
+                    start_sample: s["startSample"].as_u64().unwrap() as usize,
+                    end_sample: s["endSample"].as_u64().map(|v| v as usize),
+                    kind: if s["kind"].as_str().unwrap() == "se" {
+                        DuckKind::Se
+                    } else {
+                        DuckKind::Voice
+                    },
+                })
+                .collect();
+            let g = compute_bgm_duck_gain_buffer(total_samples, sample_rate, &spans);
+            assert_eq!(g.len(), total_samples, "{name}: buffer length");
+
+            for pt in case["samplePoints"].as_array().unwrap() {
+                let index = pt["index"].as_u64().unwrap() as usize;
+                let expected = pt["expected"].as_f64().unwrap();
+                assert!(index < g.len(), "{name}: sample point {index} out of bounds");
+                let actual = f64::from(g[index]);
+                let err = (actual - expected).abs();
+                max_err = max_err.max(err);
+                assert!(
+                    err <= tol,
+                    "{name}: sample[{index}] = {actual}, expected {expected}, err {err} > {tol}"
+                );
+            }
+
+            let actual_min = g.iter().map(|v| f64::from(*v)).fold(f64::INFINITY, f64::min);
+            let actual_max = g.iter().map(|v| f64::from(*v)).fold(f64::NEG_INFINITY, f64::max);
+            let min_exp = case["minExpected"].as_f64().unwrap();
+            let max_exp = case["maxExpected"].as_f64().unwrap();
+            max_err = max_err.max((actual_min - min_exp).abs()).max((actual_max - max_exp).abs());
+            assert!(
+                (actual_min - min_exp).abs() <= tol,
+                "{name}: min {actual_min} != {min_exp} (tol {tol})"
+            );
+            assert!(
+                (actual_max - max_exp).abs() <= tol,
+                "{name}: max {actual_max} != {max_exp} (tol {tol})"
+            );
+
+            for ra in case["rangeAssertions"].as_array().unwrap() {
+                let from = ra["from"].as_u64().unwrap() as usize;
+                let to = ra["to"].as_u64().unwrap() as usize;
+                let lo = ra["min"].as_f64().unwrap() - tol;
+                let hi = ra["max"].as_f64().unwrap() + tol;
+                assert!(from <= to && to <= g.len(), "{name}: invalid range [{from}, {to})");
+                for (idx, v) in g.iter().enumerate().take(to).skip(from) {
+                    let val = f64::from(*v);
+                    assert!(
+                        val >= lo && val <= hi,
+                        "{name}: range [{from}, {to}) index {idx} value {val} outside [{lo}, {hi}]"
+                    );
+                }
+            }
+        }
+        eprintln!("[P2-8] mss-audio duck envelope golden max_abs_err = {max_err:.12e}");
+    }
 }

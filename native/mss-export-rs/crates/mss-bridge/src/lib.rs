@@ -551,6 +551,19 @@ pub fn start_bridge_server(opts: &BridgeStartOptions) -> Result<BridgeServer, St
     })
 }
 
+/// Parses the 16-byte little-endian bridge header `(stream_id, kind, flags, offset_or_count)`.
+/// Returns `None` when fewer than 16 bytes are available.
+fn parse_bridge_header(bin: &[u8]) -> Option<(u32, u8, u8, u64)> {
+    if bin.len() < 16 {
+        return None;
+    }
+    let stream_id = u32::from_le_bytes(bin[0..4].try_into().ok()?);
+    let kind = bin[4];
+    let flags = bin[5];
+    let offset_or_count = u64::from_le_bytes(bin[8..16].try_into().ok()?);
+    Some((stream_id, kind, flags, offset_or_count))
+}
+
 fn handle_connection(
     stream: TcpStream,
     allowed_roots: Arc<Vec<PathBuf>>,
@@ -837,13 +850,9 @@ fn handle_connection(
                 }
             }
             Message::Binary(bin) => {
-                if bin.len() < 16 {
+                let Some((stream_id, kind, flags, offset_or_count)) = parse_bridge_header(&bin) else {
                     continue;
-                }
-                let stream_id = u32::from_le_bytes(bin[0..4].try_into().unwrap());
-                let kind = bin[4];
-                let flags = bin[5];
-                let offset_or_count = u64::from_le_bytes(bin[8..16].try_into().unwrap());
+                };
 
                 let op_res = match (kind, targets.get_mut(&stream_id)) {
                     (KIND_WRITE_FILE_AT, Some(StreamTarget::File(sink))) => {
@@ -950,6 +959,62 @@ fn handle_connection(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn golden_vectors_bridge_header_16b_roundtrip() {
+        let raw = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../../test-vectors/bridge-header-16b.json"
+        ));
+        let doc: serde_json::Value = serde_json::from_str(raw).unwrap();
+        assert_eq!(doc["headerBytes"].as_u64().unwrap(), 16);
+        assert_eq!(u64::from(KIND_WRITE_FILE_AT), doc["kinds"]["writeFileAt"].as_u64().unwrap());
+        assert_eq!(u64::from(KIND_PIPE_FRAME), doc["kinds"]["pipeFrame"].as_u64().unwrap());
+        assert_eq!(u64::from(KIND_REPEAT_FRAME), doc["kinds"]["repeatFrame"].as_u64().unwrap());
+        assert_eq!(u64::from(KIND_PIPE_FRAME_CHUNK), doc["kinds"]["pipeFrameChunk"].as_u64().unwrap());
+        assert_eq!(doc["appendOffsetDecimal"].as_str().unwrap().parse::<u64>().unwrap(), u64::MAX);
+
+        let to_hex = |bytes: &[u8]| -> String {
+            bytes.iter().map(|b| format!("{b:02x}")).collect::<String>()
+        };
+        let from_hex = |s: &str| -> Vec<u8> {
+            assert_eq!(s.len() % 2, 0);
+            (0..s.len() / 2)
+                .map(|i| u8::from_str_radix(&s[i * 2..i * 2 + 2], 16).unwrap())
+                .collect()
+        };
+
+        for case in doc["cases"].as_array().unwrap() {
+            let stream_id = case["streamId"].as_u64().unwrap() as u32;
+            let kind = case["kind"].as_u64().unwrap() as u8;
+            let flags = case["flags"].as_u64().unwrap() as u8;
+            let offset = case["offsetOrCountDecimal"].as_str().unwrap().parse::<u64>().unwrap();
+
+            let mut encoded = Vec::with_capacity(16);
+            encoded.extend_from_slice(&stream_id.to_le_bytes());
+            encoded.push(kind);
+            encoded.push(flags);
+            encoded.extend_from_slice(&0u16.to_le_bytes());
+            encoded.extend_from_slice(&offset.to_le_bytes());
+            assert_eq!(encoded.len(), 16);
+            assert_eq!(&to_hex(&encoded), case["hex"].as_str().unwrap(), "encode hex mismatch");
+
+            let decoded_bytes = from_hex(case["hex"].as_str().unwrap());
+            assert_eq!(decoded_bytes, encoded, "hex roundtrip bytes mismatch");
+            let parsed = parse_bridge_header(&decoded_bytes).expect("16-byte header must parse");
+            assert_eq!(
+                parsed,
+                (stream_id, kind, flags, offset),
+                "decode tuple mismatch for {}",
+                case["name"].as_str().unwrap()
+            );
+            assert_eq!(parsed.3.to_string(), case["offsetOrCountDecimal"].as_str().unwrap());
+            assert_eq!(&decoded_bytes[6..8], &[0u8, 0u8], "reserved bytes must be zero");
+
+            assert!(parse_bridge_header(&decoded_bytes[..15]).is_none());
+        }
+        assert!(parse_bridge_header(&[]).is_none());
+    }
 
     #[test]
     fn bridge_server_rejects_port_9881_and_validates_paths() {
