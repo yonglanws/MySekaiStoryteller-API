@@ -416,6 +416,10 @@ export class GpuYuv420Converter {
     vao: WebGLVertexArrayObject | null
     arrayBuf: WebGLBuffer | null
     pbo: WebGLBuffer | null
+    packAlign: number
+    packRowLength: number
+    packSkipPixels: number
+    packSkipRows: number
     scissor: boolean
     blend: boolean
     depth: boolean
@@ -436,6 +440,10 @@ export class GpuYuv420Converter {
       vao: gl.getParameter(gl.VERTEX_ARRAY_BINDING) as WebGLVertexArrayObject | null,
       arrayBuf: gl.getParameter(gl.ARRAY_BUFFER_BINDING) as WebGLBuffer | null,
       pbo: gl.getParameter(gl.PIXEL_PACK_BUFFER_BINDING) as WebGLBuffer | null,
+      packAlign: gl.getParameter(gl.PACK_ALIGNMENT) as number,
+      packRowLength: gl.getParameter(gl.PACK_ROW_LENGTH) as number,
+      packSkipPixels: gl.getParameter(gl.PACK_SKIP_PIXELS) as number,
+      packSkipRows: gl.getParameter(gl.PACK_SKIP_ROWS) as number,
       scissor: Boolean(gl.getParameter(gl.SCISSOR_TEST)),
       blend: Boolean(gl.getParameter(gl.BLEND)),
       depth: Boolean(gl.getParameter(gl.DEPTH_TEST)),
@@ -457,7 +465,7 @@ export class GpuYuv420Converter {
     gl.useProgram(s.program)
     gl.bindVertexArray(s.vao)
     gl.bindBuffer(gl.ARRAY_BUFFER, s.arrayBuf)
-    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, s.pbo)
+    GpuYuv420Converter.restorePackReadbackState(gl, s)
     if (s.scissor) gl.enable(gl.SCISSOR_TEST)
     else gl.disable(gl.SCISSOR_TEST)
     if (s.blend) gl.enable(gl.BLEND)
@@ -468,6 +476,47 @@ export class GpuYuv420Converter {
     else gl.disable(gl.CULL_FACE)
     gl.colorMask(s.colorMask[0], s.colorMask[1], s.colorMask[2], s.colorMask[3])
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, s.flipY ? 1 : 0)
+  }
+
+  private static setTightPackParams(gl: WebGL2RenderingContext): void {
+    gl.pixelStorei(gl.PACK_ALIGNMENT, 4)
+    gl.pixelStorei(gl.PACK_ROW_LENGTH, 0)
+    gl.pixelStorei(gl.PACK_SKIP_PIXELS, 0)
+    gl.pixelStorei(gl.PACK_SKIP_ROWS, 0)
+  }
+
+  private static capturePackReadbackState(gl: WebGL2RenderingContext): {
+    pbo: WebGLBuffer | null
+    packAlign: number
+    packRowLength: number
+    packSkipPixels: number
+    packSkipRows: number
+  } {
+    return {
+      pbo: gl.getParameter(gl.PIXEL_PACK_BUFFER_BINDING) as WebGLBuffer | null,
+      packAlign: gl.getParameter(gl.PACK_ALIGNMENT) as number,
+      packRowLength: gl.getParameter(gl.PACK_ROW_LENGTH) as number,
+      packSkipPixels: gl.getParameter(gl.PACK_SKIP_PIXELS) as number,
+      packSkipRows: gl.getParameter(gl.PACK_SKIP_ROWS) as number
+    }
+  }
+
+  private static restorePackReadbackState(
+    gl: WebGL2RenderingContext,
+    s: {
+      pbo: WebGLBuffer | null
+      packAlign: number
+      packRowLength: number
+      packSkipPixels: number
+      packSkipRows: number
+    }
+  ): void {
+    // pixelStorei params do not depend on PBO binding; restore them first then restore caller's PBO binding.
+    gl.pixelStorei(gl.PACK_ALIGNMENT, s.packAlign)
+    gl.pixelStorei(gl.PACK_ROW_LENGTH, s.packRowLength)
+    gl.pixelStorei(gl.PACK_SKIP_PIXELS, s.packSkipPixels)
+    gl.pixelStorei(gl.PACK_SKIP_ROWS, s.packSkipRows)
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, s.pbo)
   }
 
   private constructor(
@@ -559,11 +608,17 @@ export class GpuYuv420Converter {
   public convertSync(source: TexImageSource): Uint8Array {
     if (this.disposed) throw new Error('GpuYuv420Converter disposed')
     const gl = this.gl
-    this.renderToFbo(source)
-    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null)
-    gl.readPixels(0, 0, this.packW, this.packH, gl.RGBA, gl.UNSIGNED_BYTE, this.syncOutputBuffer)
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
-    return this.syncOutputBuffer
+    const packState = GpuYuv420Converter.capturePackReadbackState(gl)
+    try {
+      this.renderToFbo(source)
+      GpuYuv420Converter.setTightPackParams(gl)
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null)
+      gl.readPixels(0, 0, this.packW, this.packH, gl.RGBA, gl.UNSIGNED_BYTE, this.syncOutputBuffer)
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+      return this.syncOutputBuffer
+    } finally {
+      GpuYuv420Converter.restorePackReadbackState(gl, packState)
+    }
   }
 
   private async waitSync(sync: WebGLSync): Promise<void> {
@@ -603,19 +658,31 @@ export class GpuYuv420Converter {
       throw new Error('PBO slot is empty')
     }
     const gl = this.gl
-    if (slot.sync) {
-      await this.waitSync(slot.sync)
-      gl.deleteSync(slot.sync)
-      slot.sync = null
+    const prevPbo = gl.getParameter(gl.PIXEL_PACK_BUFFER_BINDING) as WebGLBuffer | null
+    try {
+      if (slot.sync) {
+        await this.waitSync(slot.sync)
+        gl.deleteSync(slot.sync)
+        slot.sync = null
+      }
+      // getBufferSubData 不依赖 PACK_* 参数，只需绑定本槽 PBO；读后在 finally 恢复原 PBO 绑定。
+      const out = target ?? new Uint8Array(this.frameByteLength)
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, slot.buffer)
+      gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, out, 0, this.frameByteLength)
+      return out
+    } finally {
+      // 异常或正常完成都清理本槽 fence 与 inUse，绝不滞留已占用的槽位。
+      if (slot.sync) {
+        try {
+          gl.deleteSync(slot.sync)
+        } catch {
+          // ignore cleanup error
+        }
+        slot.sync = null
+      }
+      slot.inUse = false
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, prevPbo)
     }
-    // readSlot() 仅绑定/解绑 PIXEL_PACK_BUFFER（enqueueTextureAsync 已始终将其归零），
-    // 无需执行 14 次同步 gl.getParameter() 快照与恢复。
-    const out = target ?? new Uint8Array(this.frameByteLength)
-    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, slot.buffer)
-    gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, out, 0, this.frameByteLength)
-    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null)
-    slot.inUse = false
-    return out
   }
 
   /**
@@ -630,16 +697,22 @@ export class GpuYuv420Converter {
     if (this.disposed) return null
     const gl = this.gl
     if (this.pboSlots.length === 0) {
-      const saved = this.isSharedContext ? GpuYuv420Converter.captureGlState(gl) : null
-      this.drawPackQuad(sourceTex, flipY)
-      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null)
       const out =
         reuseBuffer && reuseBuffer.byteLength === this.frameByteLength
           ? reuseBuffer
           : new Uint8Array(this.frameByteLength)
-      gl.readPixels(0, 0, this.packW, this.packH, gl.RGBA, gl.UNSIGNED_BYTE, out)
-      if (saved) GpuYuv420Converter.restoreGlState(gl, saved)
-      return out
+      const saved = this.isSharedContext ? GpuYuv420Converter.captureGlState(gl) : null
+      const packState = saved ?? GpuYuv420Converter.capturePackReadbackState(gl)
+      try {
+        this.drawPackQuad(sourceTex, flipY)
+        GpuYuv420Converter.setTightPackParams(gl)
+        gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null)
+        gl.readPixels(0, 0, this.packW, this.packH, gl.RGBA, gl.UNSIGNED_BYTE, out)
+        return out
+      } finally {
+        if (saved) GpuYuv420Converter.restoreGlState(gl, saved)
+        else GpuYuv420Converter.restorePackReadbackState(gl, packState)
+      }
     }
 
     const slotIdx = this.pboCursor
@@ -647,14 +720,33 @@ export class GpuYuv420Converter {
     const slot = this.pboSlots[slotIdx]
 
     const saved = this.isSharedContext ? GpuYuv420Converter.captureGlState(gl) : null
-    this.drawPackQuad(sourceTex, flipY)
-    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, slot.buffer)
-    gl.readPixels(0, 0, this.packW, this.packH, gl.RGBA, gl.UNSIGNED_BYTE, 0)
-    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null)
-    slot.sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
-    slot.inUse = true
-    gl.flush()
-    if (saved) GpuYuv420Converter.restoreGlState(gl, saved)
+    const packState = saved ?? GpuYuv420Converter.capturePackReadbackState(gl)
+    let committed = false
+    try {
+      this.drawPackQuad(sourceTex, flipY)
+      GpuYuv420Converter.setTightPackParams(gl)
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, slot.buffer)
+      gl.readPixels(0, 0, this.packW, this.packH, gl.RGBA, gl.UNSIGNED_BYTE, 0)
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null)
+      slot.sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
+      slot.inUse = true
+      gl.flush()
+      committed = true
+    } finally {
+      if (!committed) {
+        if (slot.sync) {
+          try {
+            gl.deleteSync(slot.sync)
+          } catch {
+            // ignore cleanup error
+          }
+          slot.sync = null
+        }
+        slot.inUse = false
+      }
+      if (saved) GpuYuv420Converter.restoreGlState(gl, saved)
+      else GpuYuv420Converter.restorePackReadbackState(gl, packState)
+    }
     this.pendingSlots.push(slotIdx)
 
     if (this.pendingSlots.length >= this.pboSlots.length) {
@@ -699,14 +791,35 @@ export class GpuYuv420Converter {
 
     // Issue GPU YUV shader + PBO DMA + flush FIRST so frame N executes on GPU in parallel
     // while CPU harvests the oldest already-completed PBO slot (true GPU/CPU overlap).
-    this.renderToFbo(source)
-    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, slot.buffer)
-    gl.readPixels(0, 0, this.packW, this.packH, gl.RGBA, gl.UNSIGNED_BYTE, 0)
-    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null)
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
-    slot.sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
-    slot.inUse = true
-    gl.flush()
+    const saved = this.isSharedContext ? GpuYuv420Converter.captureGlState(gl) : null
+    const packState = saved ?? GpuYuv420Converter.capturePackReadbackState(gl)
+    let committed = false
+    try {
+      this.renderToFbo(source)
+      GpuYuv420Converter.setTightPackParams(gl)
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, slot.buffer)
+      gl.readPixels(0, 0, this.packW, this.packH, gl.RGBA, gl.UNSIGNED_BYTE, 0)
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null)
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+      slot.sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
+      slot.inUse = true
+      gl.flush()
+      committed = true
+    } finally {
+      if (!committed) {
+        if (slot.sync) {
+          try {
+            gl.deleteSync(slot.sync)
+          } catch {
+            // ignore cleanup error
+          }
+          slot.sync = null
+        }
+        slot.inUse = false
+      }
+      if (saved) GpuYuv420Converter.restoreGlState(gl, saved)
+      else GpuYuv420Converter.restorePackReadbackState(gl, packState)
+    }
     this.pendingSlots.push(slotIdx)
 
     if (this.pendingSlots.length >= this.pboSlots.length) {

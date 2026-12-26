@@ -984,6 +984,7 @@ test('GpuYuv420Converter submits frame N DMA and flushes before harvesting oldes
     uniform1i: () => {},
     viewport: () => {},
     pixelStorei: () => {},
+    getParameter: () => null,
     drawArrays: () => {},
     readPixels: (_x, _y, _w, _h, _f, _t, dstOrOffset) => {
       if (typeof dstOrOffset === 'number') ops.push('readPixels_pbo')
@@ -1402,6 +1403,7 @@ test('GpuYuv420Converter.waitSync logs rate-limited warning on WAIT_FAILED', asy
     uniform1i: () => {},
     viewport: () => {},
     pixelStorei: () => {},
+    getParameter: () => null,
     drawArrays: () => {},
     readPixels: () => {},
     fenceSync: () => ({}),

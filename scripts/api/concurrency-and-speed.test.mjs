@@ -1675,6 +1675,7 @@ test('JpegFrameSink recycles pooled rustPacketPool buffers during PBO warm-up an
     uniform1i: () => {},
     viewport: () => {},
     pixelStorei: () => {},
+    getParameter: () => null,
     drawArrays: () => {},
     readPixels: () => {},
     fenceSync: () => ({}),

@@ -543,6 +543,7 @@ test('GpuYuv420Converter reuses srcTexture via texSubImage2D for matching dimens
     uniform1i: () => {},
     viewport: () => {},
     pixelStorei: () => {},
+    getParameter: () => null,
     drawArrays: () => {},
     readPixels: () => {},
     fenceSync: () => ({ sync: true }),
