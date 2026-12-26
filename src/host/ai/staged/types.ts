@@ -295,6 +295,8 @@ export interface StagedPromptOptions {
   title?: string
   /** TTS 支持的情绪标签；非空时台词稿要求每句带 emotion */
   emotionLabels?: string[]
+  /** Irodori 变体（默认 v4；v5-mf 时语音导演输出英文 style_caption） */
+  ttsVariant?: string
   /** 自适应 RAG 检索结果（Pass A / Pass B），缺省或无命中时为空 */
   ragContext?: RagRetrieveResult | null
   /** hybrid 流水线前置 Agent 探索产出的核实研究简报（人设记忆、官方事件与云端素材） */
