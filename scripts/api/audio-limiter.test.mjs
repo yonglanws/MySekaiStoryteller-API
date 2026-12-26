@@ -95,7 +95,7 @@ test('floatToI16SoftLimited rounds half-LSB away from zero instead of truncating
   assert.ok(Math.abs(floatToI16SoftLimited(-100)) <= CEILING_I16_MAX)
 })
 
-test('AudioMuxer WAV and both direct int16 mix paths limit to -1 dBFS and round samples', async (t) => {
+test('AudioMuxer WAV and both direct int16 mix paths limit to -1 dBFS and round samples', async () => {
   const loader = createRendererLoader()
   const { AudioMuxer } = loader.load('managers/video-export/AudioMuxer.ts')
   const muxer = new AudioMuxer()
