@@ -26,7 +26,11 @@ export {
   type AmbientMode
 } from '../ambient'
 import { isVirtualSingerModel } from '../scenarioCues'
-import { extractPromptCastIntent, resolveAliasModelExact } from '../castIntent'
+import {
+  extractPromptCastIntent,
+  resolveAliasModelExact,
+  type ResolveAliasModelOptions
+} from '../castIntent'
 import { normalizeDialogueLineBreaks } from '../validate'
 import type {
   CanonGroundingBriefOptions,
@@ -117,7 +121,8 @@ export const SLEEP_CUE_RE = /困|睡|熬夜|累|疲惫|打哈欠|睡着|午睡|�
 export function resolveModel(
   view: CatalogView,
   personas: PersonaEntry[],
-  value: unknown
+  value: unknown,
+  options?: ResolveAliasModelOptions
 ): CatalogModel | null {
   if (typeof value === 'number' && Number.isFinite(value)) {
     return view.modelById(value)
@@ -149,7 +154,7 @@ export function resolveModel(
   if (directByName.length > 0) return directByName[0]
 
   // 精确别名 / 粉丝罗马缩写（mzk、mfy、knd、tks、ick 等）/ 日文异体字名 / 带团前缀歌姬
-  const aliasExact = resolveAliasModelExact(view, text, personas)
+  const aliasExact = resolveAliasModelExact(view, text, personas, options)
   if (aliasExact) return aliasExact
 
   // 支持「角色名 服装」（如「星乃一歌 校服」「瑞希 私服」「25时KAITO」）；子串匹配只用 >=2 字名字，防止「新」撞上「更新」

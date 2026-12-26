@@ -773,11 +773,101 @@ export function extractPromptCastIntent(
   }
 }
 
+export type CastCandidateRef =
+  | number
+  | string
+  | { id?: number; characterId?: number | null; name?: string; shortName?: string }
+
+export interface ResolveAliasModelOptions {
+  /** 当前选角候选列表（cast 候选角色）：共享 alias 歧义时优先匹配属于当前 cast 的角色 */
+  cast?: Iterable<CastCandidateRef>
+}
+
+function aliasOwnerCharacterKey(m: CatalogModel): string {
+  if (typeof m.characterId === 'number' && Number.isFinite(m.characterId)) {
+    return `char:${m.characterId}`
+  }
+  return `name:${(m.name ?? '').trim().toLowerCase()}`
+}
+
+function modelMatchesCastRef(m: CatalogModel, ref: CastCandidateRef): boolean {
+  if (typeof ref === 'number') {
+    return m.id === ref || m.characterId === ref
+  }
+  if (typeof ref === 'string') {
+    const s = ref.trim().toLowerCase()
+    if (!s) return false
+    return (
+      (m.name ?? '').toLowerCase() === s ||
+      (m.shortName ?? '').toLowerCase() === s ||
+      String(m.id) === s ||
+      (m.characterId != null && String(m.characterId) === s)
+    )
+  }
+  if (ref && typeof ref === 'object') {
+    if (typeof ref.id === 'number' && m.id === ref.id) return true
+    if (typeof ref.characterId === 'number' && m.characterId === ref.characterId) return true
+    const names = [ref.name, ref.shortName]
+      .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+      .map((x) => x.trim().toLowerCase())
+    if (names.length === 0) return false
+    const modelNames = [m.name, m.shortName]
+      .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+      .map((x) => x.toLowerCase())
+    return names.some((n) => modelNames.includes(n))
+  }
+  return false
+}
+
+const warnedSharedAliasKeys = new Set<string>()
+
+function warnSharedAliasOnce(alias: string, detail: string): void {
+  if (warnedSharedAliasKeys.has(alias)) return
+  if (warnedSharedAliasKeys.size >= 256) {
+    const oldest = warnedSharedAliasKeys.values().next().value
+    if (oldest !== undefined) warnedSharedAliasKeys.delete(oldest)
+  }
+  warnedSharedAliasKeys.add(alias)
+  console.warn(`[castIntent] Shared alias "${alias}" resolves to multiple characters: ${detail}`)
+}
+
+/** 同一 alias 属于多个不同角色时的收敛策略；单角色多服装仍走既有排序首位。 */
+function chooseSharedAliasMatch(
+  matches: CatalogModel[],
+  options: ResolveAliasModelOptions | undefined,
+  aliasDisplay: string
+): CatalogModel | null {
+  if (matches.length === 0) return null
+  const distinctOwners = new Set(matches.map(aliasOwnerCharacterKey))
+  if (distinctOwners.size <= 1) return matches[0]
+
+  const castList = options?.cast ? Array.from(options.cast) : []
+  if (castList.length > 0) {
+    const inCast = matches.filter((m) => castList.some((ref) => modelMatchesCastRef(m, ref)))
+    const inCastOwners = new Set(inCast.map(aliasOwnerCharacterKey))
+    if (inCastOwners.size === 1) {
+      return inCast[0]
+    }
+    warnSharedAliasOnce(
+      aliasDisplay,
+      `still ambiguous (${inCastOwners.size} owners in cast, ${inCast.length} models); returning null`
+    )
+    return null
+  }
+
+  warnSharedAliasOnce(
+    aliasDisplay,
+    `${distinctOwners.size} distinct owners (${Array.from(distinctOwners).join(', ')}); no cast context, using ranked first`
+  )
+  return matches[0]
+}
+
 /** 供 resolveModel / 快速选角按单个字符串精确解析角色别名（含罗马缩写、mzk/mfy/knd 等；歌姬等泛词不指 NPC）。 */
 export function resolveAliasModelExact(
   view: CatalogView,
   text: string,
-  personas?: PersonaEntry[]
+  personas?: PersonaEntry[],
+  options?: ResolveAliasModelOptions
 ): CatalogModel | null {
   const q = String(text ?? '').trim()
   if (!q || q.length > 24) return null
@@ -805,7 +895,8 @@ export function resolveAliasModelExact(
         Number(Boolean(b.isDefault)) - Number(Boolean(a.isDefault)) ||
         a.id - b.id
     )
-    const chosen = exactMatches[0]
+    const chosen = chooseSharedAliasMatch(exactMatches, options, q)
+    if (!chosen) return null
     if (vsPrefix && isVsCharacterModel(chosen)) {
       return resolveUnitVsVariant(view, chosen, vsPrefix) ?? chosen
     }
@@ -845,17 +936,21 @@ export function resolveAliasModelExact(
     }
   }
   if (personas) {
+    const personaMatches: CatalogModel[] = []
     for (const model of view.primaryModels()) {
       if (model.isSubCharacter) continue
       const p = personaFor(personas, model)
       const aliases = [p?.name ?? '', ...(p?.aliases ?? [])].map((s) => s.toLowerCase())
       if (p && aliases.includes(lower) && !GENERIC_SUB_NAME_WORDS.has(p.name)) {
-        if (vsPrefix && isVsCharacterModel(model)) {
-          return resolveUnitVsVariant(view, model, vsPrefix) ?? model
-        }
-        return model
+        personaMatches.push(model)
       }
     }
+    const chosen = chooseSharedAliasMatch(personaMatches, options, q)
+    if (!chosen) return null
+    if (vsPrefix && isVsCharacterModel(chosen)) {
+      return resolveUnitVsVariant(view, chosen, vsPrefix) ?? chosen
+    }
+    return chosen
   }
   return null
 }

@@ -298,6 +298,33 @@ function extractRomanjiAliases(body: string): string[] {
   return Array.from(new Set([paren, ...parts]))
 }
 
+/**
+ * 只扫 `- 姓名：` 这一行内的显式声明（`亦作` / `真名` / `笔名`）后的 2~6 个汉字别名，
+ * 支持 `（）`/`""`/`“”`/`「」` 包裹与顿号/逗号分隔多个；绝不扫整篇正文，
+ * 因此正文里“她的队友亦作小X”之类描述天然不会被误收进当前角色别名。
+ */
+export function extractExplicitCnAliases(body: string): string[] {
+  const line = /^\s*-\s*姓名[：:]\s*(.+)$/m.exec(body)?.[1]
+  if (!line) return []
+  const found: string[] = []
+  const groupRe = /(?:亦作|真名|笔名)\s*[：:]?\s*([^（）()；;。\n]+)/g
+  let match: RegExpExecArray | null
+  while ((match = groupRe.exec(line)) !== null) {
+    for (const rawPart of match[1].split(/[、，,]/)) {
+      const cleaned = rawPart
+        .replace(/^(?:亦作|真名|笔名)\s*[：:]?\s*/, '')
+        .trim()
+        .replace(/^[「“"（(]+/, '')
+        .replace(/[」”"）)]+$/, '')
+        .trim()
+      if (/^\p{Script=Han}{2,6}$/u.test(cleaned)) {
+        found.push(cleaned)
+      }
+    }
+  }
+  return dedupeStrings(found)
+}
+
 function dedupeStrings(values: string[]): string[] {
   const seen = new Set<string>()
   const out: string[] = []
@@ -413,6 +440,7 @@ function inferPersonaMetadata(options: {
     aliasPool.push(...SUB_CHARACTER_ALIASES[canonicalName])
   }
   aliasPool.push(...extractRomanjiAliases(options.body))
+  aliasPool.push(...extractExplicitCnAliases(options.body))
 
   return {
     name,

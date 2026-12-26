@@ -12,9 +12,12 @@ import {
 import {
   CANONICAL_UNITS,
   dialoguePersonaPrompt,
+  extractExplicitCnAliases,
   loadPersonas,
   personaFor
 } from '../../out-host/host/ai/personas.js'
+import { resolveAliasModelExact } from '../../out-host/host/ai/castIntent.js'
+import { CatalogView } from '../../out-host/host/ai/prompt.js'
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 const BUILTIN_PERSONA_DIR = path.join(REPO_ROOT, 'personas', 'pjsk')
@@ -320,4 +323,150 @@ test('dialoguePersonaPrompt highlights cast relations once and demotes non-cast-
   for (const b of allBullets) {
     assert.equal(countTextOccurrences(pABC, b), 1)
   }
+})
+
+test('P2-3 extractExplicitCnAliases only reads - 姓名 line and supports 亦作/真名/笔名 with wrappers & separators', (t) => {
+  assert.deepEqual(extractExplicitCnAliases('- 姓名：测试角色（亦作：“小测”）'), ['小测'])
+
+  const multi = extractExplicitCnAliases(
+    '- 姓名：测试角色（亦作：小甲、阿乙，真名：“真名丙”；笔名：「笔墨人」）'
+  )
+  assert.deepEqual(multi, ['小甲', '阿乙', '真名丙', '笔墨人'])
+
+  // Pure Han nicknames in prose or on non-name lines must never be captured.
+  const body = [
+    '# 测试角色甲',
+    '',
+    '- 姓名：测试角色甲',
+    '- 备注：亦作：独行小乙（非姓名行的显式声明也不扫）',
+    '',
+    '她的队友亦作小周，这是别人常用的称呼；正文中还写着真名：王五。'
+  ].join('\n')
+  assert.deepEqual(
+    extractExplicitCnAliases(body),
+    [],
+    'prose and non-姓名 lines never leak into aliases'
+  )
+
+  // End-to-end persona .md file loading into PersonaEntry.aliases.
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mss-cn-alias-md-'))
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
+  fs.writeFileSync(
+    path.join(tmpDir, 'test-persona.md'),
+    [
+      '# 测试角色甲',
+      '',
+      '- 姓名：测试角色甲（亦作：“小测”）',
+      '',
+      '她的队友亦作小周，正文中“小周”不应进入本角色 aliases。'
+    ].join('\n'),
+    'utf8'
+  )
+  const loaded = loadPersonas({ personaDirs: [tmpDir], personas: [] })
+  assert.ok(loaded.length >= 1, 'persona file parsed')
+  const entry = loaded.find((e) => e.aliases.includes('小测'))
+  assert.ok(entry, 'extracted 小测 landed in PersonaEntry.aliases through loadPersonas')
+  assert.ok(
+    !entry.aliases.includes('小周'),
+    'prose nickname 小周 excluded from PersonaEntry.aliases'
+  )
+})
+
+test('P2-3 resolveAliasModelExact shared alias prefers cast candidate, returns null on unresolved ambiguity, warns once', async (t) => {
+  const warnSpy = t.mock.method(console, 'warn', () => {})
+  const makeView = (aliasesA, aliasesB, idA = 10, idB = 20) =>
+    new CatalogView({
+      models: [
+        {
+          id: idA,
+          characterId: 1,
+          name: '星乃一歌',
+          shortName: '一歌',
+          path: 'models/a/model3.json',
+          motions: [],
+          facials: [],
+          defaultMotion: '',
+          defaultFacial: '',
+          source: 'local',
+          isDefault: true,
+          aliases: aliasesA
+        },
+        {
+          id: idB,
+          characterId: 4,
+          name: '天马咲希',
+          shortName: '咲希',
+          path: 'models/b/model3.json',
+          motions: [],
+          facials: [],
+          defaultMotion: '',
+          defaultFacial: '',
+          source: 'local',
+          isDefault: true,
+          aliases: aliasesB
+        }
+      ]
+    })
+
+  // 1. Catalog model aliases shared across two characters (B has smaller id -> legacy default picks B).
+  const view = makeView(['共称甲', '共称丙'], ['共称甲', '共称丙'])
+  const legacy = resolveAliasModelExact(view, '共称甲')
+  assert.equal(legacy.id, 10, 'without cast context preserves legacy ranked-first choice')
+  assert.equal(
+    resolveAliasModelExact(view, '共称甲', undefined, { cast: ['星乃一歌'] }).name,
+    '星乃一歌'
+  )
+  assert.equal(
+    resolveAliasModelExact(view, '共称甲', undefined, { cast: ['天马咲希'] }).name,
+    '天马咲希'
+  )
+  assert.equal(
+    resolveAliasModelExact(view, '共称甲', undefined, { cast: [view.models[0]] }).name,
+    '星乃一歌'
+  )
+
+  // Ambiguity unresolved inside cast (both owners in cast) -> null and warns at most once per alias.
+  assert.equal(
+    resolveAliasModelExact(view, '共称丙', undefined, { cast: ['星乃一歌', '天马咲希'] }),
+    null
+  )
+  const warnCountAfterFirstAmbig = warnSpy.mock.callCount()
+  assert.equal(
+    resolveAliasModelExact(view, '共称丙', undefined, { cast: ['星乃一歌', '天马咲希'] }),
+    null
+  )
+  assert.equal(
+    warnSpy.mock.callCount(),
+    warnCountAfterFirstAmbig,
+    'shared alias conflict warning is emitted at most once per alias string'
+  )
+  assert.equal(resolveAliasModelExact(view, '共称丙', undefined, { cast: ['东云绘名'] }), null)
+
+  // 2. Persona aliases (p.aliases) shared across two characters: default primary order picks A; cast picks B.
+  const view2 = makeView([], [], 10, 20)
+  const sharedPersonas = [
+    { name: '星乃一歌', prompt: 'p1', aliases: ['人设共称丁'], group: '', source: 'test' },
+    { name: '天马咲希', prompt: 'p2', aliases: ['人设共称丁'], group: '', source: 'test' }
+  ]
+  assert.equal(resolveAliasModelExact(view2, '人设共称丁', sharedPersonas).name, '星乃一歌')
+  assert.equal(
+    resolveAliasModelExact(view2, '人设共称丁', sharedPersonas, { cast: ['天马咲希'] }).name,
+    '天马咲希'
+  )
+  assert.equal(
+    resolveAliasModelExact(view2, '人设共称丁', sharedPersonas, { cast: ['星乃一歌'] }).name,
+    '星乃一歌'
+  )
+  assert.equal(
+    resolveAliasModelExact(view2, '人设共称丁', sharedPersonas, { cast: ['星乃一歌', '天马咲希'] }),
+    null
+  )
+
+  // 3. resolveModel pass-through of cast options.
+  const { resolveModel } = await import('../../out-host/host/ai/staged/helpers.js')
+  assert.equal(
+    resolveModel(view2, sharedPersonas, '人设共称丁', { cast: ['天马咲希'] }).name,
+    '天马咲希'
+  )
+  assert.equal(resolveModel(view2, sharedPersonas, '人设共称丁').name, '星乃一歌')
 })
