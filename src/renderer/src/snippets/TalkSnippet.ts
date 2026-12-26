@@ -1,6 +1,7 @@
 import BaseSnippet from './BaseSnippet'
 import AdvancedModel from '../model/AdvancedModel'
 import type { CharacterAction } from '../../../common/types/Story'
+import { isThinkingTalkSnippet } from '../../../common/official/innerThought'
 import AnimationManager from '../managers/AnimationManager'
 import { scheduleCharacterActions } from '../utils/CharacterActionScheduler'
 import {
@@ -48,6 +49,7 @@ interface TalkData {
     actions?: CharacterAction[]
     closeWindowOnFinish?: boolean
     effect?: 'Normal' | 'Internal' | 'Overlap'
+    windowDisplayMode?: string
   }
 }
 
@@ -189,6 +191,7 @@ export default class TalkSnippet extends BaseSnippet {
   protected async handleSnippet(): Promise<void> {
     const talkData = this.data as unknown as TalkData
     if (talkData.type !== 'Talk') return
+    const isInnerThought = isThinkingTalkSnippet(talkData)
     const isExporting = this.app.isExporting
     const signal = this.app.videoExportManager?.signal
     if (signal?.aborted) return
@@ -268,7 +271,13 @@ export default class TalkSnippet extends BaseSnippet {
 
     let voiceEndedAtMs: number | null = null
     let voicePromise: Promise<void> | null = null
-    if (hasModel && talkData.data.voice && !isExporting && !this.app.ttsManager?.isTTSEnabled()) {
+    if (
+      hasModel &&
+      !isInnerThought &&
+      talkData.data.voice &&
+      !isExporting &&
+      !this.app.ttsManager?.isTTSEnabled()
+    ) {
       const model = this.app.getModelById(talkData.data.modelId)
       voicePromise = new Promise<void>((resolve) => {
         model.speak(this.app.getVoiceByName(talkData.data.voice), {
@@ -287,7 +296,17 @@ export default class TalkSnippet extends BaseSnippet {
     try {
       ui.resetTalkData?.()
       ui.setTalkData?.(talkData.data.speaker, talkData.data.content)
-      if (hasModel || isUnison) {
+      if (isInnerThought) {
+        // 内心独白闭嘴静音：注销残留口型监听并释放嘴参数，保证嘴部停在静止态且不锁死后续表情/动作。
+        this.stopMouthAnimation()
+        if (isUnison) {
+          const unisonModels = (modelLayer.getUnisonSpeakerModels?.() ?? []) as AdvancedModel[]
+          for (const m of unisonModels) m.releaseMouth?.()
+        } else if (hasModel) {
+          const speakerModel = this.app.getModelById(talkData.data.modelId)
+          speakerModel?.releaseMouth?.()
+        }
+      } else if (hasModel || isUnison) {
         const mouthChars =
           this.capturedLipSync || hasSpeakableSpeechText(talkData.data.content)
             ? visibleTextLength(talkData.data.typingText || talkData.data.content)

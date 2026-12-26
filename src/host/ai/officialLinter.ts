@@ -28,7 +28,11 @@ import {
 import type { StoryData } from '../../common/types/Story'
 import type { CatalogView } from './prompt'
 import { enforceIrodoriEmojiBudget, sanitizeIrodoriCaption } from '../../common/tts/irodori'
-import { hasSpokenStageDirectionLeak, isStageDirectionParenthetical } from './dialogueLinter'
+import { hasSpokenStageDirectionLeak } from './dialogueLinter'
+import {
+  isExplicitThinkingTalkSnippet,
+  isThinkingTalkSnippet
+} from '../../common/official/innerThought'
 import {
   evaluateActingLineMatch,
   facialRoleToTenseState,
@@ -108,39 +112,13 @@ function isTiredOnlyFacial(facial: string): boolean {
   return /^face_(?:tired|exhaustion)/i.test(facial.trim())
 }
 
-/** 判断文本是否为整句括号内心独白（已排除舞台动作括号如「（微笑）」「（叹气）」）。 */
-export function isInternalThoughtContent(content: string): boolean {
-  const trimmed = content.trim()
-  if (!trimmed || !/^[（(]/.test(trimmed) || !/[）)]$/.test(trimmed)) return false
-  let depth = 0
-  for (let idx = 0; idx < trimmed.length; idx++) {
-    const ch = trimmed[idx]
-    if (ch === '(' || ch === '（') depth += 1
-    else if (ch === ')' || ch === '）') depth -= 1
-    if (depth === 0 && idx < trimmed.length - 1) return false
-    if (depth < 0) return false
-  }
-  if (depth !== 0) return false
-  const inner = trimmed.slice(1, -1).trim()
-  if (!inner) return false
-  return !isStageDirectionParenthetical(inner)
-}
-
-/** 判断 Talk 片段是否显式标记了思考/内心独白模式（windowDisplayMode=Thinking 或 effect=Internal）。 */
-export function isExplicitThinkingTalkSnippet(snippet: JsonRecord): boolean {
-  if (str(snippet.type) !== 'Talk' || !isRecord(snippet.data)) return false
-  return (
-    str(snippet.data.windowDisplayMode) === 'Thinking' || str(snippet.data.effect) === 'Internal'
-  )
-}
-
-/** 判断 Talk 片段是否为思考/内心独白（显式标记或过滤舞台动作括号后的整句括号心理描写）。 */
-export function isThinkingTalkSnippet(snippet: JsonRecord): boolean {
-  if (str(snippet.type) !== 'Talk' || !isRecord(snippet.data)) return false
-  return (
-    isExplicitThinkingTalkSnippet(snippet) || isInternalThoughtContent(str(snippet.data.content))
-  )
-}
+// 内心独白谓词已下沉到纯公共模块 src/common/official/innerThought，供 host 与浏览器共享；此处保持原导出兼容。
+export {
+  isInternalThoughtContent,
+  isExplicitThinkingTalkSnippet,
+  isThinkingTalkSnippet,
+  isStageDirectionParenthetical
+} from '../../common/official/innerThought'
 
 export function isGenuineCalmResolution(content: string): boolean {
   return GENUINE_CALM_RESOLUTION_RE.test(content)

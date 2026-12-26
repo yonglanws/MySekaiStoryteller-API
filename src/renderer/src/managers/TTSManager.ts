@@ -12,6 +12,7 @@ import { AudioTrackData } from './video-export/AudioMuxer'
 import getSubLogger from '../utils/Logger'
 import { ILogObj, Logger } from 'tslog'
 import type { SnippetData } from '../../../common/types/Story'
+import { isThinkingTalkSnippet } from '../../../common/official/innerThought'
 import {
   calculateTimeline as calcTimelineFull,
   validateTimelineIntegrity,
@@ -95,6 +96,8 @@ export class TTSManager {
   private currentTimeMs: number = 0
   private preSynthesizedTimeline: SnippetTimelineEntry[] = []
   private preSynthesizedTtsDurations: Map<number, number> = new Map()
+  /** 内心独白 Talk 的原始 snippetIndex：不合成 TTS，位置兜底查找音轨/口型时也跳过。 */
+  private thinkingSnippetIndices: Set<number> = new Set()
 
   // 预取缓存 - 用于提前准备翻译结果
   private prefetchCache: Map<
@@ -242,6 +245,7 @@ export class TTSManager {
     this.currentTimeMs = 0
     this.preSynthesizedTimeline = []
     this.preSynthesizedTtsDurations.clear()
+    this.thinkingSnippetIndices.clear()
   }
 
   async preSynthesizeAll(
@@ -310,11 +314,16 @@ export class TTSManager {
     return timeline
   }
 
-  private extractTalkSnippets(snippets: SnippetData[]): TalkSnippet[] {
+  extractTalkSnippets(snippets: SnippetData[]): TalkSnippet[] {
     const talkSnippets: TalkSnippet[] = []
     for (let i = 0; i < snippets.length; i++) {
       const s = snippets[i]
       if (s.type === 'Talk') {
+        // 内心独白（Thinking / Internal / 整句心理括号）保持字幕与特写，不合成也不翻译配音。
+        if (isThinkingTalkSnippet(s)) {
+          this.thinkingSnippetIndices.add(i)
+          continue
+        }
         const data = s.data as {
           speaker: string
           content: string
@@ -681,7 +690,10 @@ export class TTSManager {
     const positionalTracks: AudioTrackData[] = []
     for (const track of this.audioTracks) {
       const dur = track.endTime - track.startTime
-      if (track.snippetIndex !== undefined && snippets[track.snippetIndex]?.type === 'Talk') {
+      const indexedSnippet =
+        track.snippetIndex !== undefined ? snippets[track.snippetIndex] : undefined
+      if (indexedSnippet && isThinkingTalkSnippet(indexedSnippet)) continue
+      if (track.snippetIndex !== undefined && indexedSnippet?.type === 'Talk') {
         if (dur > 0) {
           ttsMappings.set(track.snippetIndex, { snippetIndex: track.snippetIndex, durationMs: dur })
         }
@@ -691,7 +703,12 @@ export class TTSManager {
     }
     let talkIdx = 0
     for (let i = 0; i < snippets.length; i++) {
-      if (snippets[i].type === 'Talk' && !ttsMappings.has(i) && talkIdx < positionalTracks.length) {
+      if (
+        snippets[i].type === 'Talk' &&
+        !isThinkingTalkSnippet(snippets[i]) &&
+        !ttsMappings.has(i) &&
+        talkIdx < positionalTracks.length
+      ) {
         const track = positionalTracks[talkIdx]
         const dur = track.endTime - track.startTime
         if (dur > 0) {
@@ -807,6 +824,7 @@ export class TTSManager {
   }
 
   getAudioBufferForSnippet(snippetIndex: number): ArrayBuffer | null {
+    if (this.thinkingSnippetIndices.has(snippetIndex)) return null
     const indexed = this.audioTrackBySnippetIndex.get(snippetIndex)
     if (indexed) return indexed.audioBuffer
     const byIndex = this.audioTracks.find((t) => t.snippetIndex === snippetIndex)
@@ -821,7 +839,10 @@ export class TTSManager {
     let talkCount = -1
     if (!this.preSynthesizedTimeline || this.preSynthesizedTimeline.length === 0) return -1
     for (let i = 0; i <= snippetIndex && i < this.preSynthesizedTimeline.length; i++) {
-      if (this.preSynthesizedTimeline[i].snippetType === 'Talk') {
+      if (
+        this.preSynthesizedTimeline[i].snippetType === 'Talk' &&
+        !this.thinkingSnippetIndices.has(i)
+      ) {
         talkCount++
       }
     }

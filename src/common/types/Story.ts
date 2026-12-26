@@ -232,7 +232,9 @@ export const SnippetSchema = z.discriminatedUnion('type', [
       /** 官方 TalkData.WhenFinishCloseWindow */
       closeWindowOnFinish: z.boolean().optional(),
       /** 官方 TalkData.RequirePlayEffect */
-      effect: z.enum(['Normal', 'Internal', 'Overlap']).optional()
+      effect: z.enum(['Normal', 'Internal', 'Overlap']).optional(),
+      /** 官方 TalkData.WindowDisplayMode（如 'Thinking' 内心独白）；保留在 schema 中避免 parse 剥键。 */
+      windowDisplayMode: z.string().max(32).optional()
     })
   }),
   z.object({

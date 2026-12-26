@@ -2,6 +2,7 @@ import { ExportLogger } from './ExportLogger'
 import type { TTSManager } from '../TTSManager'
 import type { SnippetData } from '../../../../common/types/Story'
 import { hasSpeakableSpeechText } from '../../../../common/tts/speechText'
+import { isThinkingTalkSnippet } from '../../../../common/official/innerThought'
 import {
   buildIrodoriSpeechRequest,
   resolveIrodoriVoice,
@@ -211,7 +212,13 @@ export class ConcurrentExportPipeline {
 
     for (let i = 0; i < snippets.length; i++) {
       if (snippets[i].type === 'Talk') {
-        this.ttsReadyFlags.set(i, false)
+        if (isThinkingTalkSnippet(snippets[i])) {
+          // 内心独白不合成语音，直接预置 non_verbal_skip 就绪态：调用方立即放行，不触发 TTS 超时或失败计数。
+          this.ttsReadyFlags.set(i, true)
+          this.ttsResults.set(i, { success: false, duration: 0, status: 'non_verbal_skip' })
+        } else {
+          this.ttsReadyFlags.set(i, false)
+        }
       }
     }
 
@@ -243,6 +250,7 @@ export class ConcurrentExportPipeline {
 
     for (let i = 0; i < snippets.length; i++) {
       if (snippets[i].type === 'Talk') {
+        if (isThinkingTalkSnippet(snippets[i])) continue
         const snippet = snippets[i] as SnippetData & {
           data?: {
             speaker: string

@@ -1,5 +1,6 @@
 import type { App } from '../../app/App'
 import type { SnippetData } from '../../../../common/types/Story'
+import { isThinkingTalkSnippet } from '../../../../common/official/innerThought'
 import {
   FRAME_MS,
   LIP_LOUD_CHARACTERS,
@@ -213,7 +214,7 @@ export class LipSyncCoordinator {
     if (!this.deps.app.ttsManager) return
     let queued = 0
     for (let j = fromIndex; j < snippets.length && queued < lookahead; j++) {
-      if (snippets[j].type !== 'Talk') continue
+      if (snippets[j].type !== 'Talk' || isThinkingTalkSnippet(snippets[j])) continue
       queued++
       if (this.lipSyncCache.has(j) || this.pendingLipSync.has(j)) continue
       if (!concurrentPipeline.isTTSReady(j)) continue

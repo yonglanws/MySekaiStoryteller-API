@@ -4,6 +4,7 @@ import type { SnippetTimestampRecorder } from './SnippetTimestampRecorder'
 import type { MotionTraceEvent } from './MotionTraceCollector'
 import type { ExportLogRecord } from './ExportLogBus'
 import { hasSpeakableSpeechText, isJapaneseSpeechText } from '../../../../common/tts/speechText'
+import { isThinkingTalkSnippet } from '../../../../common/official/innerThought'
 import { normalizeIrodoriSpeechText } from '../../../../common/tts/irodori'
 import { bakeStoryPlan } from '../../../../common/export/storyPlan'
 import {
@@ -220,6 +221,9 @@ export function buildExportDiagnostics(input: ExportDiagnosticsInput): ExportDia
       let status: DiagnosticTtsStatus
       if (!ttsActive) {
         status = 'disabled'
+      } else if (isThinkingTalkSnippet(snippet)) {
+        // 内心独白主动静默：计入 skipped_non_verbal，绝不记为合成失败或触发缺日文/无时长异常。
+        status = 'skipped_non_verbal'
       } else if (ttsDurationMs > 0) {
         status = 'ok'
       } else if (outcome?.status) {

@@ -297,7 +297,11 @@ export function normalizeDialogue(
     const pauseBefore = pauseRaw >= 1.25 ? 1.5 : pauseRaw >= 0.75 ? 1.0 : pauseRaw >= 0.4 ? 0.5 : 0
     const sceneId = str(meta.sceneId).trim()
     const closeWindowAfter = toBool(meta.closeWindowAfter)
-    const windowDisplayMode = str(meta.windowDisplayMode).trim()
+    const rawWindowDisplayMode = str(meta.windowDisplayMode).trim()
+    const windowDisplayMode =
+      rawWindowDisplayMode === 'Thinking' || rawWindowDisplayMode === 'Normal'
+        ? rawWindowDisplayMode
+        : undefined
     const rawEff = str(meta.effect).trim()
     const effect =
       rawEff === 'Normal' || rawEff === 'Internal' || rawEff === 'Overlap' ? rawEff : undefined

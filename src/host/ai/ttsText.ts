@@ -1,5 +1,6 @@
 import type { ILogObj, Logger } from 'tslog'
 import type { StoryData } from '../../common/types/Story'
+import { isThinkingTalkSnippet } from '../../common/official/innerThought'
 import { isJapaneseSpeechText } from '../../common/tts/speechText'
 import {
   enforceIrodoriEmojiBudget,
@@ -98,6 +99,8 @@ export function collectTtsTargets(story: StoryData): TtsTarget[] {
   const targets: TtsTarget[] = []
   story.snippets.forEach((snippet, snippetIndex) => {
     if (snippet.type !== 'Talk') return
+    // 内心独白不发声：既不送翻译合成，也不计入 strict 缺失（导出前预检跳过）。
+    if (isThinkingTalkSnippet(snippet)) return
     const data = snippet.data as {
       ttsText?: string
       content: string
