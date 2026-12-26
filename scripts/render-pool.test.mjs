@@ -37,7 +37,13 @@ async function createPool(t, options = {}) {
     results.push({ taskId, ...result })
     options.onResult?.(taskId, result, pool)
   }
+  // Force the mocked Playwright path per pool instance: without this, machines with a local
+  // Chromium/Chrome binary bypass `chromium.launch` via DirectBrowser.launch and open a real page
+  // against 127.0.0.1:9881 while setTimeout is faked, hanging forever. `t.mock` restores after test.
+  t.mock.method(pool, 'resolveDirectExecutable', () => null)
+  let launchCalls = 0
   t.mock.method(chromium, 'launch', async () => {
+    launchCalls++
     const browser = new EventEmitter()
     browser.connected = true
     browser.pages = []
@@ -73,6 +79,10 @@ async function createPool(t, options = {}) {
     clock.uninstall()
   })
   await pool.start()
+  assert.ok(
+    launchCalls > 0,
+    'RenderPool must launch workers through mocked chromium.launch, never real DirectBrowser'
+  )
 
   function task(taskId, timeoutMs = 1_800_000, addedAt = Date.now()) {
     return {
