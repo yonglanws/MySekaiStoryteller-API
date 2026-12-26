@@ -25,6 +25,7 @@ const { SegmentCoordinator } = require(
 const { bakeStoryPlan } = require(path.join(root, 'out-host/common/export/storyPlan.js'))
 const { mixBgmCueSamples } = require(path.join(root, 'out-host/common/audio/bgm.js'))
 const { mixSeCueSamples } = require(path.join(root, 'out-host/common/audio/se.js'))
+const { softLimitSample } = require(path.join(root, 'out-host/common/audio/limiter.js'))
 const ffmpeg = require(path.join(root, 'out-host/shared/ffmpeg.js'))
 
 function makeStereoWav(sampleRate, durationSec, fn) {
@@ -400,7 +401,7 @@ test('mixAudioPlan & computeLipSync achieve 1:1 parity with AudioMuxer, bgm.ts, 
   const rsDecoded = readStereoWavSamples(outWav)
   let maxDiff = 0
   for (let i = 0; i < totalSamples; i++) {
-    maxDiff = Math.max(maxDiff, Math.abs(rsDecoded.left[i] - jsLeft[i]))
+    maxDiff = Math.max(maxDiff, Math.abs(rsDecoded.left[i] - softLimitSample(jsLeft[i])))
   }
   assert.ok(maxDiff < 1e-3, `Rust vs JS mix max sample diff=${maxDiff} exceeds 16-bit tolerance`)
 

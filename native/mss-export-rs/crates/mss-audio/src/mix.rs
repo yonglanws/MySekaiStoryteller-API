@@ -899,13 +899,35 @@ fn mix_bgm_plan(
     }
 }
 
-fn float_to_i16_sample(sample: f32) -> i16 {
-    let clamped = sample.clamp(-1.0, 1.0);
-    if clamped < 0.0 {
-        (clamped * 32768.0) as i16
-    } else {
-        (clamped * 32767.0) as i16
+const LIMITER_KNEE: f32 = 0.75;
+const LIMITER_CEILING: f32 = 0.8912509;
+
+/// -1 dBFS soft-knee limiter shared by WAV writing and AAC s16le stdin encoding.
+fn soft_limit_sample(sample: f32) -> f32 {
+    if !sample.is_finite() {
+        return 0.0;
     }
+    let ax = sample.abs();
+    if ax <= LIMITER_KNEE {
+        return sample;
+    }
+    let sign = if sample < 0.0 { -1.0 } else { 1.0 };
+    let range = LIMITER_CEILING - LIMITER_KNEE;
+    let limited = LIMITER_KNEE + range * ((ax - LIMITER_KNEE) / range).tanh();
+    sign * limited.min(LIMITER_CEILING)
+}
+
+fn float_to_i16_sample(sample: f32) -> i16 {
+    // floor(0.8912509 * 32768) = 29204: rounding at the asymptotic ceiling must never round up
+    // past -1 dBFS (0.8912509 * 32768 = 29204.5095 would otherwise round to 29205 on negatives).
+    let max_ceiling_i16 = (LIMITER_CEILING as f64 * 32768.0).floor() as i32;
+    let limited = soft_limit_sample(sample) as f64;
+    let rounded = if limited < 0.0 {
+        (limited * 32768.0).round() as i32
+    } else {
+        (limited * 32767.0).round() as i32
+    };
+    rounded.clamp(-max_ceiling_i16, max_ceiling_i16) as i16
 }
 
 pub fn write_stereo_wav(output: &Path, left: &[f32], right: &[f32]) -> Result<u64, String> {
@@ -1070,6 +1092,55 @@ mod tests {
             raw.extend_from_slice(&s.to_le_bytes());
         }
         std::fs::write(path, &raw).unwrap();
+    }
+
+    #[test]
+    fn soft_limit_and_i16_round_vectors() {
+        assert_eq!(soft_limit_sample(0.5), 0.5);
+        assert_eq!(soft_limit_sample(0.75), 0.75);
+        assert_eq!(soft_limit_sample(-0.75), -0.75);
+        assert_eq!(soft_limit_sample(f32::NAN), 0.0);
+        assert_eq!(soft_limit_sample(f32::INFINITY), 0.0);
+        assert_eq!(soft_limit_sample(f32::NEG_INFINITY), 0.0);
+        assert_eq!(float_to_i16_sample(f32::NAN), 0);
+        assert_eq!(float_to_i16_sample(f32::INFINITY), 0);
+        assert_eq!(float_to_i16_sample(f32::NEG_INFINITY), 0);
+
+        let l15 = soft_limit_sample(1.5);
+        assert!(l15 > 0.75 && l15 <= LIMITER_CEILING, "soft knee 1.5 -> {l15}");
+        assert!(soft_limit_sample(-1.5).abs() <= LIMITER_CEILING && soft_limit_sample(-1.5) < -0.75);
+        assert!(soft_limit_sample(1e9) <= LIMITER_CEILING && soft_limit_sample(1e9) > 0.89);
+
+        // Rounding (not truncation) on exact half-LSB fractions, symmetric for negatives.
+        // -0.5/32768 and -1.5/32768 are exact in binary f32 (power-of-two denominator);
+        // old `as i16` truncation returned 0 / -1 while round returns -1 / -2.
+        assert_eq!(float_to_i16_sample(-0.5 / 32768.0), -1);
+        assert_eq!(float_to_i16_sample(-1.5 / 32768.0), -2);
+        assert_eq!(float_to_i16_sample(0.4 / 32767.0), 0);
+        assert_eq!(float_to_i16_sample(0.6 / 32767.0), 1);
+        assert_eq!(float_to_i16_sample(0.5), (0.5_f32 * 32767.0).round() as i16);
+        assert!(float_to_i16_sample(100.0) as f64 <= LIMITER_CEILING as f64 * 32768.0);
+        assert!(float_to_i16_sample(-100.0) as f64 >= -(LIMITER_CEILING as f64 * 32768.0));
+    }
+
+    #[test]
+    fn wav_output_never_exceeds_minus1_dbfs_ceiling() {
+        let tmp = std::env::temp_dir().join(format!("mss-limiter-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&tmp);
+        let out_wav = tmp.join("limited.wav");
+        let left: Vec<f32> = (0..4800).map(|i| if i % 2 == 0 { 3.0 } else { -3.0 }).collect();
+        let right: Vec<f32> = (0..4800).map(|i| if i % 3 == 0 { f32::NAN } else { 1.5 }).collect();
+        write_stereo_wav(&out_wav, &left, &right).unwrap();
+        let raw = std::fs::read(&out_wav).unwrap();
+        assert_eq!(&raw[0..4], b"RIFF");
+        let mut max_abs: f64 = 0.0;
+        for chunk in raw[44..].chunks_exact(2) {
+            let v = i16::from_le_bytes([chunk[0], chunk[1]]) as f64;
+            max_abs = max_abs.max(v.abs());
+        }
+        assert!(max_abs > 20000.0, "signal must not be silent, got {max_abs}");
+        assert!(max_abs <= (LIMITER_CEILING as f64 * 32768.0), "peak {max_abs} exceeded ceiling");
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     #[test]

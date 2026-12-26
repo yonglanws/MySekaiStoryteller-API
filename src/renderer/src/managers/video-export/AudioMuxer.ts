@@ -1,6 +1,9 @@
 import { ExportLogger } from './ExportLogger'
 import { mixBgmCueSamples, type BgmCue, type BgmSampleCue } from '../../../../common/audio/bgm'
 import { mixSeCueSamples, type SeBufferCue } from '../../../../common/audio/se'
+import { floatToI16SoftLimited, softLimitSample } from '../../../../common/audio/limiter'
+
+export { softLimitSample }
 
 export const ACF_GAIN_BGM = 0.75
 export const ACF_GAIN_SE = 0.8
@@ -883,7 +886,7 @@ export class AudioMuxer {
   /**
    * 混音直出 Int16 交错 PCM（48kHz 立体声）。
    * 与 mixAudioTracks + audioBufferToWav 的数学完全一致（BGM 循环、TTS 0.5 缩放、
-   * clamp、×0x8000/×0x7fff、L/R 交错），省去全时长 Float32Array 对、AudioBuffer
+   * -1 dBFS 软膝限幅、round 量化、L/R 交错），省去全时长 Float32Array 对、AudioBuffer
    * 拷贝与逐样本 DataView.setInt16——3 分钟立体声从千万次调用降为一次遍历。
    */
   async mixToInt16Interleaved(
@@ -900,12 +903,8 @@ export class AudioMuxer {
 
     const pcm = new Int16Array(totalSamples * 2)
     for (let i = 0; i < totalSamples; i++) {
-      let left = leftBuffer[i]
-      let right = rightBuffer[i]
-      left = left < -1 ? -1 : left > 1 ? 1 : left
-      right = right < -1 ? -1 : right > 1 ? 1 : right
-      pcm[i * 2] = left < 0 ? left * 0x8000 : left * 0x7fff
-      pcm[i * 2 + 1] = right < 0 ? right * 0x8000 : right * 0x7fff
+      pcm[i * 2] = floatToI16SoftLimited(leftBuffer[i])
+      pcm[i * 2 + 1] = floatToI16SoftLimited(rightBuffer[i])
     }
 
     this.logger.info(`Int16 interleaved PCM: samples=${totalSamples}, bytes=${pcm.byteLength}`)
@@ -934,12 +933,8 @@ export class AudioMuxer {
       const end = Math.min(totalSamples, start + chunk)
       const pcm = new Int16Array((end - start) * 2)
       for (let i = start; i < end; i++) {
-        let left = leftBuffer[i]
-        let right = rightBuffer[i]
-        left = left < -1 ? -1 : left > 1 ? 1 : left
-        right = right < -1 ? -1 : right > 1 ? 1 : right
-        pcm[(i - start) * 2] = left < 0 ? left * 0x8000 : left * 0x7fff
-        pcm[(i - start) * 2 + 1] = right < 0 ? right * 0x8000 : right * 0x7fff
+        pcm[(i - start) * 2] = floatToI16SoftLimited(leftBuffer[i])
+        pcm[(i - start) * 2 + 1] = floatToI16SoftLimited(rightBuffer[i])
       }
       yield pcm
       // 让出微任务，避免长时间同步混音阻塞渲染帧泵
@@ -1062,8 +1057,7 @@ export class AudioMuxer {
       for (let i = 0; i < length; i++) {
         for (let ch = 0; ch < numChannels; ch++) {
           const sample = channelData[ch][i]
-          const clampedSample = Math.max(-1, Math.min(1, sample))
-          const int16Value = clampedSample < 0 ? clampedSample * 0x8000 : clampedSample * 0x7fff
+          const int16Value = floatToI16SoftLimited(sample)
           view.setInt16(offset, int16Value, true)
           offset += 2
         }
