@@ -151,8 +151,12 @@ const RenderSchema = z.object({
   browserExecutablePath: z.string().default(''),
   extraChromeArgs: z.string().default(''),
   linuxGpuAngle: z.boolean().default(true),
-  /** 派发导出任务前要求的最小可用内存（MB）；0 = 关闭护栏 */
-  minFreeMemoryMb: z.number().default(0)
+  /**
+   * 派发导出任务前要求的最小可用内存（MB），默认 512；0 = 关闭护栏。
+   * Linux 下取 /proc/meminfo MemAvailable 与 cgroup 可用内存（memory.max - working set）的较小值，
+   * 低于阈值时暂缓派发新任务进池（看门狗 15s 周期内存恢复后自动继续）并暂停并行分段扩容。
+   */
+  minFreeMemoryMb: z.number().min(0).default(512)
 })
 
 const PathsSchema = z.object({

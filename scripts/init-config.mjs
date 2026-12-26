@@ -205,7 +205,7 @@ export function buildConfigYaml(cfg) {
   const workers = isLowMem ? 1 : 2
   const maxConcurrentExports = isLowMem ? 1 : 0
   const workerRecycleExports = isLowMem ? 2 : 5
-  const minFreeMemoryMb = isLowMem ? 1024 : 0
+  const minFreeMemoryMb = isLowMem ? 1024 : 512
   const ttsEnabled = cfg.tts !== 'none'
   const ttsProvider = cfg.tts === 'irodori' ? 'irodori' : 'gpt-sovits'
   const ttsApiBaseUrl =

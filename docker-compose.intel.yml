@@ -19,3 +19,4 @@ services:
     environment:
       MSS_GPU_MODE: intel
       LIBVA_DRIVER_NAME: '${LIBVA_DRIVER_NAME:-iHD}'
+      NODE_OPTIONS: '${NODE_OPTIONS:---max-old-space-size=3072}'

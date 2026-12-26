@@ -24,12 +24,16 @@ services:
       - '${MSS_HOST_PORT:-9881}:9881'
     init: true
     shm_size: 2gb
+    # V8 heap cap (3072MB) is ~50% of mem_limit (6g); the remaining ~3g covers Chromium, ffmpeg and Rust pipe RSS.
+    # If lowering mem_limit, lower NODE_OPTIONS accordingly to keep heap <= ~50% of container memory.
+    mem_limit: 6g
     env_file:
       - path: .env
         required: false
     environment:
       MALLOC_ARENA_MAX: '${MALLOC_ARENA_MAX:-2}'
       MALLOC_MMAP_THRESHOLD_: '${MALLOC_MMAP_THRESHOLD_:-131072}'
+      NODE_OPTIONS: '${NODE_OPTIONS:---max-old-space-size=3072}'
     volumes:
       - ./apifile:/app/apifile
       - ./resources:/app/resources

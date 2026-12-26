@@ -136,13 +136,18 @@ RUN sed -i 's/\r$//' /usr/local/bin/docker-entrypoint.sh \
     && chmod +x /usr/local/bin/docker-entrypoint.sh /app/native/mss-export-rs/target/release/mss-export-rs \
     && mkdir -p /app/apifile /app/resources /app/cache /app/personas
 
+# NODE_OPTIONS --max-old-space-size=3072 caps V8 old-space heap at ~50% of the default 6g container mem_limit,
+# leaving ~3g RSS headroom for Chromium renderers, ffmpeg and native Rust pipe buffers.
+# Note: --max-old-space-size only limits V8 heap, NOT ArrayBuffer/Buffer external memory, Rust Vec<u8> or child process RSS;
+# it works together with render.minFreeMemoryMb (cgroup memory guard) and bounded queues.
 ENV NODE_ENV=production \
     PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
     MSS_FFMPEG_PATH=/usr/bin/ffmpeg \
     MSS_HOST=0.0.0.0 \
     MSS_PORT=9881 \
     MALLOC_ARENA_MAX=2 \
-    MALLOC_MMAP_THRESHOLD_=131072
+    MALLOC_MMAP_THRESHOLD_=131072 \
+    NODE_OPTIONS=--max-old-space-size=3072
 
 EXPOSE 9881
 

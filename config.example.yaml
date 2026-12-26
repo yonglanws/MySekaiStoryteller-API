@@ -105,8 +105,8 @@ render:
   extraChromeArgs: ""             # 附加 Chrome 启动参数，空格分隔（env: MSS_CHROME_ARGS）
                                   # Linux NVIDIA 无桌面示例: "--use-angle=vulkan"（同时把 linuxGpuAngle 设 false）
   linuxGpuAngle: true             # Linux 上自动追加 --use-angle=gl；无 X 的 NVIDIA 机器请设 false（env: MSS_LINUX_GPU_ANGLE）
-  minFreeMemoryMb: 0              # 派发导出任务前要求的最小可用内存 MB（0 = 关闭护栏）；
-                                  # 内存紧张的服务器可设 1500 之类，暂缓派发避免 OOM（env: MSS_MIN_FREE_MEMORY_MB）
+  minFreeMemoryMb: 512            # 派发导出任务前要求的最小可用内存 MB（默认 512 防容器 OOM，0 = 关闭护栏）；
+                                  # 可用内存不足时暂缓派发并在内存恢复后自动继续，内存紧张服务器可设 1500（env: MSS_MIN_FREE_MEMORY_MB）
 
 # ---------------------------------------------------------------------------
 # 路径（相对仓库根，也可写绝对路径）

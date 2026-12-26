@@ -40,7 +40,7 @@
     "test:rust": "node scripts/export/build-rust-exporter.mjs --test",
     "build": "npm run typecheck && npm run build:web && npm run build:host",
     "init": "node scripts/init-config.mjs",
-    "start": "node out-host/host/main.js",
+    "start": "node --max-old-space-size=3072 out-host/host/main.js",
     "fetch:models": "npm run build:host && node out-host/host/tools/fetchAssets.js",
     "fetch:media": "npm run build:host && node out-host/host/tools/fetchMedia.js",
     "test": "npm run build:host && node scripts/run-tests.mjs",

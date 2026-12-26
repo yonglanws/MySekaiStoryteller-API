@@ -61,6 +61,7 @@ docker compose -f docker-compose.yml -f docker-compose.nvidia.yml up -d
 ```
 
 - **低内存主机 / NAS（4~8 GB RAM）**：在 `.env` 中设置 `MSS_MEMORY_PROFILE=low`（自动应用 `workers=1`、`maxConcurrentExports=1`、`workerRecycleExports=2`、`fps=30`、`fastFps=30`、`renderScale=1.0`；需注释 `.env` 中显式的 `MSS_VIDEO_FPS` / `MSS_FAST_FPS` 以免覆盖）。
+- **内存配额与 Node 堆顶**：默认 compose 配置 `mem_limit: 6g` 与 `NODE_OPTIONS=--max-old-space-size=3072`（V8 堆顶约为容器内存上限的 50%，其余留给 Chromium、ffmpeg 与 Rust 原生管道）。调小 `mem_limit` 时请同步调小 `NODE_OPTIONS`；裸机 `npm start` 也已自带 `--max-old-space-size=3072`（Windows / Linux 通用 CLI 参数）。`--max-old-space-size` 只限制 V8 堆，不限制堆外 Buffer、Rust 缓冲或子进程 RSS，配合默认 `minFreeMemoryMb: 512` 内存护栏共同防 OOM。
 - **自定义人设叠加**：默认已打包 `/app/personas/pjsk`；如需扩展或覆盖同名角色，在 `docker-compose.yml` 挂载 `./custom-personas:/app/custom-personas:ro` 并设置 `MSS_LLM_PERSONA_DIRS=/app/personas/pjsk,/app/custom-personas`（切勿直接覆盖挂载 `/app/personas`）。
 - **GPU 预设**：可通过 `MSS_GPU_PROFILE`（或 `MSS_GPU_MODE`）在 `auto` / `intel` / `nvidia` / `amd` / `cpu` 间一键切换。完整参数与挂载说明见 [部署指南](doc/host-deployment.md#docker-一键部署)。
 
@@ -137,7 +138,7 @@ node -e 'const fs = require("node:fs"); process.stdout.write(JSON.stringify({sto
 | `npm run init` | 交互式配置向导：生成 `config.yaml` 与 `.env`（支持 `--non-interactive`） |
 | `npm run build` | 类型检查 + 打包前端渲染页 + 编译 Node 宿主 |
 | `npm run build:rust` / `test:rust` | 编译 / 测试原生 Rust 导出与混音扩展（`native/mss-export-rs`） |
-| `npm start` | 启动服务（`node out-host/host/main.js`，自动加载 `.env`） |
+| `npm start` | 启动服务（`node --max-old-space-size=3072 out-host/host/main.js`，默认带 V8 堆顶，自动加载 `.env`） |
 | `npm run typecheck` | 分别检查宿主和渲染器 TypeScript 类型 |
 | `npm run lint` / `npm run format:check` | ESLint 与 Prettier 代码格式检查 |
 | `npm test` / `npm run test:all` / `test:stories` | 核心回归 / 自动发现全量单元测试 / 官方基线与 AI 剧本测试 |
