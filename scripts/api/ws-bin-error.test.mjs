@@ -44,7 +44,11 @@ test('P0-1: /bridge/ws-bin survives socket error (TCP RST) and cleans up connect
   while (hub.binarySockets.size > 0 && Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, 25))
   }
-  assert.equal(hub.binarySockets.size, 0, 'errored binary socket must be removed from wsHub tracking')
+  assert.equal(
+    hub.binarySockets.size,
+    0,
+    'errored binary socket must be removed from wsHub tracking'
+  )
 
   const health = await new Promise((resolve, reject) => {
     http

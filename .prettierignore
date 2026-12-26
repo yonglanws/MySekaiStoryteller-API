@@ -23,3 +23,5 @@ documents
 config.example.yaml
 personas
 native/mss-export-rs/target
+doc/optimization-audit-2026-12-18.md
+doc/cross-repo-parity-2026-12-26.md
