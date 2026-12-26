@@ -8,8 +8,9 @@ import {
   type IrodoriLineOverride,
   type IrodoriVoiceConfig
 } from '../../../common/tts/irodori'
-import { isJapaneseSpeechText } from '../../../common/tts/speechText'
+import { hasSpeakableSpeechText, isJapaneseSpeechText } from '../../../common/tts/speechText'
 import { normalizeVoiceUnit } from '../../../common/tts/voiceUnit'
+import { isIrodoriV5Rf } from '../../../common/tts/irodoriV5'
 
 export type TtsProvider = 'gpt-sovits' | 'irodori'
 
@@ -174,6 +175,126 @@ const LEASE_RELEASE_TIMEOUT_MS = 5000
 /** 切 GPT/SoVITS 权重是加载几百 MB 模型，给足时间 */
 const WEIGHT_SWITCH_TIMEOUT_MS = 120000
 
+/** 缓存键盐：版本化，防止不同请求结构跨版本碰撞；payload 本身不含 API 密钥，且绝不打印原始缓存输入。 */
+const IRODORI_CACHE_SALT = 'sekai-theater/irodori-effective-http-cache/v2'
+
+function canonicalJsonForCache(value: unknown): string {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'null'
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => canonicalJsonForCache(item === undefined ? null : item)).join(',')}]`
+  }
+  const record = value as Record<string, unknown>
+  const keys = Object.keys(record)
+    .filter((key) => record[key] !== undefined)
+    .sort()
+  return `{${keys.map((key) => `${JSON.stringify(key)}:${canonicalJsonForCache(record[key])}`).join(',')}}`
+}
+
+function utf8Bytes(value: string): number[] {
+  const bytes: number[] = []
+  for (const ch of value) {
+    const cp = ch.codePointAt(0) ?? 0
+    if (cp < 0x80) bytes.push(cp)
+    else if (cp < 0x800) bytes.push(0xc0 | (cp >> 6), 0x80 | (cp & 0x3f))
+    else if (cp < 0x10000) {
+      bytes.push(0xe0 | (cp >> 12), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f))
+    } else {
+      bytes.push(
+        0xf0 | (cp >> 18),
+        0x80 | ((cp >> 12) & 0x3f),
+        0x80 | ((cp >> 6) & 0x3f),
+        0x80 | (cp & 0x3f)
+      )
+    }
+  }
+  return bytes
+}
+
+/** 纯 TypeScript SHA-256（浏览器与 Node vm 沙箱均可用，不依赖 node:crypto）。 */
+function sha256Hex(input: string): string {
+  const K = [
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+  ]
+  const H = [
+    0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19
+  ]
+  const bytes = utf8Bytes(input)
+  const byteLen = bytes.length
+  const bitLenLo = (byteLen * 8) >>> 0
+  const bitLenHi = Math.floor(byteLen / 0x20000000) >>> 0
+  bytes.push(0x80)
+  while (bytes.length % 64 !== 56) bytes.push(0)
+  bytes.push(
+    (bitLenHi >>> 24) & 0xff,
+    (bitLenHi >>> 16) & 0xff,
+    (bitLenHi >>> 8) & 0xff,
+    bitLenHi & 0xff,
+    (bitLenLo >>> 24) & 0xff,
+    (bitLenLo >>> 16) & 0xff,
+    (bitLenLo >>> 8) & 0xff,
+    bitLenLo & 0xff
+  )
+
+  const w = new Array<number>(64)
+  const rotr = (x: number, n: number): number => (x >>> n) | (x << (32 - n))
+  for (let offset = 0; offset < bytes.length; offset += 64) {
+    for (let i = 0; i < 16; i += 1) {
+      const j = offset + i * 4
+      w[i] = ((bytes[j] << 24) | (bytes[j + 1] << 16) | (bytes[j + 2] << 8) | bytes[j + 3]) >>> 0
+    }
+    for (let i = 16; i < 64; i += 1) {
+      const s0 = (rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3)) >>> 0
+      const s1 = (rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10)) >>> 0
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0
+    }
+    let a = H[0]
+    let b = H[1]
+    let c = H[2]
+    let d = H[3]
+    let e = H[4]
+    let f = H[5]
+    let g = H[6]
+    let h = H[7]
+    for (let i = 0; i < 64; i += 1) {
+      const s1 = (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) >>> 0
+      const ch = ((e & f) ^ (~e & g)) >>> 0
+      const temp1 = (h + s1 + ch + K[i] + w[i]) >>> 0
+      const s0 = (rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) >>> 0
+      const maj = ((a & b) ^ (a & c) ^ (b & c)) >>> 0
+      const temp2 = (s0 + maj) >>> 0
+      h = g
+      g = f
+      f = e
+      e = (d + temp1) >>> 0
+      d = c
+      c = b
+      b = a
+      a = (temp1 + temp2) >>> 0
+    }
+    H[0] = (H[0] + a) >>> 0
+    H[1] = (H[1] + b) >>> 0
+    H[2] = (H[2] + c) >>> 0
+    H[3] = (H[3] + d) >>> 0
+    H[4] = (H[4] + e) >>> 0
+    H[5] = (H[5] + f) >>> 0
+    H[6] = (H[6] + g) >>> 0
+    H[7] = (H[7] + h) >>> 0
+  }
+  return H.map((word) => word.toString(16).padStart(8, '0')).join('')
+}
+
+/** 以有效 HTTP 请求体的规范 JSON 哈希生成 Irodori 缓存键：任何影响请求输出的字段变化都会失效缓存。 */
+export function buildIrodoriCacheKey(payload: Record<string, unknown>): string {
+  return sha256Hex(`${IRODORI_CACHE_SALT}:${canonicalJsonForCache(payload)}`)
+}
+
 export class TTSService {
   private readonly logger: Logger<ILogObj>
   private config: TTSConfig
@@ -330,6 +451,8 @@ export class TTSService {
     }
 
     // 仅用于本地语种判定：剥离 v5 ASCII 方括号标签与作用域标签，不改写实际发送的 text。
+    // 顺序要求：非语言/纯标签/剥后为空/纯标点行先判 non_verbal_skip 或交归一化护栏，
+    // 不要让它们先撞 isJapaneseSpeechText 被判成翻译失败 error。
     const speechLangProbe =
       this.config.provider === 'irodori'
         ? text
@@ -337,7 +460,20 @@ export class TTSService {
             .replace(/<\/?[A-Za-z][A-Za-z0-9_-]*>/g, '')
             .trim()
         : text
-    if (this.config.provider === 'irodori' && !isJapaneseSpeechText(speechLangProbe)) {
+    if (this.config.provider === 'irodori' && !speechLangProbe) {
+      return {
+        audioBuffer: new ArrayBuffer(0),
+        duration: 0,
+        success: false,
+        error: 'Skipped empty or non-verbal Irodori TTS input',
+        kind: 'non_verbal_skip'
+      }
+    }
+    if (
+      this.config.provider === 'irodori' &&
+      hasSpeakableSpeechText(speechLangProbe) &&
+      !isJapaneseSpeechText(speechLangProbe)
+    ) {
       // 绝不把中文/非日文送去 Irodori：宁可这一句没有声音，也不能读出错误语言。
       const message = `IrodoriTTS requires Japanese text; refusing non-Japanese line: "${text.slice(0, 30)}"`
       this.logger.error(message)
@@ -511,11 +647,21 @@ export class TTSService {
     const timbreLockMode = this.config.irodori.timbreLockMode ?? 'normal'
     const voice = resolveIrodoriVoice(base, charConfig?.emotions, emotion, {
       timbreLockMode,
-      lineOverride
+      lineOverride,
+      variant: this.config.irodori.variant
     })
     const refs = (voice.refAudioPaths ?? []).map((item) => item.trim()).filter(Boolean)
-    if (!refs.length && !voice.refAudioPath?.trim()) {
-      // 角色未在 tts.characters 配置音色（且没有全局默认参考音频）：这是预期静默，
+    const effectiveVoiceCaption =
+      typeof (lineOverride?.voiceCaption ?? this.config.irodori.voiceCaption) === 'string'
+        ? String(lineOverride?.voiceCaption ?? this.config.irodori.voiceCaption).trim()
+        : ''
+    const canUseVoiceCaption =
+      isIrodoriV5Rf(this.config.irodori.variant) &&
+      Boolean(effectiveVoiceCaption) &&
+      !refs.length &&
+      !voice.refAudioPath?.trim()
+    if (!refs.length && !voice.refAudioPath?.trim() && !canUseVoiceCaption) {
+      // 角色未在 tts.characters 配置音色（且没有全局默认参考音频/可用 voice_caption）：这是预期静默，
       // 按文案估算时长，不应报成 Irodori 服务合成失败。
       return {
         audioBuffer: new ArrayBuffer(0),
@@ -523,55 +669,6 @@ export class TTSService {
         success: false,
         error: `No reference audio configured for character: ${characterName}`,
         kind: 'unconfigured_voice'
-      }
-    }
-
-    const cacheKey = [
-      'irodori',
-      this.config.irodori.variant ?? 'v4',
-      lineOverride?.durationScale ?? this.config.irodori.durationScale ?? '',
-      lineOverride?.continuationWav ?? this.config.irodori.continuationWav ?? '',
-      lineOverride?.originalText ?? this.config.irodori.originalText ?? '',
-      lineOverride?.numCandidates ?? this.config.irodori.numCandidates ?? '',
-      (lineOverride?.clarityStyleEnabled ?? this.config.irodori.clarityStyleEnabled)
-        ? 'clarity1'
-        : 'clarity0',
-      characterName,
-      emotion,
-      timbreLockMode,
-      lineOverride?.ttsCaption ?? '',
-      lineOverride?.ttsSpeed ?? '',
-      lineOverride?.ttsSpecialScene ? '1' : '0',
-      lineOverride?.cfgScaleCaption ?? '',
-      speedFactor ?? this.config.speedFactor,
-      voice.refAudioPath ?? '',
-      refs.join(','),
-      voice.loraAdapter ?? '',
-      voice.caption ?? '',
-      voice.speed ?? '',
-      voice.numSteps ?? this.config.irodori.numSteps ?? '',
-      voice.cfgScaleSpeaker ?? this.config.irodori.cfgScaleSpeaker ?? '',
-      voice.cfgScaleCaption ?? this.config.irodori.cfgScaleCaption ?? '',
-      voice.cfgScaleText ?? this.config.irodori.cfgScaleText ?? '',
-      voice.speakerKvScale ?? this.config.irodori.speakerKvScale ?? '',
-      this.config.irodori.specialSceneCfgScaleCaption ?? '',
-      this.config.irodori.speakerKvMinT ?? '',
-      text
-    ].join(':')
-    const cached = this.audioCache.get(cacheKey)
-    if (cached) {
-      cached.timestamp = Date.now()
-      return cached.result
-    }
-
-    const baseUrl = this.normalizeBaseUrl(this.config.apiBaseUrl)
-    if (!baseUrl) {
-      return {
-        audioBuffer: new ArrayBuffer(0),
-        duration: 0,
-        success: false,
-        error: `Invalid TTS apiBaseUrl: ${this.config.apiBaseUrl}`,
-        kind: 'error'
       }
     }
 
@@ -584,6 +681,15 @@ export class TTSService {
       speedFactor ?? this.config.speedFactor,
       effectiveOverride
     )
+    // 缓存键直接覆盖有效 HTTP 请求体（含 text/caption/style_caption/CFG/steps/duration/speed/seed/
+    // chunking/ref/continuation/voice_caption/variant 等全部生效字段），避免新增参数漏进旧拼接键。
+    const cacheKey = buildIrodoriCacheKey(payload)
+    const cached = this.audioCache.get(cacheKey)
+    if (cached) {
+      cached.timestamp = Date.now()
+      return cached.result
+    }
+
     if (!String(payload.input ?? '').trim()) {
       return {
         audioBuffer: new ArrayBuffer(0),
@@ -591,6 +697,17 @@ export class TTSService {
         success: false,
         error: 'Skipped empty or non-verbal Irodori TTS input',
         kind: 'non_verbal_skip'
+      }
+    }
+
+    const baseUrl = this.normalizeBaseUrl(this.config.apiBaseUrl)
+    if (!baseUrl) {
+      return {
+        audioBuffer: new ArrayBuffer(0),
+        duration: 0,
+        success: false,
+        error: `Invalid TTS apiBaseUrl: ${this.config.apiBaseUrl}`,
+        kind: 'error'
       }
     }
     const irodoriMeta = (payload.irodori ?? {}) as Record<string, unknown>

@@ -11,8 +11,11 @@ import {
   isIrodoriV5,
   isIrodoriV5Mf,
   isIrodoriV5Rf,
+  isNonEnglishStyleCaption,
   resolveV5StyleCaption,
-  sanitizeV5TaggedText
+  sanitizeV5TaggedText,
+  stripIrodoriV5Emojis,
+  truncateV5StyleCaption
 } from './irodoriV5'
 
 export type IrodoriResponseFormat = 'wav' | 'mp3' | 'ogg'
@@ -45,7 +48,7 @@ export interface IrodoriDefaults {
   clarityStyleEnabled?: boolean
   /** v5-mf：清晰度 style_caption 兜底文本（缺省用内置默认） */
   defaultStyleCaption?: string
-  /** v5-mf：候选采样数（>1 时发送 num_candidates） */
+  /** v5 HTTP 客户端强制 num_candidates=1（服务端只返回首个候选音频） */
   numCandidates?: number
   /** v5-mf：续写参考音频（需与 originalText 同时非空才发送） */
   continuationWav?: string
@@ -57,6 +60,10 @@ export interface IrodoriDefaults {
   cfgScaleStyle?: number
   /** v5-rf：可选 tag CFG 强度 */
   cfgScaleTag?: number
+  /** v5-rf：可选 voice_caption（仅在没有参考音频时生效，与 ref_wav/ref_wavs 互斥） */
+  voiceCaption?: string
+  /** v5-rf：可选 voice_caption CFG 强度（cfg_scale_voice） */
+  cfgScaleVoice?: number
 }
 
 export interface IrodoriVoiceConfig {
@@ -78,6 +85,10 @@ export interface IrodoriVoiceConfig {
   cfgScaleText?: number
   /** 角色/情绪级覆盖：早期去噪说话人 K/V 缩放；0 表示关闭（不填沿用全局 speakerKvScale） */
   speakerKvScale?: number
+  /** v5-rf：可选 voice_caption（与参考音频互斥；有参考音频时参考音频优先） */
+  voiceCaption?: string
+  /** v5-rf：可选 cfg_scale_voice */
+  cfgScaleVoice?: number
 }
 
 export interface IrodoriEmotionConfig extends IrodoriVoiceConfig {
@@ -95,7 +106,7 @@ export interface IrodoriLineOverride {
   clarityStyleEnabled?: boolean
   /** v5-mf 逐句覆盖：默认清晰度 style_caption */
   defaultStyleCaption?: string
-  /** v5-mf 逐句覆盖：候选采样数 */
+  /** v5 HTTP 客户端强制 num_candidates=1（此覆盖不改变 HTTP num_candidates） */
   numCandidates?: number
   /** v5-mf 逐句覆盖：续写参考音频 */
   continuationWav?: string
@@ -109,11 +120,17 @@ export interface IrodoriLineOverride {
   cfgScaleStyle?: number
   /** v5-rf 逐句覆盖：可选 tag CFG */
   cfgScaleTag?: number
+  /** v5-rf 逐句覆盖：voice_caption（与参考音频互斥） */
+  voiceCaption?: string
+  /** v5-rf 逐句覆盖：cfg_scale_voice */
+  cfgScaleVoice?: number
 }
 
 export interface ResolveIrodoriVoiceOptions {
   timbreLockMode?: IrodoriTimbreLockMode
   lineOverride?: IrodoriLineOverride
+  /** 变体（默认 v4）：v5 使用英文 style_caption 清洗规则 */
+  variant?: string
 }
 
 export interface NormalizedIrodoriSpeech {
@@ -330,10 +347,23 @@ function stripSadPositiveCaptionClauses(caption: string): string {
 export function sanitizeIrodoriCaption(
   caption: string,
   emotion?: string,
-  options?: { requireKanaForCjk?: boolean }
+  options?: { requireKanaForCjk?: boolean; variant?: string; ttsVariant?: string }
 ): string {
   const raw = text(caption)
   if (!raw) return ''
+
+  const variant = options?.variant ?? options?.ttsVariant
+  if (isIrodoriV5(variant)) {
+    // v5 style_caption：英文自由文本，保留 "..." 省略号，不做日语假名/伤心句日语模板处理；
+    // 上限 256 token 且 <= 1000 字符，按词/子句边界截断（绝不硬切 120 字符）。
+    const v5Cleaned = raw
+      .replace(/[\r\n\t]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .replace(/(?:\s*,\s*){2,}/g, ', ')
+      .replace(/^[,、\s]+|[,、\s]+$/g, '')
+      .trim()
+    return truncateV5StyleCaption(v5Cleaned, 256, 1000)
+  }
 
   let cleaned = raw.replace(/[\r\n\t]+/g, ' ').replace(IDENTITY_CONFLICT_PATTERN, '')
 
@@ -595,12 +625,20 @@ export function resolveIrodoriVoice(
     }
   }
 
-  // 逐句 caption 覆盖（清洗身份冲突词与伤心句中的积极笑颜词根）
-  const lineCaption = sanitizeIrodoriCaption(lineOverride?.ttsCaption ?? '', label, {
-    requireKanaForCjk: true
-  })
-  if (lineCaption) {
+  // 逐句 caption 覆盖（v4 清洗身份冲突词与伤心句积极词根；v5 保留英文 style_caption）
+  const isV5 = isIrodoriV5(options?.variant)
+  const capOpts = isV5
+    ? { variant: options?.variant, requireKanaForCjk: false }
+    : { requireKanaForCjk: true }
+  const lineCaption = sanitizeIrodoriCaption(lineOverride?.ttsCaption ?? '', label, capOpts)
+  if (lineCaption && (!isV5 || !isNonEnglishStyleCaption(lineCaption))) {
     merged.caption = lineCaption
+  } else if (isV5) {
+    if (merged.caption !== undefined) {
+      const cleanedBase = sanitizeIrodoriCaption(merged.caption, label, capOpts)
+      merged.caption =
+        cleanedBase && !isNonEnglishStyleCaption(cleanedBase) ? cleanedBase : undefined
+    }
   } else if (merged.caption !== undefined) {
     merged.caption =
       sanitizeIrodoriCaption(merged.caption, label, { requireKanaForCjk: true }) || undefined
@@ -644,25 +682,45 @@ export function buildIrodoriSpeechRequest(
   const isV5Mf = isIrodoriV5Mf(defaults.variant)
   const isV5Rf = isIrodoriV5Rf(defaults.variant)
   const overrideEmotion = lineOverride?.emotion
+  const captionOpts = isV5
+    ? { variant: defaults.variant, requireKanaForCjk: false }
+    : { requireKanaForCjk: true }
   const cleanedLineCaption = lineOverride?.ttsCaption?.trim()
-    ? sanitizeIrodoriCaption(lineOverride.ttsCaption, overrideEmotion, { requireKanaForCjk: true })
+    ? sanitizeIrodoriCaption(lineOverride.ttsCaption, overrideEmotion, captionOpts)
     : ''
   const rawCaption = cleanedLineCaption || voice.caption
   let finalInput = ''
   let finalCaption = ''
   if (isV5) {
-    // v5 使用内联英文标签表达情绪，跳过 v4 的非语言 emoji 注入/欢快表情剥离，
-    // 保留台词中已有的显式 emoji，再做 v5 标签清洗与非语言裸标点护栏。
-    const v5Source = String(input ?? '').replace(UNSAFE_EMOJI_PATTERN, '')
+    // v5：input 中所有 emoji、🎵、♪ 全部剥除（不注入 v4 副语言 emoji，不套用 emoji 预算）。
+    const v5Source = stripIrodoriV5Emojis(String(input ?? ''))
     const probe = v5Source
       .replace(/\[[^\]]*\]/g, '')
       .replace(/<\/?[A-Za-z][A-Za-z0-9_-]*>/g, '')
       .trim()
+    const continuationWav = text(lineOverride?.continuationWav ?? defaults.continuationWav)
+    const originalText = text(lineOverride?.originalText ?? defaults.originalText)
+    const isContinuation = Boolean(continuationWav && originalText)
     finalInput =
       !probe || BARE_NON_VERBAL_PATTERN.test(probe)
         ? ''
-        : sanitizeV5TaggedText(v5Source, { emotion: overrideEmotion })
-    finalCaption = sanitizeIrodoriCaption(rawCaption ?? '', overrideEmotion)
+        : stripIrodoriV5Emojis(
+            sanitizeV5TaggedText(v5Source, {
+              emotion: overrideEmotion,
+              ensureLeadingTag: !isContinuation
+            })
+          )
+    // style_caption 只用英文 caption；日文静态默认 caption 不回落进 style_caption，留空交给清晰度/情绪兜底。
+    const cleanedVoiceCaption = text(voice.caption)
+      ? sanitizeIrodoriCaption(text(voice.caption), overrideEmotion, captionOpts)
+      : ''
+    const englishLineCaption =
+      cleanedLineCaption && !isNonEnglishStyleCaption(cleanedLineCaption) ? cleanedLineCaption : ''
+    const englishVoiceCaption =
+      cleanedVoiceCaption && !isNonEnglishStyleCaption(cleanedVoiceCaption)
+        ? cleanedVoiceCaption
+        : ''
+    finalCaption = englishLineCaption || englishVoiceCaption
   } else {
     const normalized = normalizeIrodoriSpeechText(input, rawCaption, overrideEmotion)
     finalInput = normalized.skip ? '' : normalized.text
@@ -766,48 +824,51 @@ export function buildIrodoriSpeechRequest(
   }
 
   if (isV5) {
-    delete irodori.lora_adapter
     delete irodori.caption
     const clarityStyleEnabled =
       lineOverride?.clarityStyleEnabled ?? defaults.clarityStyleEnabled ?? false
     const styleCaption = resolveV5StyleCaption(finalCaption, {
       clarityEnabled: clarityStyleEnabled,
-      defaultStyleCaption: lineOverride?.defaultStyleCaption ?? defaults.defaultStyleCaption
+      defaultStyleCaption: lineOverride?.defaultStyleCaption ?? defaults.defaultStyleCaption,
+      emotion: overrideEmotion
     })
     if (styleCaption) irodori.style_caption = styleCaption
+    // duration_scale 原样下发，不与 speed 预除：服务端按 duration_scale / payload.speed 合并计算。
     const lineDurationScale = lineOverride?.durationScale ?? defaults.durationScale
     if (Number.isFinite(lineDurationScale)) irodori.duration_scale = lineDurationScale
-    const numCandidates = lineOverride?.numCandidates ?? defaults.numCandidates
-    if (typeof numCandidates === 'number' && Number.isFinite(numCandidates) && numCandidates > 1) {
-      irodori.num_candidates = numCandidates
-    }
+    // ylws HTTP 封装只编码 result.audio（第一个候选），2..N 候选会被丢弃：客户端强制 num_candidates=1。
+    irodori.num_candidates = 1
     const continuationWav = text(lineOverride?.continuationWav ?? defaults.continuationWav)
     const originalText = text(lineOverride?.originalText ?? defaults.originalText)
     if (continuationWav && originalText) {
       irodori.continuation_wav = continuationWav
-      irodori.original_text = originalText
+      irodori.original_text = stripIrodoriV5Emojis(originalText) || originalText
     }
   }
 
   if (isV5Mf) {
+    // MeanFlow 蒸馏版：固定 4 步，无 voice_caption、无可调 CFG、无 LoRA、无 speaker_kv_*。
+    delete irodori.lora_adapter
     delete irodori.cfg_scale_text
     delete irodori.cfg_scale_caption
     delete irodori.cfg_scale_speaker
+    delete irodori.cfg_scale_style
+    delete irodori.cfg_scale_tag
+    delete irodori.cfg_scale_voice
+    delete irodori.t_schedule_mode
     delete irodori.speaker_kv_scale
     delete irodori.speaker_kv_min_t
     delete irodori.speaker_kv_max_layers
-    const requestedSteps = voice.numSteps ?? defaults.numSteps
-    irodori.num_steps =
-      Number.isFinite(requestedSteps) && requestedSteps > 0 ? Math.min(4, requestedSteps) : 4
+    delete irodori.voice_caption
+    irodori.num_steps = 4
   }
 
   if (isV5Rf) {
-    // RF 非 MeanFlow：保留完整 CFG 与 speaker_kv_*，num_steps 默认 24、上限 40（不压到 4）。
+    // 标准 RF：默认 num_steps=40（仅 t_schedule_mode === 'nonuniform' 时默认/固定 24），上限 40。
+    // 支持 cfg_scale_*、lora_adapter 透传（服务端 IRODORI_V5_DISABLE_LORA=0 时生效）及有参考音频时的 speaker_kv_*。
     const defaultsExtra = defaults as unknown as Record<string, unknown>
     const overrideExtra = (lineOverride ?? {}) as Record<string, unknown>
     const requestedSteps = voice.numSteps ?? defaults.numSteps
-    irodori.num_steps =
-      Number.isFinite(requestedSteps) && requestedSteps > 0 ? Math.min(40, requestedSteps) : 24
 
     const tScheduleMode = text(
       lineOverride?.tScheduleMode ??
@@ -816,6 +877,12 @@ export function buildIrodoriSpeechRequest(
         defaultsExtra.t_schedule_mode
     )
     if (tScheduleMode) irodori.t_schedule_mode = tScheduleMode
+    irodori.num_steps =
+      tScheduleMode === 'nonuniform'
+        ? 24
+        : Number.isFinite(requestedSteps) && requestedSteps > 0
+          ? Math.min(40, requestedSteps)
+          : 40
 
     const cfgScaleStyle =
       lineOverride?.cfgScaleStyle ??
@@ -834,6 +901,49 @@ export function buildIrodoriSpeechRequest(
     if (typeof cfgScaleTag === 'number' && Number.isFinite(cfgScaleTag)) {
       irodori.cfg_scale_tag = cfgScaleTag
     }
+
+    const cfgScaleVoice =
+      lineOverride?.cfgScaleVoice ??
+      voice.cfgScaleVoice ??
+      defaults.cfgScaleVoice ??
+      overrideExtra.cfg_scale_voice ??
+      defaultsExtra.cfg_scale_voice
+    if (typeof cfgScaleVoice === 'number' && Number.isFinite(cfgScaleVoice)) {
+      irodori.cfg_scale_voice = cfgScaleVoice
+    }
+
+    // voice_caption 与参考音频互斥；speaker_kv_* 仅在有参考音频时发送。
+    const hasSpeakerRef = Boolean(
+      text(irodori.ref_wav) ||
+      (Array.isArray(irodori.ref_wavs) && (irodori.ref_wavs as unknown[]).length > 0)
+    )
+    if (!hasSpeakerRef) {
+      delete irodori.speaker_kv_scale
+      delete irodori.speaker_kv_min_t
+      delete irodori.speaker_kv_max_layers
+      const voiceCaption = text(
+        lineOverride?.voiceCaption ??
+          voice.voiceCaption ??
+          defaults.voiceCaption ??
+          overrideExtra.voice_caption ??
+          defaultsExtra.voice_caption
+      )
+      if (voiceCaption) {
+        irodori.voice_caption = voiceCaption
+      }
+    }
+  }
+
+  if (
+    isV5 &&
+    !payload.voice &&
+    !text(irodori.ref_wav) &&
+    !(Array.isArray(irodori.ref_wavs) && (irodori.ref_wavs as unknown[]).length > 0)
+  ) {
+    // Server resolves payload.voice via VoiceRegistry unless refs/no_ref are given;
+    // default to 'none' so continuation-only or voice_caption requests never 400
+    // when IRODORI_DEFAULT_VOICE is unset.
+    payload.voice = 'none'
   }
 
   if (Object.keys(irodori).length > 0) payload.irodori = irodori

@@ -41,7 +41,7 @@ export async function executeCompileDialogueWorkflow(
   args: Record<string, unknown>,
   signal?: AbortSignal
 ): Promise<string | null> {
-  const { view, personas, emotionLabels, targetMinutes, llm, logger } = ctx
+  const { view, personas, emotionLabels, targetMinutes, llm, logger, ttsVariant } = ctx
 
   if (name === 'compile_dialogue_workflow') {
     const title =
@@ -393,7 +393,8 @@ export async function executeCompileDialogueWorkflow(
       scene: event || title,
       personas,
       targetMinutes: targetMinutes ?? 3,
-      emotionLabels
+      emotionLabels,
+      ttsVariant
     }
 
     let staging: StagedStaging | null = null
@@ -443,10 +444,11 @@ export async function executeCompileDialogueWorkflow(
           const voicePlan = normalizeVoiceDirectionPlan(
             extractJson(emoRes.content),
             dialogue,
-            emotionLabels
+            emotionLabels,
+            { ttsVariant }
           )
           if (voicePlan) {
-            dialogue = applyVoiceDirectionPlan(dialogue, voicePlan, emotionLabels)
+            dialogue = applyVoiceDirectionPlan(dialogue, voicePlan, emotionLabels, { ttsVariant })
           }
         }
         if (stgRes) {
@@ -575,8 +577,14 @@ export async function executeCompileDialogueWorkflow(
     }
 
     const composed = composeStory(view, plan, dialogue, direction, staging)
-    alignStoryTtsEmotionsAndCaptions(composed as unknown as StoryData, { emotionLabels })
-    const { story, warnings } = validateAndFixStory(composed, view, logger, { emotionLabels })
+    alignStoryTtsEmotionsAndCaptions(composed as unknown as StoryData, {
+      emotionLabels,
+      ttsVariant
+    })
+    const { story, warnings } = validateAndFixStory(composed, view, logger, {
+      emotionLabels,
+      ttsVariant
+    })
 
     const shouldSave = args.autoSaveDraft !== false
     const storyObj = story as unknown as Record<string, unknown>

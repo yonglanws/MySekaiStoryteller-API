@@ -87,6 +87,8 @@ export interface ApiExportTtsConfig {
     tScheduleMode?: string
     cfgScaleStyle?: number
     cfgScaleTag?: number
+    voiceCaption?: string
+    cfgScaleVoice?: number
   }
   characters: Array<{
     characterName: string

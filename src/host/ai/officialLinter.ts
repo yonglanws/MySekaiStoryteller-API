@@ -28,6 +28,7 @@ import {
 import type { StoryData } from '../../common/types/Story'
 import type { CatalogView } from './prompt'
 import { enforceIrodoriEmojiBudget, sanitizeIrodoriCaption } from '../../common/tts/irodori'
+import { isIrodoriV5, stripIrodoriV5Emojis } from '../../common/tts/irodoriV5'
 import { hasSpokenStageDirectionLeak } from './dialogueLinter'
 import {
   isExplicitThinkingTalkSnippet,
@@ -2325,7 +2326,7 @@ export function enforceOfficialStoryInvariants(
   story: JsonRecord,
   view: CatalogView,
   rawWarn?: (message: string) => void,
-  options: { emotionLabels?: string[] } = {}
+  options: { emotionLabels?: string[]; ttsVariant?: string } = {}
 ): OfficialLintReport {
   const warn = typeof rawWarn === 'function' ? rawWarn : () => {}
   const snippets = Array.isArray(story.snippets) ? (story.snippets as JsonRecord[]) : []
@@ -2709,9 +2710,10 @@ export function enforceOfficialStoryInvariants(
   // 3.6) 确保长场次（>=6 句 Talk）中每位出场角色至少拥有 1 个非入场的身体动作（消除 actor_zero_motions）
   ensureEveryActorHasBodyMotion(story, view, warn)
 
-  // 后置清洗 Irodori 逐句语音导演字段（caption 去身份词、语速钳制、emoji 预算、specialScene <= 15%）
+  // 后置清洗 Irodori 逐句语音导演字段（v4：caption 去身份词、emoji 预算；v5：英文 caption、剥全部 emoji 不套预算）
   {
     const talkDatas: JsonRecord[] = []
+    const isV5TtsVariant = isIrodoriV5(options.ttsVariant)
     for (const s of snippets) {
       if (!isRecord(s) || str(s.type) !== 'Talk' || !isRecord(s.data)) continue
       const data = s.data
@@ -2720,12 +2722,18 @@ export function enforceOfficialStoryInvariants(
         data.content = stripZeroWidthChars(data.content)
       }
       if (typeof data.ttsCaption === 'string' && data.ttsCaption) {
-        data.ttsCaption = sanitizeIrodoriCaption(data.ttsCaption, undefined, {
-          requireKanaForCjk: true
-        })
+        data.ttsCaption = sanitizeIrodoriCaption(
+          data.ttsCaption,
+          undefined,
+          isV5TtsVariant
+            ? { variant: options.ttsVariant, requireKanaForCjk: false }
+            : { requireKanaForCjk: true }
+        )
       }
       if (typeof data.ttsText === 'string' && data.ttsText) {
-        data.ttsText = enforceIrodoriEmojiBudget(stripZeroWidthChars(data.ttsText), 2)
+        data.ttsText = isV5TtsVariant
+          ? stripIrodoriV5Emojis(stripZeroWidthChars(data.ttsText))
+          : enforceIrodoriEmojiBudget(stripZeroWidthChars(data.ttsText), 2)
       }
       if (typeof data.ttsSpeed === 'number' && Number.isFinite(data.ttsSpeed)) {
         const special = data.ttsSpecialScene === true

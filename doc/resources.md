@@ -92,11 +92,14 @@ tts:
   irodori:
     model: irodori-tts
     responseFormat: wav
-    numSteps: 40
+    numSteps: 40 # v5-rf 默认 40（tScheduleMode: nonuniform 时为 24）；v5-mf 固定强制 4
     cfgScaleText: 3.0
     cfgScaleCaption: 3.0 # 可由 MSS_IRODORI_CFG_SCALE_CAPTION 覆盖
     cfgScaleSpeaker: 5.0
-    durationScale: 1.0
+    durationScale: 1.0 # 客户端不预除以 speed；服务端合并为 duration_scale / speed，建议只调 durationScale 或 speed 之一
+    # variant: v5-rf # v4（默认）| v5-mf | v5-rf；v5 台词会剥除全部 emoji 与 ♪（不做 ♪->🎵），v5-mf 无 voice_caption/CFG/LoRA
+    # voiceCaption: "" # 仅 v5-rf：voice_caption 与 ref_wav/ref_wavs 互斥
+    # continuationWav: "" # 需与 originalText 成对设置；originalText: ""
     chunkingEnabled: true
     chunkMinChars: 80
     seed: -1

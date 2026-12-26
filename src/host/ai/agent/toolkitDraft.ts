@@ -20,7 +20,7 @@ export function executeDraftTool(
   name: string,
   args: Record<string, unknown>
 ): string | null {
-  const { view, personas, emotionLabels, targetMinutes, logger } = ctx
+  const { view, personas, emotionLabels, targetMinutes, logger, ttsVariant } = ctx
 
   if (name === 'plan_story_outline') {
     const warnings: string[] = []
@@ -747,7 +747,8 @@ export function executeDraftTool(
     }
     try {
       const { story, warnings } = validateAndFixStory(candidate, view, logger, {
-        emotionLabels
+        emotionLabels,
+        ttsVariant
       })
       const actingReport = runActingAndFidelityAudit(story, view)
       const report = actingReport.officialReport

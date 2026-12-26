@@ -1,5 +1,5 @@
 import { sanitizeIrodoriCaption } from '../../../common/tts/irodori'
-import { isIrodoriV5, V5_MF_VOICE_DIRECTION_RULES } from '../../../common/tts/irodoriV5'
+import { isIrodoriV5, resolveV5VoiceDirectionRules } from '../../../common/tts/irodoriV5'
 import { isGenuineCalmResolution } from '../officialLinter'
 import { actingPersonaPrompt } from '../personas'
 import {
@@ -78,13 +78,16 @@ export function buildEmotionPrompt(
   const secondId = dialogue.lines[1]?.id ?? firstId
   const lastId = dialogue.lines[dialogue.lines.length - 1]?.id ?? firstId
   const maxSpecialCount = Math.floor(dialogue.lines.length * VOICE_SPECIAL_SCENE_MAX_RATIO)
+  const isV5 = isIrodoriV5(options.ttsVariant)
 
   const example = {
     lines: [
       {
         id: firstId,
         emotion: defaultEmotion,
-        ttsCaption: '少し落ち着かない様子で、柔らかい口調ながら控えめに話している。',
+        ttsCaption: isV5
+          ? 'gentle, slightly hesitant delivery at a relaxed pace'
+          : '少し落ち着かない様子で、柔らかい口調ながら控えめに話している。',
         ttsSpeed: 0.98,
         ttsSpecialScene: false
       },
@@ -93,7 +96,9 @@ export function buildEmotionPrompt(
             {
               id: secondId,
               emotion: strongLabels[0] ?? defaultEmotion,
-              ttsCaption: '少し照れながら、早口で慌てたように話している。',
+              ttsCaption: isV5
+                ? 'shy, flustered tone with quick, slightly hurried pacing'
+                : '少し照れながら、早口で慌てたように話している。',
               ttsSpeed: 1.05,
               ttsSpecialScene: false
             }
@@ -104,7 +109,9 @@ export function buildEmotionPrompt(
             {
               id: lastId,
               emotion: strongLabels[1] ?? strongLabels[0] ?? defaultEmotion,
-              ttsCaption: '声を震わせながら、今にも泣き出しそうな切実なトーンで訴えかける。',
+              ttsCaption: isV5
+                ? 'tearful, trembling delivery with urgent emotional intensity'
+                : '声を震わせながら、今にも泣き出しそうな切実なトーンで訴えかける。',
               ttsSpeed: 0.9,
               ttsSpecialScene: true
             }
@@ -113,16 +120,29 @@ export function buildEmotionPrompt(
     ]
   }
 
+  const v4SystemLines = [
+    '你是 Project SEKAI 官方剧情的配音导演兼情绪标注员（Voice Director），负责为 IrodoriTTS 生成逐句情绪标签与日语表演韵律指令。',
+    '台词已经定稿，你必须为每一句台词输出 { id, emotion, ttsCaption, ttsSpeed, ttsSpecialScene }。',
+    '核心原则（双层音色保护）：',
+    '1. 普通台词保持角色基础参考音频锁定，靠精细的日语 ttsCaption（语气、呼吸、语速、停顿、情感张力）与轻微语速变化表达细腻表演，绝不改变角色音色底色。',
+    '2. ttsCaption 必须严格只写表演与韵律（2~4 个简短日语短语），严禁出现任何年龄/性别/基础声线词（如「若い女性」「少女」「少年」「低い声」「高い声」「幼い声」「アニメ声」「ロリ」等），否则会与角色 LoRA/参考音频冲突。',
+    '3. 严禁把真正的情绪爆发、哭腔、喊叫、脆弱道歉或震惊错标为「平静」；哭泣/悲伤对峙途中即便出现安抚（「没关系的」）、克制解释或绝望叹息（「可窗户纸一旦破了，我就再也没办法安心笑出来了」），也必须全段持续保持「伤心」，绝不中途掉回「平静」；只有到真正释怀和解或夕阳余韵收尾时，才允许自然过渡到舒缓的「平静」或「开心」。',
+    '4. ttsSpecialScene 仅用于全片真正的高潮爆发/哭喊/哽咽/耳语/回忆转折（占比严格 <= 15%）。只输出一个 JSON 对象。'
+  ]
+  const v5SystemLines = [
+    '你是 Project SEKAI 官方剧情的配音导演兼情绪标注员（Voice Director），负责为 IrodoriTTS v5 生成逐句情绪标签与英文 style_caption（ttsCaption 字段）。',
+    '台词已经定稿，你必须为每一句台词输出 { id, emotion, ttsCaption, ttsSpeed, ttsSpecialScene }。',
+    '核心原则（音色与演绎分离）：',
+    '1. 普通台词保持角色基础参考音频锁定，靠英文 style_caption（ttsCaption）与轻微语速变化表达细腻演绎，绝不改变角色音色底色。',
+    '2. ttsCaption 必须严格只写英文演绎与韵律（1~2 个简短英文短语/句子，描述 emotion, pace, energy, breath, pauses, clear articulation），严禁日语，严禁任何年龄/性别/基础声线词（如 young female、girl、boy、low voice 等），严禁 emoji、方括号标签与 XML 标签。',
+    '3. 严禁把真正的情绪爆发、哭腔、喊叫、脆弱道歉或震惊错标为「平静」；哭泣/悲伤对峙途中即便出现安抚（「没关系的」）、克制解释或绝望叹息（「可窗户纸一旦破了，我就再也没办法安心笑出来了」），也必须全段持续保持「伤心」，绝不中途掉回「平静」；只有到真正释怀和解或夕阳余韵收尾时，才允许自然过渡到舒缓的「平静」或「开心」。',
+    '4. ttsSpecialScene 仅用于全片真正的高潮爆发/哭喊/哽咽/耳语/回忆转折（占比严格 <= 15%）。只输出一个 JSON 对象。'
+  ]
+
   return {
     system: [
-      '你是 Project SEKAI 官方剧情的配音导演兼情绪标注员（Voice Director），负责为 IrodoriTTS 生成逐句情绪标签与日语表演韵律指令。',
-      '台词已经定稿，你必须为每一句台词输出 { id, emotion, ttsCaption, ttsSpeed, ttsSpecialScene }。',
-      '核心原则（双层音色保护）：',
-      '1. 普通台词保持角色基础参考音频锁定，靠精细的日语 ttsCaption（语气、呼吸、语速、停顿、情感张力）与轻微语速变化表达细腻表演，绝不改变角色音色底色。',
-      '2. ttsCaption 必须严格只写表演与韵律（2~4 个简短日语短语），严禁出现任何年龄/性别/基础声线词（如「若い女性」「少女」「少年」「低い声」「高い声」「幼い声」「アニメ声」「ロリ」等），否则会与角色 LoRA/参考音频冲突。',
-      '3. 严禁把真正的情绪爆发、哭腔、喊叫、脆弱道歉或震惊错标为「平静」；哭泣/悲伤对峙途中即便出现安抚（「没关系的」）、克制解释或绝望叹息（「可窗户纸一旦破了，我就再也没办法安心笑出来了」），也必须全段持续保持「伤心」，绝不中途掉回「平静」；只有到真正释怀和解或夕阳余韵收尾时，才允许自然过渡到舒缓的「平静」或「开心」。',
-      '4. ttsSpecialScene 仅用于全片真正的高潮爆发/哭喊/哽咽/耳语/回忆转折（占比严格 <= 15%）。只输出一个 JSON 对象。',
-      ...(isIrodoriV5(options.ttsVariant) ? [V5_MF_VOICE_DIRECTION_RULES] : []),
+      ...(isV5 ? v5SystemLines : v4SystemLines),
+      ...(isV5 ? [resolveV5VoiceDirectionRules(options.ttsVariant)] : []),
       options.systemPrompt?.trim() ?? ''
     ]
       .filter(Boolean)
@@ -152,9 +172,15 @@ ${labels.length > 0 ? labels.join('、') : '平静、开心、生气、伤心、
   - 害羞：被夸、慌张掩饰、不好意思。
   - 惊讶：突然的揭示、意外、倒吸一口气或惊呼。
   - 同一情绪拍内保持粗标签连贯，避免无意义的逐句 A/B 抖动或哭戏途中掉回「平静」；遇到真正的情感转折、哭诉、结尾释怀或欢快收尾时忠实切换。
-- **ttsCaption（日语表演/韵律描述，必填）**：
+${
+  isV5
+    ? `- **ttsCaption（英文 style_caption，必填）**：
+  - 用 1~2 个自然英文短语/短句描述**语气、情绪、语速、能量、呼吸感、停顿、强弱与发音清晰度**（例如："gentle, warm delivery with clear articulation at a calm pace"、"bright, energetic tone with lively pacing"、"tearful, trembling delivery with a soft breathy edge"）。
+  - **严禁日语**，**严禁描述说话人的年龄、性别或基础音色**（禁止 young female / girl / boy / low voice 等词），**严禁 emoji、方括号标签或 XML 标签**。`
+    : `- **ttsCaption（日语表演/韵律描述，必填）**：
   - 用 2~4 个自然日语短语描述**语气、呼吸感、语速、停顿、强弱与情绪层次**（例如：「安堵して、柔らかく温かい口調でゆっくり話している。」「息を切らしながら、切羽詰まった様子で必死に呼びかける。」）。
-  - **严禁描述说话人的年龄、性别或基础音色**（禁止出现 若い女性/大人の女性/少女/少年/男の子/女の子/低い声/高い声/幼い声/アニメ声 等词）。
+  - **严禁描述说话人的年龄、性别或基础音色**（禁止出现 若い女性/大人の女性/少女/少年/男の子/女の子/低い声/高い声/幼い声/アニメ声 等词）。`
+}
 - **ttsSpeed（可选语速微调）**：
   - 普通句（ttsSpecialScene=false）：范围 **0.92 ~ 1.08**（犹豫/温柔/沉重略慢 0.92~0.97，轻快/慌张/急促略快 1.03~1.08）。
   - 特殊高潮句（ttsSpecialScene=true）：范围 **0.85 ~ 1.18**。
@@ -211,8 +237,10 @@ function specialScenePriority(line: StagedDialogueLine, entry: StagedVoiceDirect
 export function normalizeVoiceDirectionPlan(
   raw: unknown,
   dialogue: StagedDialogue,
-  labels: string[]
+  labels: string[],
+  options: { ttsVariant?: string } = {}
 ): Map<string, StagedVoiceDirectionLine> | null {
+  const isV5 = isIrodoriV5(options.ttsVariant)
   const allowed = new Set(labels.map((label) => label.trim()).filter(Boolean))
   const doc = isRecord(raw) ? raw : {}
   const itemsRaw = Array.isArray(raw)
@@ -237,17 +265,26 @@ export function normalizeVoiceDirectionPlan(
     if (!line) return
     const rawCaption = str(item.ttsCaption ?? item.caption ?? item.delivery).trim()
     const ttsCaption =
-      sanitizeIrodoriCaption(rawCaption, undefined, { requireKanaForCjk: true }) || undefined
+      sanitizeIrodoriCaption(
+        rawCaption,
+        undefined,
+        isV5
+          ? { variant: options.ttsVariant, requireKanaForCjk: false }
+          : { requireKanaForCjk: true }
+      ) || undefined
     const rawSpecialScene =
       typeof item.ttsSpecialScene === 'boolean'
         ? item.ttsSpecialScene
         : typeof item.specialScene === 'boolean'
           ? item.specialScene
           : false
+    const captionCueRe = isV5
+      ? /耳語|ささや|泣|叫|嗚咽|震え|whisper|sob|cry|trembl|shout/i
+      : /耳語|ささや|泣|叫|嗚咽|震え/
     const calmWithoutIntensityCue =
       emotion === '平静' &&
       !/[！!]{2}|泣|叫|呜|耳语|ささや|嗚咽/.test(line.content) &&
-      !/耳語|ささや|泣|叫|嗚咽|震え/.test(ttsCaption ?? '')
+      !captionCueRe.test(ttsCaption ?? '')
     const ttsSpecialScene = rawSpecialScene && !calmWithoutIntensityCue
     const rawSpeed = item.ttsSpeed ?? item.speed
     const parsedSpeed =
@@ -340,10 +377,11 @@ export function normalizeVoiceDirectionPlan(
 export function normalizeEmotionPlan(
   raw: unknown,
   dialogue: StagedDialogue,
-  labels: string[]
+  labels: string[],
+  options: { ttsVariant?: string } = {}
 ): Map<string, string> | null {
   if (labels.map((label) => label.trim()).filter(Boolean).length === 0) return null
-  const voicePlan = normalizeVoiceDirectionPlan(raw, dialogue, labels)
+  const voicePlan = normalizeVoiceDirectionPlan(raw, dialogue, labels, options)
   if (!voicePlan) return null
   const result = new Map<string, string>()
   for (const [id, entry] of voicePlan) {
@@ -382,7 +420,7 @@ export function buildEmotionRepairPrompt(
   return {
     system: base.system,
     user: `${base.user}\n\n## 上一轮的问题
-上一轮整场只给了 ${actualSegments} 个单一情绪标签，长剧本完全没有情绪推进。请按剧情起承转合给出逐句语音导演指令（emotion 体现自然的情绪起承转合，保留关键转折、哭诉或欢快收尾，同时每句都提供贴合的日语 ttsCaption），并从 ${dialogue.lines[0]?.id ?? 'l1'} 连续覆盖到 ${dialogue.lines[dialogue.lines.length - 1]?.id ?? 'l1'}。
+上一轮整场只给了 ${actualSegments} 个单一情绪标签，长剧本完全没有情绪推进。请按剧情起承转合给出逐句语音导演指令（emotion 体现自然的情绪起承转合，保留关键转折、哭诉或欢快收尾，同时每句都提供贴合的${isIrodoriV5(options.ttsVariant) ? '英文 style_caption（English ttsCaption）' : '日语 ttsCaption'}），并从 ${dialogue.lines[0]?.id ?? 'l1'} 连续覆盖到 ${dialogue.lines[dialogue.lines.length - 1]?.id ?? 'l1'}。
 上一轮的输出开头如下：
 ${raw.slice(0, 3000)}
 
@@ -573,8 +611,10 @@ export function stabilizeEmotions(
 export function applyVoiceDirectionPlan(
   dialogue: StagedDialogue,
   plan: Map<string, StagedVoiceDirectionLine> | null,
-  labels: string[]
+  labels: string[],
+  options: { ttsVariant?: string } = {}
 ): StagedDialogue {
+  const isV5 = isIrodoriV5(options.ttsVariant)
   const allowed = new Set(labels.map((label) => label.trim()).filter(Boolean))
   const rawEmotions = new Map<string, string>()
   if (plan) {
@@ -593,14 +633,22 @@ export function applyVoiceDirectionPlan(
       const emotion = stableEmotions?.get(line.id) ?? entry?.emotion ?? ''
       const finalEmotion = allowed.size === 0 ? emotion : allowed.has(emotion) ? emotion : ''
       const ttsCaption = entry?.ttsCaption
-        ? sanitizeIrodoriCaption(entry.ttsCaption, undefined, { requireKanaForCjk: true })
+        ? sanitizeIrodoriCaption(
+            entry.ttsCaption,
+            undefined,
+            isV5
+              ? { variant: options.ttsVariant, requireKanaForCjk: false }
+              : { requireKanaForCjk: true }
+          )
         : ''
       const rawSpecialScene = Boolean(entry?.ttsSpecialScene)
       const ttsSpecialScene =
         rawSpecialScene &&
         (finalEmotion !== '平静' ||
           /[！!]{2}|泣|叫|呜|耳语|ささや|嗚咽/.test(line.content) ||
-          /耳語|ささや|泣|叫|嗚咽|震え/.test(ttsCaption))
+          (isV5
+            ? /耳語|ささや|泣|叫|嗚咽|震え|whisper|sob|trembl/i.test(ttsCaption)
+            : /耳語|ささや|泣|叫|嗚咽|震え/.test(ttsCaption)))
       let ttsSpeed =
         typeof entry?.ttsSpeed === 'number' && Number.isFinite(entry.ttsSpeed)
           ? clampVoiceSpeed(
@@ -636,7 +684,8 @@ export function applyVoiceDirectionPlan(
 export function applyEmotionPlan(
   dialogue: StagedDialogue,
   plan: Map<string, string> | Map<string, StagedVoiceDirectionLine> | null,
-  labels: string[]
+  labels: string[],
+  options: { ttsVariant?: string } = {}
 ): StagedDialogue {
   if (!plan) {
     return {
@@ -646,7 +695,12 @@ export function applyEmotionPlan(
   }
   const firstValue = plan.values().next().value
   if (firstValue && typeof firstValue === 'object') {
-    return applyVoiceDirectionPlan(dialogue, plan as Map<string, StagedVoiceDirectionLine>, labels)
+    return applyVoiceDirectionPlan(
+      dialogue,
+      plan as Map<string, StagedVoiceDirectionLine>,
+      labels,
+      options
+    )
   }
   const allowed = new Set(labels.map((label) => label.trim()).filter(Boolean))
   const strPlan = plan as Map<string, string>

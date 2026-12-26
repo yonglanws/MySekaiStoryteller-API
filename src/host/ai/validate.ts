@@ -23,6 +23,7 @@ import { isBannedGenerationSe, normalizeScenarioEffectName } from './scenarioCue
 import { resolveRegisteredSeFile } from '../resources/resourceCatalog'
 import * as ttsTextMod from './ttsText'
 import { enforceIrodoriEmojiBudget, sanitizeIrodoriCaption } from '../../common/tts/irodori'
+import { isIrodoriV5, stripIrodoriV5Emojis } from '../../common/tts/irodoriV5'
 
 const TALK_LINE_WIDTH_UNITS = 30
 const TALK_MAX_LINES = 3
@@ -3859,6 +3860,8 @@ function compileStoryBgm(
 export interface ValidationOptions {
   /** TTS 支持的情绪标签；提供时把不在列表里的 Talk.emotion 清空 */
   emotionLabels?: string[]
+  /** Irodori 变体（默认 v4；v5 剥除全部 emoji、不做 emoji 预算、不转 ♪->🎵） */
+  ttsVariant?: string
 }
 
 export function validateAndFixStory(
@@ -4138,29 +4141,47 @@ export function validateAndFixStory(
           normalizeDialogueLineBreaks(stripZeroWidth(toStr(data.content, '...')))
         )
       )
+      const isV5TtsVariant = isIrodoriV5(options.ttsVariant)
       data.content =
         stripZeroWidth(
-          sanitizeDisplayText(ttsTextMod.sanitizeMusicNotes(content, toStr(data.speaker, '')))
+          sanitizeDisplayText(
+            isV5TtsVariant
+              ? content
+              : ttsTextMod.sanitizeMusicNotes(content, toStr(data.speaker, ''))
+          )
         ) || '...'
       data.voice = toStr(data.voice, '')
       const rawTtsText = typeof data.ttsText === 'string' ? stripZeroWidth(data.ttsText).trim() : ''
-      data.ttsText =
-        ttsTextMod.hasTranslationContent(data.content as string) &&
-        ttsTextMod.hasTranslationContent(rawTtsText)
-          ? enforceIrodoriEmojiBudget(
-              ttsTextMod.sanitizeMusicNotes(rawTtsText, toStr(data.speaker, '')),
-              2
-            )
-          : ''
+      if (isV5TtsVariant) {
+        // v5：剥离全部 emoji 与 ♪，不调用 enforceIrodoriEmojiBudget、不做 ♪->🎵
+        data.ttsText =
+          ttsTextMod.hasTranslationContent(data.content as string) &&
+          ttsTextMod.hasTranslationContent(rawTtsText)
+            ? stripIrodoriV5Emojis(rawTtsText)
+            : ''
+      } else {
+        data.ttsText =
+          ttsTextMod.hasTranslationContent(data.content as string) &&
+          ttsTextMod.hasTranslationContent(rawTtsText)
+            ? enforceIrodoriEmojiBudget(
+                ttsTextMod.sanitizeMusicNotes(rawTtsText, toStr(data.speaker, '')),
+                2
+              )
+            : ''
+      }
       const rawEmotion = toStr(data.emotion, '').trim()
       const labels = options.emotionLabels ?? []
       data.emotion =
         labels.length > 0 ? (labels.includes(rawEmotion) ? rawEmotion : '') : rawEmotion
 
       // Irodori 逐句语音导演字段清洗与钳制
-      data.ttsCaption = sanitizeIrodoriCaption(toStr(data.ttsCaption, ''), undefined, {
-        requireKanaForCjk: true
-      })
+      data.ttsCaption = sanitizeIrodoriCaption(
+        toStr(data.ttsCaption, ''),
+        undefined,
+        isV5TtsVariant
+          ? { variant: options.ttsVariant, requireKanaForCjk: false }
+          : { requireKanaForCjk: true }
+      )
       const isSpecialScene = toBool(data.ttsSpecialScene, false)
       if (isSpecialScene) {
         data.ttsSpecialScene = true
@@ -4767,7 +4788,8 @@ export function validateAndFixStory(
     }
   }
   const lint = enforceOfficialStoryInvariants(story, view, warn, {
-    emotionLabels: options.emotionLabels
+    emotionLabels: options.emotionLabels,
+    ttsVariant: options.ttsVariant
   })
 
   const parsed = StorySchema.parse(story)

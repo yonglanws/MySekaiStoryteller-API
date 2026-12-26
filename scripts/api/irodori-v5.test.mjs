@@ -27,6 +27,14 @@ import {
   resolveV5StyleCaption,
   sanitizeV5TaggedText
 } from '../../out-host/common/tts/irodoriV5.js'
+import * as irodoriV5Ns from '../../out-host/common/tts/irodoriV5.js'
+
+const {
+  V5_RF_TRANSLATE_RULES,
+  V5_RF_VOICE_DIRECTION_RULES,
+  resolveV5TranslateRules,
+  resolveV5VoiceDirectionRules
+} = irodoriV5Ns
 import { isJapaneseSpeechText } from '../../out-host/common/tts/speechText.js'
 import { buildEmotionPrompt } from '../../out-host/host/ai/staged/voiceDirection.js'
 import { alignStoryTtsEmotionsAndCaptions } from '../../out-host/host/ai/ttsText.js'
@@ -81,10 +89,10 @@ test('isIrodoriV5Rf / isIrodoriV5 recognize v5-rf aliases and env resolver maps 
 
 test('v5 default emotion tags and translation rules are exposed and expanded', () => {
   const coreSix = {
-    平静: '[calm, natural]',
+    平静: '[calm, composed]',
     开心: '[cheerful, energetic]',
-    生气: '[irritated, firm]',
-    伤心: '[sad, soft]',
+    生气: '[indignant, firm]',
+    伤心: '[dejected, breathy]',
     害羞: '[shy, hesitant]',
     惊讶: '[startled, breathy]'
   }
@@ -125,8 +133,8 @@ test('v5 default emotion tags and translation rules are exposed and expanded', (
   assert.equal(defaultV5TagForEmotion('ANXIOUS'), DEFAULT_EMOTION_V5_TAGS['焦虑'])
   assert.equal(defaultV5TagForEmotion('Proud'), DEFAULT_EMOTION_V5_TAGS['骄傲'])
   assert.equal(defaultV5TagForEmotion('有点委屈'), DEFAULT_EMOTION_V5_TAGS['委屈'])
-  assert.equal(defaultV5TagForEmotion('未知'), '[calm, natural]')
-  assert.equal(defaultV5TagForEmotion(undefined), '[calm, natural]')
+  assert.equal(defaultV5TagForEmotion('未知'), '[calm, composed]')
+  assert.equal(defaultV5TagForEmotion(undefined), '[calm, composed]')
 
   assert.deepEqual(
     [...SAFE_SCOPED_V5_TAGS],
@@ -149,11 +157,11 @@ test('v5 default emotion tags and translation rules are exposed and expanded', (
 })
 
 test('defaultV5TagForEmotion handles Chinese negations before substring matching', () => {
-  assert.equal(defaultV5TagForEmotion('不开心'), '[sad, soft]')
-  assert.equal(defaultV5TagForEmotion('不高兴'), '[sad, soft]')
-  assert.equal(defaultV5TagForEmotion('不生气'), '[calm, natural]')
-  assert.equal(defaultV5TagForEmotion('不害羞'), '[calm, natural]')
-  assert.equal(defaultV5TagForEmotion('有点不开心'), '[sad, soft]')
+  assert.equal(defaultV5TagForEmotion('不开心'), '[dejected, breathy]')
+  assert.equal(defaultV5TagForEmotion('不高兴'), '[dejected, breathy]')
+  assert.equal(defaultV5TagForEmotion('不生气'), '[calm, composed]')
+  assert.equal(defaultV5TagForEmotion('不害羞'), '[calm, composed]')
+  assert.equal(defaultV5TagForEmotion('有点不开心'), '[dejected, breathy]')
   // 非否定情绪仍走子串匹配
   assert.equal(defaultV5TagForEmotion('害羞又紧张'), DEFAULT_EMOTION_V5_TAGS['害羞'])
 })
@@ -200,7 +208,7 @@ test('sanitizeV5TaggedText strips Chinese directions and unsafe tags while cappi
     '（开心地挥手）【小声】[nsfw][asmr][开心]こんにちは、[whisper]世界！[soft]これで[/bad][one][two][three][four][five]',
     { emotion: '平静' }
   )
-  assert.equal(cleaned.startsWith('[calm, natural]') || cleaned.startsWith('[soft]'), true)
+  assert.equal(cleaned.startsWith('[calm, composed]') || cleaned.startsWith('[soft]'), true)
   assert.ok(!/开心|小声|nsfw|asmr|\[two\]|\[three\]|\[four\]|\[five\]/.test(cleaned))
   assert.ok(cleaned.includes('こんにちは') && cleaned.includes('世界！'))
   assert.ok(cleaned.includes('[whisper]'))
@@ -229,35 +237,38 @@ test('sanitizeV5TaggedText preserves balanced safe scoped XML and strips unknown
   )
 })
 
-test('sanitizeV5TaggedText leading scoped tags prevent duplicate prepend and cap tags at <=4', () => {
-  for (const tag of ['soft', 'whisper', 'slow', 'fast', 'forceful']) {
+test('sanitizeV5TaggedText leading delivery rules for soft/whisper vs slow/fast/forceful and cap tags at <=4', () => {
+  for (const tag of ['soft', 'whisper']) {
     const out = sanitizeV5TaggedText(`<${tag}>ゆっくり話す</${tag}>`, { emotion: '平静' })
-    assert.equal(out.startsWith(`<${tag}>`), true, out)
-    assert.ok(!out.startsWith('[calm, natural]'), out)
+    assert.equal(out.startsWith(`<${tag}>[calm, composed]ゆっくり話す</${tag}>`), true, out)
+  }
+  for (const tag of ['slow', 'fast', 'forceful']) {
+    const out = sanitizeV5TaggedText(`<${tag}>ゆっくり話す</${tag}>`, { emotion: '平静' })
+    assert.equal(out.startsWith(`[calm, composed]<${tag}>ゆっくり話す</${tag}>`), true, out)
   }
 
-  // 正文前置文本 + 4 个内联标签 -> 兜底 prepend 前裁剪到 3 个，总数 <= 4
+  // 正文前置文本 + 4 个内联标签 -> 兜底 prepend 后总数 <= 4
   const capped = sanitizeV5TaggedText('こんにちは[one][two][three][four]', { emotion: '平静' })
   const tags = capped.match(/\[[^\]]+\]/g) ?? []
   assert.equal(tags.length, 4, capped)
-  assert.equal(capped.startsWith('[calm, natural]'), true)
+  assert.equal(capped.startsWith('[calm, composed]'), true)
   assert.ok(capped.includes('[one]') && capped.includes('[three]'))
   assert.ok(!capped.includes('[four]'))
 
   // 落单的 [ 与 ] 一律剥掉，合法标签不受影响
-  const stray = sanitizeV5TaggedText('こんにちは] [world  [calm, natural]テスト[', {
+  const stray = sanitizeV5TaggedText('こんにちは] [world  [calm, composed]テスト[', {
     emotion: '平静'
   })
   const balanced = stray.replace(/\[[^\]]+\]/g, '')
   assert.ok(!balanced.includes('[') && !balanced.includes(']'), stray)
-  assert.ok(stray.includes('[calm, natural]'))
+  assert.ok(stray.includes('[calm, composed]'))
   assert.equal(sanitizeV5TaggedText(']あいうえお[', { ensureLeadingTag: false }), 'あいうえお')
 })
 
-test('clarity style_caption helpers return exact defaults and respect toggles', () => {
+test('clarity style_caption helpers merge clarity by emotion bucket and respect toggles', () => {
   assert.equal(
     DEFAULT_V5_CLARITY_STYLE_CAPTION,
-    'steady, even delivery at a moderate pace, clear articulation, gentle natural tone'
+    'steady, even delivery at a moderate pace, clear articulation'
   )
   assert.equal(resolveV5StyleCaption('gentle tone', { clarityEnabled: false }), 'gentle tone')
   assert.equal(
@@ -270,7 +281,8 @@ test('clarity style_caption helpers return exact defaults and respect toggles', 
   )
   const combined = resolveV5StyleCaption('soft voice', { clarityEnabled: true })
   assert.ok(combined.includes('soft voice'))
-  assert.ok(combined.includes(DEFAULT_V5_CLARITY_STYLE_CAPTION))
+  assert.ok(combined.includes('clear articulation'))
+  assert.ok(combined.includes('natural phrasing'))
   const custom = resolveV5StyleCaption('', {
     clarityEnabled: true,
     defaultStyleCaption: 'custom clear style'
@@ -282,11 +294,11 @@ test('clarity style_caption helpers return exact defaults and respect toggles', 
   )
 })
 
-test('SekaiTheater emoji and leading-tag Japanese detection remain intact', () => {
+test('v5 sanitizer strips all emojis while v4 emoji normalization and caption signature remain intact', () => {
   const emojiLine = '😊こんにちは🤭😮‍💨'
   const cleaned = sanitizeV5TaggedText(emojiLine, { ensureLeadingTag: false })
-  assert.equal(cleaned, emojiLine)
-  assert.equal(isJapaneseSpeechText('[calm, natural]こんにちは'), true)
+  assert.equal(cleaned, 'こんにちは')
+  assert.equal(isJapaneseSpeechText('[calm, composed]こんにちは'), true)
   assert.equal(normalizeIrodoriSpeechText(emojiLine).skip, false)
   // sanitizeIrodoriCaption 签名与行为保持 v4 兼容（第二参数仍为 emotion）
   assert.equal(sanitizeIrodoriCaption.length >= 1, true)
@@ -334,26 +346,31 @@ test('buildIrodoriSpeechRequest keeps v4 unchanged and emits v5 MeanFlow payload
     voice,
     { ...v4Defaults, variant: 'v5-mf' },
     1.0,
-    { ttsCaption: '柔らかく話す。', ttsSpecialScene: true, emotion: '开心' }
+    {
+      ttsCaption: 'gentle, warm delivery with clear articulation',
+      ttsSpecialScene: true,
+      emotion: '开心'
+    }
   )
-  assert.equal(v5Payload.input, '[cheerful, energetic]こんにちは😊')
+  assert.equal(v5Payload.input, '[cheerful, energetic]こんにちは')
   assert.deepEqual(v5Payload.irodori, {
     ref_wavs: ['/a.wav', '/b.wav'],
     duration_scale: 1,
     chunking_enabled: true,
     chunk_min_chars: 80,
-    style_caption: '柔らかく話す。',
+    style_caption: 'gentle, warm delivery with clear articulation',
+    num_candidates: 1,
     num_steps: 4
   })
 
   const explicitTag = buildIrodoriSpeechRequest(
-    '[soft]ささやくよ',
+    '[shy, breathy]ささやくよ',
     { refAudioPath: '/main.wav' },
     { ...v4Defaults, variant: 'v5-mf', numSteps: 8 },
     1.0,
     { emotion: '平静' }
   )
-  assert.equal(explicitTag.input, '[soft]ささやくよ')
+  assert.equal(explicitTag.input, '[shy, breathy]ささやくよ')
   assert.equal(explicitTag.irodori.num_steps, 4)
   assert.equal('style_caption' in explicitTag.irodori, false)
 
@@ -367,7 +384,7 @@ test('buildIrodoriSpeechRequest keeps v4 unchanged and emits v5 MeanFlow payload
   assert.equal(skipped.input, '')
 })
 
-test('v5 payload supports clarity style_caption, durationScale, num_candidates and continuation fields', () => {
+test('v5 payload supports clarity style_caption, durationScale, forced HTTP num_candidates=1 and continuation fields', () => {
   const defaults = {
     ...v4Defaults,
     variant: 'v5-mf',
@@ -380,23 +397,25 @@ test('v5 payload supports clarity style_caption, durationScale, num_candidates a
     defaults,
     1.0,
     {
+      ttsCaption: 'gentle, warm delivery',
       durationScale: 0.93,
       continuationWav: '/cont.wav',
       originalText: '前のセリフ',
       emotion: '温柔'
     }
   )
-  assert.equal(full.input, '[gentle, warm]こんにちは')
+  // Continuation: no auto-prepended delivery tag on the continuation new text
+  assert.equal(full.input, 'こんにちは')
   assert.equal(full.irodori.duration_scale, 0.93)
-  assert.equal(full.irodori.num_candidates, 2)
+  assert.equal(full.irodori.num_candidates, 1)
   assert.equal(full.irodori.continuation_wav, '/cont.wav')
   assert.equal(full.irodori.original_text, '前のセリフ')
-  assert.ok(full.irodori.style_caption.includes(DEFAULT_V5_CLARITY_STYLE_CAPTION))
-  assert.ok(full.irodori.style_caption.includes('穏やかな口調。'))
+  assert.ok(full.irodori.style_caption.includes('clear articulation'))
+  assert.ok(full.irodori.style_caption.includes('gentle, warm delivery'))
   assert.equal('cfg_scale_caption' in full.irodori, false)
   assert.equal('cfg_scale_speaker' in full.irodori, false)
 
-  // 仅 continuationWav 缺 originalText -> 两者都不发送；numCandidates=1 不发送
+  // 仅 continuationWav 缺 originalText -> 两者都不发送；HTTP num_candidates 恒为 1
   const partial = buildIrodoriSpeechRequest(
     'テスト',
     { refAudioPath: '/main.wav' },
@@ -406,11 +425,11 @@ test('v5 payload supports clarity style_caption, durationScale, num_candidates a
   )
   assert.equal('continuation_wav' in partial.irodori, false)
   assert.equal('original_text' in partial.irodori, false)
-  assert.equal('num_candidates' in partial.irodori, false)
+  assert.equal(partial.irodori.num_candidates, 1)
   assert.equal('style_caption' in partial.irodori, false)
   assert.equal(partial.irodori.duration_scale, 1)
 
-  // 空 style_caption + clarityEnabled=true 时兜底为 DEFAULT_V5_CLARITY_STYLE_CAPTION
+  // 空 style_caption + clarityEnabled=true 时兜底为自定义 defaultStyleCaption
   const clarityOnly = buildIrodoriSpeechRequest(
     'テスト',
     { refAudioPath: '/main.wav' },
@@ -440,7 +459,7 @@ test('v5 payload supports clarity style_caption, durationScale, num_candidates a
   assert.equal('style_caption' in v4Untouched.irodori, false)
 })
 
-test('v5 payload does not inject v4 non-verbal emojis but preserves explicit emojis', () => {
+test('v5 payload does not inject v4 non-verbal emojis and strips explicit emojis and music notes', () => {
   const defaults = { ...v4Defaults, variant: 'v5-mf' }
   // 裸促音在 v4 会被替换成 😭；在 v5 不应注入副语言 emoji，直接安全跳过
   const bareSokuon = buildIrodoriSpeechRequest('……っ', { refAudioPath: '/r.wav' }, defaults, 1, {
@@ -449,9 +468,9 @@ test('v5 payload does not inject v4 non-verbal emojis but preserves explicit emo
   })
   assert.ok(!/😭|🥺|😮|🌬️/u.test(bareSokuon.input), bareSokuon.input)
 
-  // 显式 emoji 原样保留，不被 v4 伤心剥离规则去掉
+  // 显式 emoji 在 v5 全部剥掉，♪ 也不会转成 🎵
   const explicitEmoji = buildIrodoriSpeechRequest(
-    '冗談だよ😊！',
+    '冗談だよ😊！♪',
     { refAudioPath: '/r.wav' },
     defaults,
     1,
@@ -459,10 +478,10 @@ test('v5 payload does not inject v4 non-verbal emojis but preserves explicit emo
       emotion: '伤心'
     }
   )
-  assert.ok(explicitEmoji.input.includes('😊'), explicitEmoji.input)
+  assert.equal(explicitEmoji.input, '[dejected, breathy]冗談だよ！')
 })
 
-test('v5-rf payload omits LoRA/caption, keeps full CFG & speaker_kv, and keeps full num_steps', () => {
+test('v5-rf payload passes LoRA through, keeps full CFG & speaker_kv with speaker ref, and keeps full num_steps', () => {
   const voice = {
     refAudioPath: '/main.wav',
     refAudioPaths: ['/a.wav', '/b.wav'],
@@ -479,10 +498,10 @@ test('v5-rf payload omits LoRA/caption, keeps full CFG & speaker_kv, and keeps f
     variant: 'v5-rf',
     clarityStyleEnabled: true,
     numCandidates: 2,
-    tScheduleMode: 'flow'
+    tScheduleMode: 'sway'
   }
   const payload = buildIrodoriSpeechRequest('冗談だよ😊', voice, defaults, 1.0, {
-    ttsCaption: '柔らかく話す。',
+    ttsCaption: 'soft, gentle delivery',
     ttsSpecialScene: true,
     emotion: '开心',
     durationScale: 0.92,
@@ -491,31 +510,32 @@ test('v5-rf payload omits LoRA/caption, keeps full CFG & speaker_kv, and keeps f
     originalText: '前文',
     cfgScaleTag: 1.5
   })
-  assert.equal(payload.input, '[cheerful, energetic]冗談だよ😊')
+  assert.equal(payload.input, '冗談だよ')
   const irodori = payload.irodori
   assert.deepEqual(irodori.ref_wavs, ['/a.wav', '/b.wav'])
-  assert.equal('lora_adapter' in irodori, false)
+  assert.equal(irodori.lora_adapter, '/lora')
   assert.equal('caption' in irodori, false)
-  assert.ok(String(irodori.style_caption).includes('柔らかく話す。'))
-  assert.ok(String(irodori.style_caption).includes(DEFAULT_V5_CLARITY_STYLE_CAPTION))
+  assert.ok(String(irodori.style_caption).includes('soft, gentle delivery'))
+  assert.ok(String(irodori.style_caption).includes('clear articulation'))
+  assert.ok(!/moderate pace/i.test(irodori.style_caption))
   // 完整 CFG 保留（含 specialScene 提升 cfg_scale_caption / 保护 cfg_scale_speaker）
   assert.equal(irodori.cfg_scale_text, 2)
   assert.ok(irodori.cfg_scale_caption >= 4)
   assert.ok(irodori.cfg_scale_speaker >= 6)
   assert.equal(irodori.cfg_scale_tag, 1.5)
-  // speaker_kv_* 保留
+  // speaker_kv_* 保留（有 speaker ref 时）
   assert.equal(irodori.speaker_kv_scale, 1.3)
   assert.equal(irodori.speaker_kv_min_t, 0.9)
   assert.equal(irodori.speaker_kv_max_layers, 12)
   // num_steps 不压到 4
   assert.equal(irodori.num_steps, 32)
-  assert.equal(irodori.t_schedule_mode, 'flow')
+  assert.equal(irodori.t_schedule_mode, 'sway')
   assert.equal(irodori.duration_scale, 0.92)
-  assert.equal(irodori.num_candidates, 3)
+  assert.equal(irodori.num_candidates, 1)
   assert.equal(irodori.continuation_wav, '/cont.wav')
   assert.equal(irodori.original_text, '前文')
 
-  // num_steps 缺省 24、超过 40 上限截断为 40；无 caption/clarity 时不强制 style_caption
+  // num_steps 缺省 40、超过 40 上限截断为 40；无 caption/clarity 时不强制 style_caption
   const unsetSteps = buildIrodoriSpeechRequest(
     'こんにちは',
     { refAudioPath: '/r.wav' },
@@ -523,7 +543,7 @@ test('v5-rf payload omits LoRA/caption, keeps full CFG & speaker_kv, and keeps f
     1,
     { emotion: '平静' }
   )
-  assert.equal(unsetSteps.irodori.num_steps, 24)
+  assert.equal(unsetSteps.irodori.num_steps, 40)
   assert.equal('style_caption' in unsetSteps.irodori, false)
   assert.equal('cfg_scale_tag' in unsetSteps.irodori, false)
   assert.equal('t_schedule_mode' in unsetSteps.irodori, false)
@@ -550,7 +570,12 @@ test('v5-rf payload omits LoRA/caption, keeps full CFG & speaker_kv, and keeps f
   assert.equal(styled.irodori.cfg_scale_tag, 1.2)
 })
 
-test('v5-rf prompt gating matches v5-mf behavior for voiceDirection, ttsText, StoryWriter and config', async () => {
+test('v5-rf prompt gating uses RF rules (never MF 4-step / v5-Small-MF wording) for voiceDirection, ttsText, StoryWriter and config', async () => {
+  assert.equal(resolveV5TranslateRules('v5-mf'), V5_MF_TRANSLATE_RULES)
+  assert.equal(resolveV5TranslateRules('v5-rf'), V5_RF_TRANSLATE_RULES)
+  assert.equal(resolveV5VoiceDirectionRules('v5-mf'), V5_MF_VOICE_DIRECTION_RULES)
+  assert.equal(resolveV5VoiceDirectionRules('v5-rf'), V5_RF_VOICE_DIRECTION_RULES)
+
   const promptOpts = {
     scene: '屋上',
     personas: [],
@@ -563,7 +588,11 @@ test('v5-rf prompt gating matches v5-mf behavior for voiceDirection, ttsText, St
     { title: 't', lines: [{ id: 'l1', speaker: '瑞希', content: 'ごめんね' }] },
     promptOpts
   )
-  assert.ok(prompt.system.includes(V5_MF_VOICE_DIRECTION_RULES))
+  assert.ok(prompt.system.includes(V5_RF_VOICE_DIRECTION_RULES))
+  assert.ok(!prompt.system.includes('v5-Small-MF'))
+  assert.ok(!prompt.system.includes('4 steps'))
+  assert.ok(!prompt.system.includes('without CFG or LoRA'))
+  assert.ok(prompt.user.includes('40') || prompt.system.includes('40'))
 
   const story = {
     models: [],
@@ -584,15 +613,15 @@ test('v5-rf prompt gating matches v5-mf behavior for voiceDirection, ttsText, St
   }
   alignStoryTtsEmotionsAndCaptions(story, { ttsVariant: 'v5-rf' })
   assert.equal(story.snippets[0].data.ttsText, 'ごめんね、もう無理だよ')
+  assert.ok(!/[\u3040-\u30ff]/u.test(story.snippets[0].data.ttsCaption))
 
+  const systems = []
   const llm = {
     model: 'mock',
-    chatJson: async () => ({ data: ['[sad, soft]ごめんね'] })
-  }
-  const systems = []
-  llm.chatJson = async (messages) => {
-    systems.push(messages[0].content)
-    return { data: ['[sad, soft]ごめんね'] }
+    chatJson: async (messages) => {
+      systems.push(messages[0].content)
+      return { data: ['[dejected, breathy]ごめんね'] }
+    }
   }
   const writer = new StoryWriter(
     llm,
@@ -601,12 +630,20 @@ test('v5-rf prompt gating matches v5-mf behavior for voiceDirection, ttsText, St
     new Logger({ type: 'hidden' }),
     ['平静', '伤心'],
     undefined,
-    { ttsVariant: 'v5' }
+    { ttsVariant: 'v5-rf' }
   )
   story.snippets[0].data.ttsText = ''
   story.snippets[0].data.content = '对不起，我撑不住了'
   await writer.ensureJapaneseTtsText(story)
-  assert.ok(systems[0].includes(V5_MF_TRANSLATE_RULES))
+  assert.ok(systems[0].includes(V5_RF_TRANSLATE_RULES))
+  assert.ok(!systems[0].includes('v5-Small-MF'))
+  assert.ok(!systems[0].includes('4 steps'))
+  assert.ok(!systems[0].includes('without CFG or LoRA'))
+  const lines = systems[0]
+    .split('\n')
+    .filter((l) => /^[1-8]\.\s/.test(l))
+    .map((l) => l.match(/^(\d)\./)[1])
+  assert.deepEqual(lines.slice(0, 5), ['1', '2', '3', '4', '5'])
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mss-irodori-rf-cfg-'))
   const cfgPath = path.join(tmpDir, 'config.yaml')
@@ -895,12 +932,12 @@ test('TTSService strips ASCII tags for Japanese guard and namespaces cache by v5
   const r5 = await service.synthesizeSpeech(...baseArgs, { clarityStyleEnabled: true })
   assert.ok(r1.success && r2.success && r3.success && r4.success && r5.success)
   const beforeRepeat = sentPayloads.length
-  assert.equal(beforeRepeat, 6) // tagged(1) + 5 distinct overrides
+  assert.equal(beforeRepeat, 6) // tagged(1) + 5 distinct effective payloads
   await service.synthesizeSpeech(...baseArgs, { durationScale: 0.9 })
   assert.equal(sentPayloads.length, beforeRepeat, 'identical v5 request should hit cache')
   assert.equal(sentPayloads[1].irodori.duration_scale, 0.9)
   assert.equal(sentPayloads[2].irodori.duration_scale, 1.1)
   assert.equal(sentPayloads[3].irodori.continuation_wav, '/a.wav')
-  assert.equal(sentPayloads[4].irodori.num_candidates, 2)
+  assert.equal(sentPayloads[4].irodori.num_candidates, 1)
   assert.ok(String(sentPayloads[5].irodori.style_caption).includes('clear articulation'))
 })

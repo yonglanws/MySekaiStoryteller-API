@@ -63,7 +63,8 @@ function buildTtsTelemetrySummary(
   const timbreLockMode = ttsConfig.irodori.timbreLockMode ?? 'normal'
   const voice = resolveIrodoriVoice(base, charConfig?.emotions, talk.emotion, {
     timbreLockMode,
-    lineOverride
+    lineOverride,
+    variant: ttsConfig.irodori.variant
   })
   const effectiveOverride: IrodoriLineOverride | undefined =
     lineOverride || talk.emotion

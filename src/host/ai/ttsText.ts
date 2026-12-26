@@ -8,7 +8,12 @@ import {
   sanitizeIrodoriCaption,
   stripJoyfulIrodoriEmojis
 } from '../../common/tts/irodori'
-import { isIrodoriV5 } from '../../common/tts/irodoriV5'
+import {
+  defaultV5StyleCaptionForEmotion,
+  isIrodoriV5,
+  isNonEnglishStyleCaption,
+  stripIrodoriV5Emojis
+} from '../../common/tts/irodoriV5'
 
 /** 零宽字符（ZWSP / ZWNJ / Word Joiner / BOM；保留 \u200D ZWJ 以免破坏 😮‍💨 等 Irodori 组合 Emoji） */
 const ZERO_WIDTH_CHARS_RE = /[\u200B\u200C\u2060\uFEFF]/gu
@@ -50,11 +55,13 @@ export function sanitizeMusicNotes(text: string, speaker = ''): string {
 
 /**
  * 清洗发往 IrodoriTTS 的日文台词：
- * 1. 剥离零宽字符（\u200b、\ufeff 等，保留 \u200D 以兼容组合 Emoji）；
- * 2. 剥离/规范化不在 Irodori 安全白名单里的 ♪ 音符；
- * 3. 保留 Irodori 情绪表达 Emoji 并按安全白名单与单句预算（<=2）裁剪。
+ * - v4（默认）：剥离零宽字符与非法 ♪（歌唱语境 ♪->🎵），保留安全 Emoji 并裁剪 <=2；
+ * - v5（v5-mf / v5-rf）：剥离全部 emoji 与 ♪ 音符（绝不把 ♪ 转成 🎵），不调用 emoji 预算。
  */
-export function cleanTtsText(text: string, speaker = ''): string {
+export function cleanTtsText(text: string, speaker = '', variant?: string): string {
+  if (isIrodoriV5(variant)) {
+    return stripIrodoriV5Emojis(stripZeroWidthChars(text))
+  }
   return enforceIrodoriEmojiBudget(stripZeroWidthChars(sanitizeMusicNotes(text, speaker)), 2)
 }
 
@@ -155,6 +162,8 @@ export interface EnsureJapaneseTtsOptions {
   /** 仍有缺失时额外补翻的轮数（默认 1；每轮批量会缩小，便于定位到具体台词） */
   retries?: number
   strict?: boolean
+  /** Irodori 变体（默认 v4；v5 清洗阶段剥离全部 emoji 与 ♪，不做 ♪->🎵） */
+  ttsVariant?: string
 }
 
 /** 固定并发跑完一组任务；单个任务内部自己处理错误。 */
@@ -193,18 +202,23 @@ export async function ensureJapaneseTtsText(
   const concurrency = Math.max(1, Math.floor(options.concurrency ?? 3))
   const retries = Math.max(0, Math.floor(options.retries ?? 2))
   let translated = 0
+  const isV5 = isIrodoriV5(options.ttsVariant)
 
-  // 预先清洗已有 Talk 的 content 与 ttsText 中的零宽字符（保留 Irodori Emoji）与非法 ♪ 音符
+  // 预先清洗已有 Talk 的 content 与 ttsText（v4 保留 Irodori Emoji 与音符规则；v5 剥掉全部 emoji/♪）
   for (const snippet of story.snippets) {
     if (snippet.type !== 'Talk') continue
     const data = snippet.data as { content?: string; ttsText?: string; speaker?: string }
     const speaker = typeof data.speaker === 'string' ? data.speaker : ''
     if (typeof data.content === 'string') {
-      const next = sanitizeMusicNotes(stripZeroWidthChars(data.content), speaker)
+      const next = isV5
+        ? stripZeroWidthChars(data.content)
+        : sanitizeMusicNotes(stripZeroWidthChars(data.content), speaker)
       if (next !== data.content) data.content = next
     }
     if (typeof data.ttsText === 'string' && data.ttsText) {
-      const next = sanitizeMusicNotes(stripZeroWidthChars(data.ttsText), speaker)
+      const next = isV5
+        ? stripIrodoriV5Emojis(stripZeroWidthChars(data.ttsText))
+        : sanitizeMusicNotes(stripZeroWidthChars(data.ttsText), speaker)
       if (next !== data.ttsText) data.ttsText = next
     }
   }
@@ -249,7 +263,9 @@ export async function ensureJapaneseTtsText(
         for (let index = 0; index < chunk.length; index++) {
           const rawValue = output[index]
           const value =
-            typeof rawValue === 'string' ? cleanTtsText(rawValue, chunk[index].speaker ?? '') : ''
+            typeof rawValue === 'string'
+              ? cleanTtsText(rawValue, chunk[index].speaker ?? '', options.ttsVariant)
+              : ''
           if (!value || !isJapaneseText(value)) {
             logger.warn(`[TTS] snippets[${chunk[index].snippetIndex}] 翻译结果不是日文，已忽略`)
             continue
@@ -358,16 +374,17 @@ function extractSpeakerSignals(data: Record<string, unknown>): {
 
 function buildTalkSignalProfile(
   snippetIndex: number,
-  data: Record<string, unknown>
+  data: Record<string, unknown>,
+  isV5 = false
 ): TalkSignalProfile {
   const speaker = typeof data.speaker === 'string' ? data.speaker.trim() : ''
   const rawContent = typeof data.content === 'string' ? data.content.trim() : ''
   const rawTtsText =
     typeof data.ttsText === 'string' ? stripZeroWidthChars(data.ttsText).trim() : ''
-  const content = sanitizeMusicNotes(rawContent, speaker)
-  const ttsText = sanitizeMusicNotes(rawTtsText, speaker)
-  if (typeof data.content === 'string' && content !== data.content) data.content = content
-  if (typeof data.ttsText === 'string' && ttsText !== data.ttsText) data.ttsText = ttsText
+  const content = isV5 ? rawContent : sanitizeMusicNotes(rawContent, speaker)
+  const ttsText = isV5 ? stripIrodoriV5Emojis(rawTtsText) : sanitizeMusicNotes(rawTtsText, speaker)
+  if (!isV5 && typeof data.content === 'string' && content !== data.content) data.content = content
+  if (!isV5 && typeof data.ttsText === 'string' && ttsText !== data.ttsText) data.ttsText = ttsText
   const emotion = typeof data.emotion === 'string' ? data.emotion.trim() : ''
   const { facials, motions } = extractSpeakerSignals(data)
   const facialJoined = facials.join(' ').toLowerCase()
@@ -606,7 +623,9 @@ export function alignStoryTtsEmotionsAndCaptions(
   const profiles: TalkSignalProfile[] = []
   story.snippets.forEach((snippet, idx) => {
     if (snippet.type !== 'Talk' || !('data' in snippet) || !snippet.data) return
-    profiles.push(buildTalkSignalProfile(idx, snippet.data as unknown as Record<string, unknown>))
+    profiles.push(
+      buildTalkSignalProfile(idx, snippet.data as unknown as Record<string, unknown>, isV5)
+    )
   })
 
   if (profiles.length === 0) {
@@ -744,8 +763,16 @@ export function alignStoryTtsEmotionsAndCaptions(
       (p.hasSharpReprimandCue || p.isSeriousFacial) &&
       !p.hasGenuineJokingInContent
 
-    // 2a. 仅对含可翻译内容且已有日文 ttsText 的句子做表情约束
-    if (hasTranslationContent(p.content) && p.ttsText && isJapaneseText(p.ttsText)) {
+    // 2a. v5 剥除全部 emoji/♪（不剥离欢快、不注入悲伤、不做预算）；v4 保持原有表情锚定与预算规则
+    if (isV5) {
+      const rawTts = typeof p.data.ttsText === 'string' ? stripZeroWidthChars(p.data.ttsText) : ''
+      const nextTts = stripIrodoriV5Emojis(rawTts)
+      if (nextTts !== rawTts || p.data.ttsText !== nextTts) {
+        p.data.ttsText = nextTts
+        p.ttsText = nextTts
+        updatedEmojis += 1
+      }
+    } else if (hasTranslationContent(p.content) && p.ttsText && isJapaneseText(p.ttsText)) {
       let nextTts = stripZeroWidthChars(p.ttsText)
       if (isLightTeasingResolved) {
         const strippedSorrow = nextTts
@@ -776,36 +803,33 @@ export function alignStoryTtsEmotionsAndCaptions(
           .trim()
       }
 
-      if (!isV5) {
-        const tokens = extractIrodoriEmojis(nextTts)
-        if (isSadOrCrying) {
-          const isDesperateCry =
-            p.isCryFacial &&
-            (p.isShouting || p.hasCryOrBreakupCue || p.data.ttsSpecialScene === true)
-          const chosen =
-            isDesperateCry || (p.isShouting && emo === '伤心')
-              ? '😭'
-              : p.isSighMotion &&
-                  !p.isCryFacial &&
-                  !p.hasPositiveSurfaceWords &&
-                  !p.hasCryOrBreakupCue
-                ? '😮‍💨'
-                : '🥺'
-          nextTts = ensureSorrowEmojiFraming(nextTts, chosen, p, emo)
-        } else if (isAngryOrTense) {
-          const hasAngry = tokens.some((tok) => ANGRY_EMOJI_SET.has(tok))
-          if (!hasAngry && (p.isAngryFacial || p.isShouting)) {
-            nextTts = prependOrAnchorEmoji(nextTts, '😠')
-          }
-        } else if (isShocked) {
-          const hasShock = tokens.some((tok) => SHOCK_EMOJI_SET.has(tok))
-          if (!hasShock && (p.isShockFacial || /[？?][！!]|[！!][？?]/.test(p.content))) {
-            nextTts = prependOrAnchorEmoji(nextTts, '😲')
-          }
+      const tokens = extractIrodoriEmojis(nextTts)
+      if (isSadOrCrying) {
+        const isDesperateCry =
+          p.isCryFacial && (p.isShouting || p.hasCryOrBreakupCue || p.data.ttsSpecialScene === true)
+        const chosen =
+          isDesperateCry || (p.isShouting && emo === '伤心')
+            ? '😭'
+            : p.isSighMotion &&
+                !p.isCryFacial &&
+                !p.hasPositiveSurfaceWords &&
+                !p.hasCryOrBreakupCue
+              ? '😮‍💨'
+              : '🥺'
+        nextTts = ensureSorrowEmojiFraming(nextTts, chosen, p, emo)
+      } else if (isAngryOrTense) {
+        const hasAngry = tokens.some((tok) => ANGRY_EMOJI_SET.has(tok))
+        if (!hasAngry && (p.isAngryFacial || p.isShouting)) {
+          nextTts = prependOrAnchorEmoji(nextTts, '😠')
         }
-
-        nextTts = enforceIrodoriEmojiBudget(nextTts, 2)
+      } else if (isShocked) {
+        const hasShock = tokens.some((tok) => SHOCK_EMOJI_SET.has(tok))
+        if (!hasShock && (p.isShockFacial || /[？?][！!]|[！!][？?]/.test(p.content))) {
+          nextTts = prependOrAnchorEmoji(nextTts, '😲')
+        }
       }
+
+      nextTts = enforceIrodoriEmojiBudget(nextTts, 2)
       if (nextTts !== p.ttsText) {
         p.data.ttsText = nextTts
         p.ttsText = nextTts
@@ -813,30 +837,61 @@ export function alignStoryTtsEmotionsAndCaptions(
       }
     }
 
-    // 2b. 补齐并清洗日语 ttsCaption（严禁年龄/性别身份词；伤心句由 sanitizeIrodoriCaption 清洗；被急停纠正的严肃/生气句替换残余欢快词根）
+    // 2b. ttsCaption：v4 补齐并清洗日语模板；v5 只保留/生成英文 style_caption（绝不填日语模板）
     const rawExistingCaption = typeof p.data.ttsCaption === 'string' ? p.data.ttsCaption : ''
-    const staleJoyfulCaption =
-      (isAngryOrTense || isSharpSerious) &&
-      /明る|楽し|軽やか|朗らか|笑顔|嬉し/.test(rawExistingCaption)
-    const existingCaption =
-      rawExistingCaption && !staleJoyfulCaption
-        ? sanitizeIrodoriCaption(rawExistingCaption, emo, { requireKanaForCjk: true })
-        : ''
-    if (existingCaption) {
-      if (existingCaption !== rawExistingCaption) {
-        p.data.ttsCaption = existingCaption
-        updatedCaptions += 1
+    if (isV5) {
+      const staleJoyfulEn =
+        (isAngryOrTense || isSharpSerious) &&
+        /bright|cheerful|playful|lively|smiling|happy/i.test(rawExistingCaption)
+      const candidate =
+        rawExistingCaption && !staleJoyfulEn
+          ? sanitizeIrodoriCaption(rawExistingCaption, emo, { variant: options.ttsVariant })
+          : ''
+      const existingCaption = candidate && !isNonEnglishStyleCaption(candidate) ? candidate : ''
+      if (existingCaption) {
+        if (existingCaption !== rawExistingCaption) {
+          p.data.ttsCaption = existingCaption
+          updatedCaptions += 1
+        }
+      } else {
+        const generated =
+          hasTranslationContent(p.content) || hasTranslationContent(p.ttsText)
+            ? defaultV5StyleCaptionForEmotion(emo)
+            : ''
+        if (generated) {
+          if (generated !== rawExistingCaption) {
+            p.data.ttsCaption = generated
+            updatedCaptions += 1
+          }
+        } else if (rawExistingCaption) {
+          p.data.ttsCaption = ''
+          updatedCaptions += 1
+        }
       }
     } else {
-      const generated = hasTranslationContent(p.content)
-        ? sanitizeIrodoriCaption(buildAlignedTtsCaption(emo, p), emo)
-        : ''
-      if (generated) {
-        p.data.ttsCaption = generated
-        updatedCaptions += 1
-      } else if (rawExistingCaption) {
-        p.data.ttsCaption = ''
-        updatedCaptions += 1
+      const staleJoyfulCaption =
+        (isAngryOrTense || isSharpSerious) &&
+        /明る|楽し|軽やか|朗らか|笑顔|嬉し/.test(rawExistingCaption)
+      const existingCaption =
+        rawExistingCaption && !staleJoyfulCaption
+          ? sanitizeIrodoriCaption(rawExistingCaption, emo, { requireKanaForCjk: true })
+          : ''
+      if (existingCaption) {
+        if (existingCaption !== rawExistingCaption) {
+          p.data.ttsCaption = existingCaption
+          updatedCaptions += 1
+        }
+      } else {
+        const generated = hasTranslationContent(p.content)
+          ? sanitizeIrodoriCaption(buildAlignedTtsCaption(emo, p), emo)
+          : ''
+        if (generated) {
+          p.data.ttsCaption = generated
+          updatedCaptions += 1
+        } else if (rawExistingCaption) {
+          p.data.ttsCaption = ''
+          updatedCaptions += 1
+        }
       }
     }
 

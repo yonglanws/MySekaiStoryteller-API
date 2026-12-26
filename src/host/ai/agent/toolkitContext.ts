@@ -26,6 +26,7 @@ export interface StoryAgentToolkitDeps {
   ragRetriever?: AdaptiveRagRetriever | null
   llm?: LlmClient
   logger: Logger<ILogObj>
+  ttsVariant?: string
 }
 
 export interface DirectorReviewRecord {
@@ -100,6 +101,7 @@ export interface ToolkitRuntimeContext {
   view: CatalogView
   personas: personasMod.PersonaEntry[]
   emotionLabels: string[]
+  ttsVariant: string
   targetMinutes?: number
   ragRetriever?: AdaptiveRagRetriever | null
   llm?: LlmClient
@@ -116,7 +118,16 @@ export interface ToolkitRuntimeContext {
 }
 
 export function createToolkitRuntimeContext(deps: StoryAgentToolkitDeps): ToolkitRuntimeContext {
-  const { view, personas, emotionLabels = [], targetMinutes, ragRetriever, llm, logger } = deps
+  const {
+    view,
+    personas,
+    emotionLabels = [],
+    targetMinutes,
+    ragRetriever,
+    llm,
+    logger,
+    ttsVariant = 'v4'
+  } = deps
   const state: ToolkitMutableState = {
     savedPlan: null,
     savedDraft: null,
@@ -169,7 +180,8 @@ export function createToolkitRuntimeContext(deps: StoryAgentToolkitDeps): Toolki
     readyToFinalize: boolean
   } => {
     const { story, warnings } = validateAndFixStory(candidate, view, logger, {
-      emotionLabels
+      emotionLabels,
+      ttsVariant
     })
     // 审计 raw candidate.snippets，保留与 savedDraft 一致的 snippetIndex，避免 ensureOpeningAndEnding
     // 位移索引或 repairActingMismatches 掩盖尚未修复的表情/动作冲突。
@@ -330,6 +342,7 @@ export function createToolkitRuntimeContext(deps: StoryAgentToolkitDeps): Toolki
     view,
     personas,
     emotionLabels,
+    ttsVariant,
     targetMinutes,
     ragRetriever,
     llm,

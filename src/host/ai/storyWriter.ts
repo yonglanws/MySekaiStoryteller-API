@@ -102,7 +102,7 @@ import {
   type DirectorReviewRecord
 } from './agentTools'
 import { sanitizeIrodoriCaption } from '../../common/tts/irodori'
-import { isIrodoriV5, V5_MF_TRANSLATE_RULES } from '../../common/tts/irodoriV5'
+import { isIrodoriV5, resolveV5TranslateRules } from '../../common/tts/irodoriV5'
 import {
   alignStoryTtsEmotionsAndCaptions,
   ensureJapaneseTtsText,
@@ -1998,7 +1998,8 @@ ${JSON.stringify(examplePatch, null, 2)}
     }
 
     let validated = validateAndFixStory(patched, view, this.logger, {
-      emotionLabels: this.emotionLabels
+      emotionLabels: this.emotionLabels,
+      ttsVariant: this.ttsVariant
     })
     const bgGuard = sanitizeStorySekaiBgms(validated.story, view, {
       promptText: instruction,
@@ -2029,7 +2030,8 @@ ${JSON.stringify(examplePatch, null, 2)}
     })
     if (aligned.updatedEmotions > 0) {
       validated = validateAndFixStory(validated.story, view, this.logger, {
-        emotionLabels: this.emotionLabels
+        emotionLabels: this.emotionLabels,
+        ttsVariant: this.ttsVariant
       })
       alignStoryTtsEmotionsAndCaptions(validated.story, {
         emotionLabels: this.emotionLabels,
@@ -2214,7 +2216,8 @@ ${JSON.stringify(examplePatch, null, 2)}
 
       try {
         let validated = validateAndFixStory(parsed, view, this.logger, {
-          emotionLabels: this.emotionLabels
+          emotionLabels: this.emotionLabels,
+          ttsVariant: this.ttsVariant
         })
         applySingleUserAssetLocks(validated.story, view, prompt)
         // 一次成稿同样只留说出口的话：括号里的内心独白与动作会被角色语音念出来
@@ -2250,7 +2253,8 @@ ${JSON.stringify(examplePatch, null, 2)}
         })
         if (alignedBefore.updatedEmotions > 0 || alignedAfter.updatedEmotions > 0) {
           validated = validateAndFixStory(validated.story, view, this.logger, {
-            emotionLabels: this.emotionLabels
+            emotionLabels: this.emotionLabels,
+            ttsVariant: this.ttsVariant
           })
           alignStoryTtsEmotionsAndCaptions(validated.story, {
             emotionLabels: this.emotionLabels,
@@ -2958,7 +2962,8 @@ ${JSON.stringify(examplePatch, null, 2)}
         voicePlan = normalizeVoiceDirectionPlan(
           parseStageJson(result, 'emotion'),
           dialogue,
-          this.emotionLabels
+          this.emotionLabels,
+          { ttsVariant: this.ttsVariant }
         )
         if (!voicePlan) {
           markStageFailed('没有返回可用的语音导演指令', 'emotion')
@@ -2995,7 +3000,8 @@ ${JSON.stringify(examplePatch, null, 2)}
             const repairedPlan = normalizeVoiceDirectionPlan(
               parseStageJson(repaired, 'emotion-repair'),
               dialogue,
-              this.emotionLabels
+              this.emotionLabels,
+              { ttsVariant: this.ttsVariant }
             )
             if (repairedPlan && countEmotionRuns(repairedPlan, dialogue) > runs) {
               voicePlan = repairedPlan
@@ -3027,7 +3033,9 @@ ${JSON.stringify(examplePatch, null, 2)}
     // 语音导演一完成立即启动上下文感知日文翻译（不等待 staging，进一步与 staging 尾段 + direction 全段重叠）
     const translationPersonas = resolvedCastPersonas.length > 0 ? resolvedCastPersonas : personas
     const voicedDialogueTask: Promise<StagedDialogue> = emotionTask.then((voiceDirectionPlan) =>
-      applyVoiceDirectionPlan(finalDialogue, voiceDirectionPlan, this.emotionLabels)
+      applyVoiceDirectionPlan(finalDialogue, voiceDirectionPlan, this.emotionLabels, {
+        ttsVariant: this.ttsVariant
+      })
     )
     void voicedDialogueTask.catch(() => undefined)
 
@@ -3206,7 +3214,8 @@ ${JSON.stringify(examplePatch, null, 2)}
         ttsVariant: this.ttsVariant
       })
       validated = validateAndFixStory(composed, view, this.logger, {
-        emotionLabels: this.emotionLabels
+        emotionLabels: this.emotionLabels,
+        ttsVariant: this.ttsVariant
       })
       const initialBgmGuard = sanitizeStorySekaiBgms(validated.story, view, {
         promptText: prompt,
@@ -3232,7 +3241,8 @@ ${JSON.stringify(examplePatch, null, 2)}
           ttsVariant: this.ttsVariant
         })
         validated = validateAndFixStory(fallbackComposed, view, this.logger, {
-          emotionLabels: this.emotionLabels
+          emotionLabels: this.emotionLabels,
+          ttsVariant: this.ttsVariant
         })
         const fallbackBgmGuard = sanitizeStorySekaiBgms(validated.story, view, {
           promptText: prompt,
@@ -3336,7 +3346,8 @@ ${JSON.stringify(examplePatch, null, 2)}
             if (patched.appliedCount > 0) {
               try {
                 const revalidated = validateAndFixStory(patched.story, view, this.logger, {
-                  emotionLabels: this.emotionLabels
+                  emotionLabels: this.emotionLabels,
+                  ttsVariant: this.ttsVariant
                 })
                 validated = revalidated
                 appliedCount = patched.appliedCount
@@ -3385,7 +3396,8 @@ ${JSON.stringify(examplePatch, null, 2)}
     })
     if (alignedStaged.updatedEmotions > 0) {
       validated = validateAndFixStory(validated.story, view, this.logger, {
-        emotionLabels: this.emotionLabels
+        emotionLabels: this.emotionLabels,
+        ttsVariant: this.ttsVariant
       })
       alignStoryTtsEmotionsAndCaptions(validated.story, {
         emotionLabels: this.emotionLabels,
@@ -3489,7 +3501,13 @@ ${JSON.stringify(examplePatch, null, 2)}
         content: line.content,
         emotion: line.emotion ?? '',
         ttsCaption: line.ttsCaption
-          ? sanitizeIrodoriCaption(line.ttsCaption, line.emotion, { requireKanaForCjk: true })
+          ? sanitizeIrodoriCaption(
+              line.ttsCaption,
+              line.emotion,
+              isIrodoriV5(this.ttsVariant)
+                ? { variant: this.ttsVariant, requireKanaForCjk: false }
+                : { requireKanaForCjk: true }
+            )
           : '',
         ttsText: ''
       }
@@ -3517,7 +3535,11 @@ ${JSON.stringify(examplePatch, null, 2)}
         addressRules
       ),
       this.logger,
-      { chunkSize: TTS_TRANSLATE_CHUNK_SIZE, concurrency: TTS_TRANSLATE_CONCURRENCY }
+      {
+        chunkSize: TTS_TRANSLATE_CHUNK_SIZE,
+        concurrency: TTS_TRANSLATE_CONCURRENCY,
+        ttsVariant: this.ttsVariant
+      }
     )
     const result = new Map<string, string>()
     for (const slot of slots) {
@@ -3570,18 +3592,23 @@ ${JSON.stringify(examplePatch, null, 2)}
       .slice(0, 2)
       .map((t) => t.slice(0, 280))
 
+    const isV5Tts = isIrodoriV5(this.ttsVariant)
     const system = [
       '你是 Project SEKAI 二次元剧情的中日翻译（配音台词专精），为 IrodoriTTS 生成自然、贴合角色人设的日语配音文本。',
       '只输出与输入等长的 JSON 字符串数组，不要解释、不要 markdown。',
       '翻译规则：',
-      '1. 严格结合每句提供的说话人、口吻提示、日文称呼约定、情绪标签（emotion）与日语声演指令（ttsCaption），翻出地道、口语化、符合角色人称与敬语习惯的日语。',
+      isV5Tts
+        ? '1. 严格结合每句提供的说话人、口吻提示、日文称呼约定、情绪标签（emotion）与英文声演指令（ttsCaption，即英文 style_caption），翻出地道、口语化、符合角色人称与敬语习惯的日语。'
+        : '1. 严格结合每句提供的说话人、口吻提示、日文称呼约定、情绪标签（emotion）与日语声演指令（ttsCaption），翻出地道、口语化、符合角色人称与敬语习惯的日语。',
       '2. 每条译文都必须含假名，不要输出纯汉字（例如「了解」写成「了解だよ」「了解です」）。保留自然的停顿与语气（……、っ、！、？、——）。',
-      isIrodoriV5(this.ttsVariant)
-        ? V5_MF_TRANSLATE_RULES
+      isV5Tts
+        ? `3. 标签与情绪表达规则（严禁任何 emoji 出现在日文台词中，emoji 不会被模型朗读，情绪一律用英文标签与英文 style_caption 表达；避免只写单个情绪的裸标签）：\n${resolveV5TranslateRules(this.ttsVariant)}`
         : '3. 按情绪与声演指令使用 0~1 个（长句最多 2 个）Irodori 官方内联演技表情：🤭(轻笑) 😮‍💨(叹气) 🥺(颤声/委屈/忍泪) 😰(慌张/结巴) 😆(开心) 😊(愉快) 😠(生气) 😭(哭泣/呜咽/撕裂恳求) 😲(惊讶) 🫣(害羞) 😌(安心) 🙄(无语) 😏(调侃) 🫶(温柔) ⏸️(停顿) ⏩(语速加快) 🐢(放慢) 😮(倒吸气) 🌬️(喘气) 👂(耳语)。普通叙述句可以不加；禁止使用 🥵👅💋😴🥤🥴👃 等不安全表情。\n' +
           '   - **哭泣/悲伤/愧疚/告别硬性规则**：当 `emotion` 为「伤心」或 `ttsCaption` 含哭腔/颤抖/悲痛时，**必须把 `😭`（哭泣/呜咽/撕裂呐喊/恳求）或 `🥺`（忍泪/哽咽/含泪道歉）或 `😮‍💨`（无力叹息）放在句首或含正面词的分句之前（严禁只放在整句最末尾！）**——尤其台词表面出现「笑」「冗談」「大丈夫」「バカ」「友達」「一緒」等正面词汇但语境悲伤时，务必从句首第 0 帧就以 `🥺`/`😭` 锚定悲伤声线，防止前半句先读出亮调或笑意！**严禁**在「伤心」「生气」「惊讶」台词中使用 `🤭 😆 😊 😏 🫶 🎵 😌` 等欢快/安心表情。\n' +
           '   - **开心/轻松日常保真规则**：当 `emotion` 为「开心」或轻松打趣、和好欢笑场景时，自然保留 `😊`、`😆`、`🤭` 等欢快内联表情，保持温暖明快的语气，不要把日常喜剧场景压成沉重腔调。',
-      '4. 非语言语气句（如「……呜」「……っ」「嗯……」等）请译为自然的日语拟声或副语言提示，不要只输出裸标点或孤立促音「……っ」。',
+      isV5Tts
+        ? '4. 非语言语气句（如「……呜」「……っ」「嗯……」等）请译为自然的日语拟声或副语言英文事件标签（如 [soft breathy sigh]、[soft inhalation]、[soft breathy giggle]），不要只输出裸标点或孤立促音「……っ」，严禁用 emoji 代替。'
+        : '4. 非语言语气句（如「……呜」「……っ」「嗯……」等）请译为自然的日语拟声或副语言提示，不要只输出裸标点或孤立促音「……っ」。',
       '5. 只输出说出口或内心独白的台词正文，严禁插入「(笑)」「（ため息）」等括号动作提示。',
       ...(addressLines.length > 0
         ? [`6. 角色日文称呼表（务必遵守）：${addressLines.join('；')}`]
@@ -3622,7 +3649,8 @@ ${JSON.stringify(examplePatch, null, 2)}
                 const style = this.speakerStyleHint(item.speaker, personas, effectiveLookup)
                 const cleanedItemCaption = item.ttsCaption
                   ? sanitizeIrodoriCaption(item.ttsCaption, item.emotion, {
-                      requireKanaForCjk: true
+                      requireKanaForCjk: !isV5Tts,
+                      ...(isV5Tts ? { variant: this.ttsVariant } : {})
                     })
                   : ''
                 return {
@@ -3694,7 +3722,11 @@ ${JSON.stringify(examplePatch, null, 2)}
         addressRules
       ),
       this.logger,
-      { chunkSize: TTS_TRANSLATE_CHUNK_SIZE, concurrency: TTS_TRANSLATE_CONCURRENCY }
+      {
+        chunkSize: TTS_TRANSLATE_CHUNK_SIZE,
+        concurrency: TTS_TRANSLATE_CONCURRENCY,
+        ttsVariant: this.ttsVariant
+      }
     )
     return translated
   }
@@ -3711,7 +3743,8 @@ ${JSON.stringify(examplePatch, null, 2)}
       {
         strict: true,
         chunkSize: TTS_TRANSLATE_CHUNK_SIZE,
-        concurrency: TTS_TRANSLATE_CONCURRENCY
+        concurrency: TTS_TRANSLATE_CONCURRENCY,
+        ttsVariant: this.ttsVariant
       }
     )
     return translated

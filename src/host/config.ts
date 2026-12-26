@@ -166,45 +166,97 @@ const PathsSchema = z.object({
   webRenderer: z.string().default('out/webrenderer')
 })
 
-const IrodoriSchema = z.object({
-  model: z.string().default('irodori-tts'),
-  /** 渲染端按 WAV 头计算语音时长，当前只支持 wav */
-  responseFormat: z.enum(['wav']).default('wav'),
-  numSteps: z.number().int().positive().default(40),
-  cfgScaleText: z.number().default(3.0),
-  cfgScaleCaption: z.number().default(3.5),
-  cfgScaleSpeaker: z.number().default(5.0),
-  durationScale: z.number().default(1.0),
-  chunkingEnabled: z.boolean().default(true),
-  chunkMinChars: z.number().int().positive().default(80),
-  /** -1 = 每次随机；>=0 时原样发送 */
-  seed: z.number().int().default(-1),
-  /** 全局默认 LoRA adapter（角色未填时使用） */
-  defaultLoraAdapter: z.string().default(''),
-  /** 全局默认 caption（角色未填时使用） */
-  defaultCaption: z.string().default(''),
-  /** 早期去噪步说话人 K/V 缩放（>1.0 锁住角色底色，留出后续步给 caption/emoji 表达情绪） */
-  speakerKvScale: z.number().positive().default(1.15),
-  /** speakerKvScale 生效的最小时间步（默认 0.9，仅作用于早期音色形成阶段） */
-  speakerKvMinT: z.number().min(0).max(1).default(0.9),
-  /** 可选：限制 speakerKvScale 作用的最多层数 */
-  speakerKvMaxLayers: z.number().int().positive().optional(),
-  /** 音色锁策略：off=依赖 LoRA+speakerKvScale 锁身份并按 emotion 切换参考音频；normal=普通句锁基础参考音频，仅 ttsSpecialScene 解锁 */
-  timbreLockMode: z.enum(['normal', 'off']).default('off'),
-  /** 特殊场景（ttsSpecialScene=true）时的 cfg_scale_caption 引导强度 */
-  specialSceneCfgScaleCaption: z.number().positive().default(4.2),
-  /** 内置 AI 提示词可用的情绪标签；角色 emotions 里的标签也会自动并入 */
-  emotionLabels: z.array(z.string()).default([]),
-  /** Irodori 变体：默认 undefined 表示 v4，不污染旧配置快照 */
-  variant: z.enum(['v4', 'v5-mf', 'v5-rf']).optional(),
-  clarityStyleEnabled: z.boolean().optional(),
-  defaultStyleCaption: z.string().optional(),
-  numCandidates: z.number().int().min(1).max(4).optional(),
-  /** v5-rf 可选采样时间步调度模式与额外 CFG 覆盖 */
-  tScheduleMode: z.string().optional(),
-  cfgScaleStyle: z.number().optional(),
-  cfgScaleTag: z.number().optional()
-})
+export const IrodoriSchema = z
+  .object({
+    model: z.string().default('irodori-tts'),
+    /** 渲染端按 WAV 头计算语音时长，当前只支持 wav */
+    responseFormat: z.enum(['wav']).default('wav'),
+    /** 推理步数：v5-rf 默认 40（t_schedule_mode='nonuniform' 时默认 24），v5-mf 固定强制 4 */
+    numSteps: z
+      .number()
+      .int()
+      .positive()
+      .default(40)
+      .describe(
+        'num_steps: v5-rf defaults to 40 (24 when t_schedule_mode is nonuniform); v5-mf is always forced to 4 regardless of this value'
+      ),
+    cfgScaleText: z.number().default(3.0),
+    cfgScaleCaption: z.number().default(3.5),
+    cfgScaleSpeaker: z.number().default(5.0),
+    /**
+     * 时长缩放：客户端原样发送 irodori.duration_scale，不预先除以 speed；
+     * 服务端合并计算为 `duration_scale / payload.speed`（ylws 封装）。建议只调 durationScale 或 speed 其中一个，除非有意叠加。
+     */
+    durationScale: z
+      .number()
+      .default(1.0)
+      .describe(
+        'duration_scale sent as-is (never pre-divided by speed on client); server combines them as duration_scale / speed (duration_scale / payload.speed). Prefer adjusting only one of durationScale or speed unless intentionally combining'
+      ),
+    chunkingEnabled: z.boolean().default(true),
+    chunkMinChars: z.number().int().positive().default(80),
+    /** -1 = 每次随机；>=0 时原样发送 */
+    seed: z.number().int().default(-1),
+    /** 全局默认 LoRA adapter（角色未填时使用；v5-mf 剥离，v5-rf 透传由服务端 IRODORI_V5_DISABLE_LORA=0 启用） */
+    defaultLoraAdapter: z.string().default(''),
+    /** 全局默认 caption（角色未填时使用；v4 作为 caption，v5 仅英文内容作为 style_caption 基础） */
+    defaultCaption: z.string().default(''),
+    /** 早期去噪步说话人 K/V 缩放（>1.0 锁住角色底色；仅 v4/v5-rf 有参考音频时发送，v5-mf 剥离） */
+    speakerKvScale: z.number().positive().default(1.15),
+    /** speakerKvScale 生效的最小时间步（默认 0.9，仅作用于早期音色形成阶段） */
+    speakerKvMinT: z.number().min(0).max(1).default(0.9),
+    /** 可选：限制 speakerKvScale 作用的最多层数 */
+    speakerKvMaxLayers: z.number().int().positive().optional(),
+    /** 音色锁策略：off=依赖 LoRA+speakerKvScale 锁身份并按 emotion 切换参考音频；normal=普通句锁基础参考音频，仅 ttsSpecialScene 解锁 */
+    timbreLockMode: z.enum(['normal', 'off']).default('off'),
+    /** 特殊场景（ttsSpecialScene=true）时的 cfg_scale_caption 引导强度 */
+    specialSceneCfgScaleCaption: z.number().positive().default(4.2),
+    /** 内置 AI 提示词可用的情绪标签；角色 emotions 里的标签也会自动并入 */
+    emotionLabels: z.array(z.string()).default([]),
+    /** Irodori 变体：默认 undefined 表示 v4，不污染旧配置快照；v5-mf = MeanFlow 4步蒸馏，v5-rf = 标准 RF */
+    variant: z.enum(['v4', 'v5-mf', 'v5-rf']).optional(),
+    clarityStyleEnabled: z.boolean().optional(),
+    defaultStyleCaption: z.string().optional(),
+    /**
+     * 候选数：ylws HTTP 封装只编码 result.audio（第一个候选）并丢弃 2..N，因此 HTTP 客户端强制 num_candidates=1。
+     */
+    numCandidates: z
+      .number()
+      .int()
+      .min(1)
+      .max(4)
+      .optional()
+      .describe(
+        'HTTP client forces num_candidates=1 for v5 because the ylws HTTP wrapper only encodes result.audio (the first candidate audio) and drops candidates 2..N; values >1 cannot return extra audio over HTTP'
+      ),
+    /** v5-rf 可选采样时间步调度模式（linear / sway / nonuniform；nonuniform 对应 num_steps=24） */
+    tScheduleMode: z.string().optional(),
+    cfgScaleStyle: z.number().optional(),
+    cfgScaleTag: z.number().optional(),
+    /** v5-rf 可选 voice_caption（谁说话；与 ref_wav/ref_wavs 互斥，有参考音频时不发送） */
+    voiceCaption: z.string().optional(),
+    /** v5-rf 可选 cfg_scale_voice 覆盖 */
+    cfgScaleVoice: z.number().optional(),
+    /**
+     * v5 全局续写参考音频（服务端路径），必须与 originalText 同时设置；二者同时非空才发送。
+     * 同时支持逐句 lineOverride.continuationWav / lineOverride.originalText 覆盖（全局与逐句均须成对）。
+     */
+    continuationWav: z.string().optional(),
+    /** v5 全局续写参考音频对应原文，必须与 continuationWav 同时设置（也支持 lineOverride.originalText 逐句覆盖） */
+    originalText: z.string().optional()
+  })
+  .refine(
+    (v) => {
+      const hasWav = Boolean(v.continuationWav && v.continuationWav.trim())
+      const hasText = Boolean(v.originalText && v.originalText.trim())
+      return hasWav === hasText
+    },
+    {
+      message:
+        'irodori.continuationWav and irodori.originalText must be specified together (both non-empty or both omitted)',
+      path: ['continuationWav']
+    }
+  )
 
 const TtsSchema = z.object({
   enabled: z.boolean().default(true),
