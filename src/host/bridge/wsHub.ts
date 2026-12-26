@@ -299,6 +299,10 @@ export class WsHub {
       })()
     })
 
+    ws.on('error', (err) => {
+      this.logger.warn('[WS] Binary fallback socket error', err)
+    })
+
     ws.on('close', () => {
       wsClosed = true
       this.binarySockets.delete(ws)
