@@ -221,6 +221,7 @@ llm:
   temperature: 0.85               # 台词创作温度（env: MSS_LLM_TEMPERATURE）
   maxTokens: 8192                 # 单轮输出上限（env: MSS_LLM_MAX_TOKENS）
   timeoutMs: 120000               # 单次 LLM 请求超时（env: MSS_LLM_TIMEOUT_MS）
+  maxConcurrent: 0                # LLM 单次 HTTP 尝试并发信号量上限（0 = 不限；>0 时 FIFO 限流且排队响应取消，env: MSS_LLM_MAX_CONCURRENT）
   retries: 2                      # 网络错误/429/5xx 重试次数（env: MSS_LLM_RETRIES）
   repairRounds: 2                 # single 的校验失败重写轮数；staged 台词/表演各重试一次（env: MSS_LLM_REPAIR_ROUNDS）
   # staged（默认）：选角 → 只写台词（完整重写人设）→ 并行声演/舞台 + 演技设计。

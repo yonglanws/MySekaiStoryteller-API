@@ -463,6 +463,8 @@ const LlmSchema = z.object({
   temperature: z.number().default(0.85),
   maxTokens: z.number().int().positive().max(131072).default(8192),
   timeoutMs: z.number().default(120_000),
+  /** LLM 单次 HTTP 请求尝试的内建并发上限（0 = 不限制，默认完全向后兼容；1..64 时 FIFO 排队且支持 abort） */
+  maxConcurrent: z.number().int().min(0).max(64).default(0),
   retries: z.number().default(2),
   /** JSON 校验失败后带错误信息让模型重写的轮数 */
   repairRounds: z.number().default(2),
@@ -954,6 +956,10 @@ function applyEnvOverrides(
   if (env.MSS_LLM_TIMEOUT_MS) {
     const v = parseInt(env.MSS_LLM_TIMEOUT_MS, 10)
     if (Number.isFinite(v) && v > 0) config.llm.timeoutMs = v
+  }
+  if (env.MSS_LLM_MAX_CONCURRENT) {
+    const v = parseInt(env.MSS_LLM_MAX_CONCURRENT, 10)
+    if (Number.isFinite(v)) config.llm.maxConcurrent = Math.min(64, Math.max(0, v))
   }
   if (env.MSS_LLM_RETRIES) {
     const v = parseInt(env.MSS_LLM_RETRIES, 10)

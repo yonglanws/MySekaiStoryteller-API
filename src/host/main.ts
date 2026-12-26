@@ -307,7 +307,8 @@ async function bootstrap(): Promise<void> {
         personas: loadedPersonaCount,
         activeGenerations: aiRoutesHandle?.getActiveCount() ?? 0,
         maxConcurrent:
-          aiRoutesHandle?.getMaxConcurrent() ?? Math.max(1, Math.min(4, config.render.workers))
+          aiRoutesHandle?.getMaxConcurrent() ?? Math.max(1, Math.min(4, config.render.workers)),
+        httpSemaphore: llmClient.getConcurrencyStats()
       },
       assets: {
         source: config.assets.source,

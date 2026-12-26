@@ -565,6 +565,7 @@ export async function runAgenticStoryGeneration(
     temperature: 0.85,
     maxTokens: 8192,
     timeoutMs: 120_000,
+    maxConcurrent: 0,
     retries: 0,
     repairRounds: 1,
     pipeline: 'agent' as const,

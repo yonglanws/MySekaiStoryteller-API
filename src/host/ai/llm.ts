@@ -349,6 +349,72 @@ interface ChatCompletionResponse {
   error?: { message?: string; type?: string; code?: string | number }
 }
 
+interface LlmSemaphoreWaiter {
+  signal?: AbortSignal
+  onAbort?: () => void
+  resolve: () => void
+  reject: (err: Error) => void
+}
+
+/**
+ * 内建 FIFO 并发信号量：只包住单次 HTTP 请求尝试，而非整条模型 fallback 链。
+ * 排队等待时响应 AbortSignal（立即从队列移除并 reject）；release 跳过已取消 waiter。
+ */
+class LlmSemaphore {
+  private inFlightCount = 0
+  private readonly waiters: LlmSemaphoreWaiter[] = []
+
+  constructor(private readonly maxConcurrent: number) {}
+
+  get inFlight(): number {
+    return this.inFlightCount
+  }
+
+  get queued(): number {
+    return this.waiters.length
+  }
+
+  acquire(signal?: AbortSignal): Promise<void> {
+    const abortError = (): Error =>
+      new LlmError('LLM aborted while waiting for concurrency slot', null, false)
+    if (signal?.aborted) return Promise.reject(abortError())
+    if (this.inFlightCount < this.maxConcurrent) {
+      this.inFlightCount++
+      return Promise.resolve()
+    }
+    return new Promise<void>((resolve, reject) => {
+      const waiter: LlmSemaphoreWaiter = { signal, resolve, reject }
+      if (signal) {
+        waiter.onAbort = () => {
+          const idx = this.waiters.indexOf(waiter)
+          if (idx !== -1) this.waiters.splice(idx, 1)
+          reject(abortError())
+        }
+        signal.addEventListener('abort', waiter.onAbort, { once: true })
+      }
+      this.waiters.push(waiter)
+    })
+  }
+
+  release(): void {
+    while (this.waiters.length > 0) {
+      const next = this.waiters.shift()!
+      if (next.signal && next.onAbort) {
+        next.signal.removeEventListener('abort', next.onAbort)
+      }
+      if (next.signal?.aborted) {
+        // 已取消的排队者不占令牌，继续唤醒下一个仍存活的 waiter
+        next.reject(new LlmError('LLM aborted while waiting for concurrency slot', null, false))
+        continue
+      }
+      // 令牌直接移交给下一个 waiter，inFlightCount 保持不变
+      next.resolve()
+      return
+    }
+    if (this.inFlightCount > 0) this.inFlightCount--
+  }
+}
+
 /**
  * OpenAI Chat Completions 客户端。
  *
@@ -363,10 +429,23 @@ export class LlmClient {
     string,
     { result: ChatResult; storedAt: number; expiresAt: number }
   >()
+  private readonly semaphore: LlmSemaphore | null
 
   constructor(config: LlmSettings, logger: Logger<ILogObj>) {
     this.config = config
     this.logger = logger
+    const maxConcurrent = config.maxConcurrent ?? 0
+    this.semaphore = maxConcurrent > 0 ? new LlmSemaphore(maxConcurrent) : null
+  }
+
+  /** 信号量观测：maxConcurrent 为 0 表示不限制；inFlight 为当前在飞 HTTP 尝试数，queued 为排队数。 */
+  getConcurrencyStats(): { maxConcurrent: number; inFlight: number; queued: number } {
+    const maxConcurrent = this.config.maxConcurrent ?? 0
+    return {
+      maxConcurrent,
+      inFlight: this.semaphore?.inFlight ?? 0,
+      queued: this.semaphore?.queued ?? 0
+    }
   }
 
   get model(): string {
@@ -571,6 +650,17 @@ export class LlmClient {
 
     for (let attempt = 0; attempt <= this.config.retries; attempt++) {
       if (options.signal?.aborted) throw new LlmError('LLM aborted', null, false)
+      // 信号量包在单次 HTTP 尝试外：排队时间不计入本次 HTTP timeoutMs，重试退避 sleep 也不占令牌。
+      let slotHeld = false
+      if (this.semaphore) {
+        await this.semaphore.acquire(options.signal)
+        slotHeld = true
+        if (options.signal?.aborted) {
+          slotHeld = false
+          this.semaphore.release()
+          throw new LlmError('LLM aborted', null, false)
+        }
+      }
       const startedAt = Date.now()
       const controller = new AbortController()
       const timer = setTimeout(
@@ -757,6 +847,10 @@ export class LlmClient {
       } finally {
         clearTimeout(timer)
         options.signal?.removeEventListener('abort', onAbort)
+        if (slotHeld && this.semaphore) {
+          slotHeld = false
+          this.semaphore.release()
+        }
       }
 
       await sleep(800 * 2 ** attempt + Math.random() * 400, options.signal)
