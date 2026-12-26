@@ -208,8 +208,7 @@ pub fn story_end_frame(cleanup_frame: u32) -> u32 {
 pub fn is_schema_ms_duration_snippet_type(ty: &str) -> bool {
     matches!(
         ty,
-        "SideFade"
-            | "BlurIn"
+        "BlurIn"
             | "BlurOut"
             | "BackgroundBlur"
             | "CameraMove"

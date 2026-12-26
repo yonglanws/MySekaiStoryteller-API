@@ -132,6 +132,7 @@ test('bakeStoryPlanRust matches TS bakeStoryPlan 1:1 and identifies blackout/wai
     { type: 'Wait', wait: true, delay: 0, data: { duration: 1000 } },
     { type: 'BlackIn', wait: true, delay: 0, data: { duration: 500 } },
     { type: 'CameraMove', wait: true, delay: 0, data: { x: 20, y: 0, duration: 5 } },
+    { type: 'SideFade', wait: true, delay: 0, data: { duration: 5 } },
     {
       type: 'LayoutAppear',
       wait: true,

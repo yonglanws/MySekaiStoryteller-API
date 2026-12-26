@@ -681,7 +681,7 @@ pub fn bake_story_plan(
             let dur_ms = read_schema_ms(get_opt_f64(data, "duration"));
             frames_for_seconds(dur_ms / 1000.0)
         } else if is_seconds_duration_snippet_type(stype) {
-            // BlackOut / BlackIn / ShakeScreen keep legacy seconds-or-ms compatibility.
+            // BlackOut / BlackIn / ShakeScreen / SideFade keep legacy seconds-or-ms compatibility.
             let raw_dur = get_opt_f64(data, "duration").unwrap_or(0.0);
             let dur_ms = normalize_effect_duration_ms(Some(raw_dur), 0.0);
             frames_for_seconds(dur_ms / 1000.0)
@@ -972,6 +972,10 @@ mod tests {
         assert_eq!(plan.entries[0].duration_frames, 1);
         assert_eq!(plan.entries[1].duration_frames, 1);
         assert_eq!(plan.entries[2].duration_frames, 30);
+
+        let side_fade = vec![json!({ "type": "SideFade", "wait": true, "delay": 0, "data": { "duration": 5 } })];
+        let sf_plan = bake_story_plan(&side_fade, &[], &StoryPlanOptions::default());
+        assert_eq!(sf_plan.entries[0].duration_frames, frames_for_seconds(5.0));
 
         let huge = vec![json!({ "type": "Wait", "wait": true, "delay": 1e12, "data": { "duration": 500 } })];
         let capped = bake_story_plan(&huge, &[], &StoryPlanOptions::default());
