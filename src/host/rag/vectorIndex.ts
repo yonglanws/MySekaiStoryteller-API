@@ -7,6 +7,110 @@ const PJSK_MAGIC = 'PJSK'
 const PJSK_VERSION = 1
 const QUANT_SQ8_SYM = 2
 const HEADER_BYTES = 16
+export const SQ8_CACHE_TRAILER_MAGIC = 'SPJ2'
+const SQ8_CACHE_TRAILER_VERSION = 2
+let tmpWriteCounter = 0
+const sharedSleepArray = new Int32Array(new SharedArrayBuffer(4))
+
+interface Sq8CacheTrailerJson {
+  version: number
+  model: string
+  dims: number
+  domain: string
+  hashes: string[]
+  checksum: string
+}
+
+function sleepSyncMs(ms: number): void {
+  try {
+    Atomics.wait(sharedSleepArray, 0, 0, ms)
+  } catch {
+    const deadline = Date.now() + ms
+    while (Date.now() < deadline) {
+      // busy-wait fallback only if Atomics.wait is unavailable
+    }
+  }
+}
+
+function isRetriableFsError(err: unknown): boolean {
+  const code = (err as NodeJS.ErrnoException | null)?.code
+  return code === 'EPERM' || code === 'EBUSY' || code === 'EACCES'
+}
+
+function makeTmpPath(targetPath: string): string {
+  tmpWriteCounter = (tmpWriteCounter + 1) % 1_000_000
+  const rand = crypto.randomBytes(6).toString('hex')
+  return `${targetPath}.${process.pid}.${Date.now()}.${tmpWriteCounter}.${rand}.tmp`
+}
+
+function renameSyncWithRetry(tmpPath: string, targetPath: string): void {
+  const maxAttempts = 8
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    try {
+      fs.renameSync(tmpPath, targetPath)
+      return
+    } catch (err) {
+      if (attempt === maxAttempts - 1 || !isRetriableFsError(err)) throw err
+      sleepSyncMs(10 * (attempt + 1))
+    }
+  }
+}
+
+function removeFileWithRetry(filePath: string): void {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    try {
+      fs.rmSync(filePath, { force: true })
+      return
+    } catch (err) {
+      if (attempt === 4 || !isRetriableFsError(err)) return
+      sleepSyncMs(10 * (attempt + 1))
+    }
+  }
+}
+
+function writeBufferAtomic(targetPath: string, buf: Buffer): void {
+  fs.mkdirSync(path.dirname(targetPath), { recursive: true })
+  const tmpPath = makeTmpPath(targetPath)
+  try {
+    fs.writeFileSync(tmpPath, buf)
+    renameSyncWithRetry(tmpPath, targetPath)
+  } catch (err) {
+    try {
+      fs.rmSync(tmpPath, { force: true })
+    } catch {
+      // ignore tmp cleanup failure
+    }
+    throw err
+  }
+}
+
+function computeBaseSq8ByteLength(buf: Buffer): number | null {
+  if (buf.byteLength < HEADER_BYTES) return null
+  const count = buf.readUInt32LE(8)
+  const dims = buf.readUInt32LE(12)
+  return HEADER_BYTES + count * 4 + count * dims
+}
+
+function computeTrailerChecksum(
+  model: string,
+  dims: number,
+  domain: string,
+  hashes: string[]
+): string {
+  return crypto
+    .createHash('sha256')
+    .update(`${model}\0${dims}\0${domain}\0${hashes.join('\n')}`, 'utf8')
+    .digest('hex')
+}
+
+function encodeTrailer(payload: Sq8CacheTrailerJson): Buffer {
+  const jsonBytes = Buffer.from(JSON.stringify(payload), 'utf8')
+  const trailer = Buffer.alloc(8 + jsonBytes.length)
+  trailer.write(SQ8_CACHE_TRAILER_MAGIC, 0, 4, 'ascii')
+  trailer.writeUInt32LE(jsonBytes.length, 4)
+  jsonBytes.copy(trailer, 8)
+  return trailer
+}
 
 /** 生成与 sekai-story-search 兼容的 32 字符十六进制文本哈希。 */
 export function computeChunkHash(text: string): string {
@@ -140,10 +244,7 @@ export function parsePjskSq8Buffer(buf: Buffer): {
 }
 
 export function writePjskSq8File(filePath: string, matrix: Sq8VectorMatrix): void {
-  fs.mkdirSync(path.dirname(filePath), { recursive: true })
-  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`
-  fs.writeFileSync(tmpPath, encodePjskSq8Buffer(matrix))
-  fs.renameSync(tmpPath, filePath)
+  writeBufferAtomic(filePath, encodePjskSq8Buffer(matrix))
 }
 
 export function readPjskSq8File(filePath: string): Sq8VectorMatrix {
@@ -222,35 +323,97 @@ export class IncrementalSq8Cache {
     return path.join(this.baseDir, slug)
   }
 
+  private applyLoadedMatrix(matrix: Sq8VectorMatrix): void {
+    this.dims = matrix.dims
+    this.entries.clear()
+    this.scales = matrix.scales
+    this.scalesCount = matrix.count
+    this.baseData = matrix.data
+    this.baseCount = matrix.count
+    this.extraRows = []
+  }
+
   load(): boolean {
     if (this.loaded) return this.entries.size > 0
     this.loaded = true
     const dir = this.resolveDir()
     const indexPath = path.join(dir, 'embed-cache.index.json')
     const binPath = path.join(dir, 'embed-cache.sq8.bin')
-    if (!fs.existsSync(indexPath) || !fs.existsSync(binPath)) return false
+    if (!fs.existsSync(binPath)) return false
 
     try {
+      const fileBuf = fs.readFileSync(binPath)
+      const baseEnd = computeBaseSq8ByteLength(fileBuf)
+      if (baseEnd === null || fileBuf.length < baseEnd) return false
+
+      if (fileBuf.length > baseEnd) {
+        // Self-contained single-file v2: base PJSK matrix + SPJ2 trailer. Never read the .json sidecar.
+        if (fileBuf.length < baseEnd + 8) {
+          console.warn(
+            `[RAG] SQ8 cache trailer truncated in ${binPath}; will rebuild incrementally`
+          )
+          return false
+        }
+        const magic = fileBuf.toString('ascii', baseEnd, baseEnd + 4)
+        const jsonLen = fileBuf.readUInt32LE(baseEnd + 4)
+        if (magic !== SQ8_CACHE_TRAILER_MAGIC || baseEnd + 8 + jsonLen !== fileBuf.length) {
+          console.warn(
+            `[RAG] SQ8 cache trailer magic/length mismatch in ${binPath}; will rebuild incrementally`
+          )
+          return false
+        }
+        const trailer = JSON.parse(
+          fileBuf.toString('utf8', baseEnd + 8, baseEnd + 8 + jsonLen)
+        ) as Partial<Sq8CacheTrailerJson>
+        const matrix = parsePjskSq8Buffer(fileBuf.subarray(0, baseEnd)).matrix
+        const hashes = trailer.hashes
+        const expectedChecksum =
+          Array.isArray(hashes) && hashes.every((h) => typeof h === 'string')
+            ? computeTrailerChecksum(this.model, matrix.dims, this.domain, hashes as string[])
+            : null
+        if (
+          trailer.version !== SQ8_CACHE_TRAILER_VERSION ||
+          trailer.model !== this.model ||
+          trailer.domain !== this.domain ||
+          trailer.dims !== matrix.dims ||
+          !Array.isArray(hashes) ||
+          hashes.length !== matrix.count ||
+          !hashes.every((h) => typeof h === 'string' && h.length > 0) ||
+          trailer.checksum !== expectedChecksum
+        ) {
+          console.warn(
+            `[RAG] SQ8 cache trailer validation failed in ${binPath}; will rebuild incrementally`
+          )
+          return false
+        }
+        this.applyLoadedMatrix(matrix)
+        for (let row = 0; row < hashes.length; row++) {
+          this.entries.set(hashes[row], row)
+        }
+        return this.entries.size > 0
+      }
+
+      // Legacy sidecar format (exact baseEnd length): one-time read of embed-cache.index.json.
+      if (!fs.existsSync(indexPath)) return false
       const meta = JSON.parse(fs.readFileSync(indexPath, 'utf8')) as EmbedCacheIndexFile
       if (meta.domain && meta.domain !== this.domain) return false
       if (meta.schemaVersion !== 1 || meta.model !== this.model || !meta.entries) return false
-      const matrix = readPjskSq8File(binPath)
+      const matrix = parsePjskSq8Buffer(fileBuf).matrix
       if (matrix.dims !== meta.dims) return false
 
-      this.dims = matrix.dims
-      this.entries.clear()
-      this.scales = matrix.scales
-      this.scalesCount = matrix.count
-      this.baseData = matrix.data
-      this.baseCount = matrix.count
-      this.extraRows = []
+      this.applyLoadedMatrix(matrix)
       for (const [hash, row] of Object.entries(meta.entries)) {
         if (Number.isInteger(row) && row >= 0 && row < matrix.count) {
           this.entries.set(hash, row)
         }
       }
       return this.entries.size > 0
-    } catch {
+    } catch (err) {
+      console.warn(
+        `[RAG] Failed to load SQ8 cache from ${binPath}: ${
+          err instanceof Error ? err.message : String(err)
+        }`
+      )
       return false
     }
   }
@@ -382,48 +545,46 @@ export class IncrementalSq8Cache {
 
   save(): void {
     if (!this.dirty || this.dims <= 0) return
-    const count = this.rowCount
-    if (count === 0 && this.entries.size === 0 && !fs.existsSync(this.resolveDir())) return
     const dir = this.resolveDir()
+    if (this.entries.size === 0 && !fs.existsSync(dir)) return
     fs.mkdirSync(dir, { recursive: true })
 
-    const scales = this.scales.subarray(0, count)
-    let data: Int8Array
-    if (this.extraRows.length === 0) {
-      data = this.baseData.subarray(0, count * this.dims)
-    } else {
-      data = new Int8Array(count * this.dims)
-      if (this.baseCount > 0) {
-        data.set(this.baseData.subarray(0, this.baseCount * this.dims), 0)
-      }
-      for (let i = 0; i < this.extraRows.length; i++) {
-        data.set(this.extraRows[i], (this.baseCount + i) * this.dims)
-      }
+    // Pack rows densely in entries order so trailer `hashes` is 1:1 with slab rows (length === N).
+    const hashes: string[] = []
+    const scales = new Float32Array(this.entries.size)
+    const data = new Int8Array(this.entries.size * this.dims)
+    for (const [hash, srcRow] of this.entries) {
+      const rowData = this.getRow(srcRow)
+      if (!rowData) continue
+      const outRow = hashes.length
+      hashes.push(hash)
+      scales[outRow] = this.scales[srcRow]
+      data.set(rowData, outRow * this.dims)
     }
-    writePjskSq8File(path.join(dir, 'embed-cache.sq8.bin'), {
+
+    const count = hashes.length
+    const baseMatrix: Sq8VectorMatrix = {
       count,
       dims: this.dims,
-      scales,
-      data
-    })
-
-    const entriesObj: Record<string, number> = {}
-    for (const [hash, row] of this.entries) {
-      entriesObj[hash] = row
+      scales: scales.subarray(0, count),
+      data: data.subarray(0, count * this.dims)
     }
-    const indexDoc: EmbedCacheIndexFile = {
-      schemaVersion: 1,
-      domain: this.domain,
+    const baseBuf = encodePjskSq8Buffer(baseMatrix)
+    const checksum = computeTrailerChecksum(this.model, this.dims, this.domain, hashes)
+    const trailerBuf = encodeTrailer({
+      version: SQ8_CACHE_TRAILER_VERSION,
       model: this.model,
       dims: this.dims,
-      quant: 'sq8_sym',
-      updatedAt: new Date().toISOString(),
-      entries: entriesObj
-    }
-    const indexPath = path.join(dir, 'embed-cache.index.json')
-    const tmpPath = `${indexPath}.${process.pid}.${Date.now()}.tmp`
-    fs.writeFileSync(tmpPath, JSON.stringify(indexDoc), 'utf8')
-    fs.renameSync(tmpPath, indexPath)
+      domain: this.domain,
+      hashes,
+      checksum
+    })
+    const fileBuf = Buffer.concat([baseBuf, trailerBuf])
+
+    const binPath = path.join(dir, 'embed-cache.sq8.bin')
+    writeBufferAtomic(binPath, fileBuf)
+    // Remove legacy sidecar ONLY after the self-contained .bin rename has succeeded.
+    removeFileWithRetry(path.join(dir, 'embed-cache.index.json'))
     this.dirty = false
   }
 }
