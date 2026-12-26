@@ -15,10 +15,10 @@ import {
 } from '../../../common/official/timing'
 import { cameraBlurSpread } from '../../../common/official/cameraBlur'
 import {
+  safeSideFadePlan,
+  safeWipeParams,
   sideFadeEdgeTiles,
-  sideFadePlan,
   sideFadePanelRect,
-  type SideFadeEdge,
   type SideFadeEdgeTile,
   type SideFadePlan
 } from '../../../common/official/sideFade'
@@ -349,14 +349,15 @@ export default class SpecialEffectLayer extends BaseLayer {
   }
 
   public async wipe(
-    direction: 'left' | 'right',
-    mode: 'in' | 'out',
+    direction: 'left' | 'right' | (string & {}),
+    mode: 'in' | 'out' | (string & {}),
     duration: number
   ): Promise<void> {
+    const safeWipe = safeWipeParams(direction, mode)
     const w = this.app.screen.width
-    const fromRight = direction === 'right'
-    const start = mode === 'in' ? (fromRight ? w : -w) : 0
-    const end = mode === 'in' ? 0 : fromRight ? w : -w
+    const fromRight = safeWipe.direction === 'right'
+    const start = safeWipe.mode === 'in' ? (fromRight ? w : -w) : 0
+    const end = safeWipe.mode === 'in' ? 0 : fromRight ? w : -w
 
     const rawWipe = Texture.from(ui_se_black)
     this.wipeSprite.texture = isTextureUsable(rawWipe) ? rawWipe : buildSolidColorTexture('#000000')
@@ -368,7 +369,7 @@ export default class SpecialEffectLayer extends BaseLayer {
     await runEasedTween(duration, 'OutQuad', (p) => {
       this.wipeSprite.x = start + (end - start) * p
     })
-    if (mode === 'out') {
+    if (safeWipe.mode === 'out') {
       this.wipeSprite.visible = false
       this.wipeSprite.x = 0
     }
@@ -433,17 +434,16 @@ export default class SpecialEffectLayer extends BaseLayer {
    * In 类型在结束时 deactivate（`sse-render/src/lib.rs:1288-1342`）。
    */
   public async playSideFade(
-    mode: 'In' | 'Out' | 'in' | 'out',
-    direction: SideFadeDirection,
+    mode: 'In' | 'Out' | 'in' | 'out' | (string & {}),
+    direction: SideFadeDirection | (string & {}),
     durationMs: number
   ): Promise<void> {
     const gen = ++this.sideFadeGen
     const w = this.app.screen.width
     const h = this.app.screen.height
     // 512/32 是 1920×1080 参考画布像素；导出逻辑画布 1280×720、resolution=1.5。
-    const normMode = String(mode).toLowerCase() === 'in' ? 'in' : 'out'
-    const edge = String(direction).toLowerCase() as SideFadeEdge
-    const plan = sideFadePlan(edge, normMode, w, h, w > 0 ? w / 1920 : 1)
+    // 渲染器侧白名单兜底：绕过 validate 的非法 direction/mode 回退 Left/Out，不抛错中断导出。
+    const plan = safeSideFadePlan(direction, mode, w, h, w > 0 ? w / 1920 : 1)
     const start = sideFadePanelRect(plan, 0)
     const end = sideFadePanelRect(plan, 1)
 

@@ -94,6 +94,53 @@ export function sideFadePlan(
   }
 }
 
+const VALID_SIDE_FADE_EDGES: readonly string[] = ['left', 'right', 'top', 'bottom']
+
+/**
+ * 渲染器安全包装：对绕过 host validate 直接传入的非法 direction/edge 或 mode 回退到 Left/Out
+ * （edge='left'、mode='out'），并用 console.warn 记录一次回退，绝不抛错中断导出。
+ * 注意：`sideFadePlan` 本身对未知参数的抛错契约保持不变，调用方应改用本包装。
+ */
+export function safeSideFadePlan(
+  edge: unknown,
+  mode: unknown,
+  contentWidth: number,
+  contentHeight: number,
+  unitScale = 1
+): SideFadePlan {
+  const rawEdge = typeof edge === 'string' ? edge.trim().toLowerCase() : ''
+  const rawMode = typeof mode === 'string' ? mode.trim().toLowerCase() : ''
+  const isValidEdge = VALID_SIDE_FADE_EDGES.includes(rawEdge)
+  const isValidMode = rawMode === 'in' || rawMode === 'out'
+  const safeEdge: SideFadeEdge = isValidEdge ? (rawEdge as SideFadeEdge) : 'left'
+  const safeMode: SideFadeMode = isValidMode ? rawMode : 'out'
+  if (!isValidEdge || !isValidMode) {
+    console.warn(
+      `[SideFade] Invalid SideFade params (edge=${String(edge)}, mode=${String(mode)}), falling back to ${safeEdge}/${safeMode}`
+    )
+  }
+  return sideFadePlan(safeEdge, safeMode, contentWidth, contentHeight, unitScale)
+}
+
+/** Wipe 渲染器安全包装：非法 direction 回退 right、非法 mode 回退 in（与 host validate 默认一致），console.warn 一次。 */
+export function safeWipeParams(
+  direction: unknown,
+  mode: unknown
+): { direction: 'left' | 'right'; mode: 'in' | 'out' } {
+  const rawDir = typeof direction === 'string' ? direction.trim().toLowerCase() : ''
+  const rawMode = typeof mode === 'string' ? mode.trim().toLowerCase() : ''
+  const isValidDir = rawDir === 'left' || rawDir === 'right'
+  const isValidMode = rawMode === 'in' || rawMode === 'out'
+  const safeDirection: 'left' | 'right' = isValidDir ? rawDir : 'right'
+  const safeMode: 'in' | 'out' = isValidMode ? rawMode : 'in'
+  if (!isValidDir || !isValidMode) {
+    console.warn(
+      `[Wipe] Invalid Wipe params (direction=${String(direction)}, mode=${String(mode)}), falling back to ${safeDirection}/${safeMode}`
+    )
+  }
+  return { direction: safeDirection, mode: safeMode }
+}
+
 export interface SideFadePanelRect {
   x: number
   y: number
