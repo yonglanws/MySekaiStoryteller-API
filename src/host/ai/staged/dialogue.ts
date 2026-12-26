@@ -76,7 +76,9 @@ export function buildDialoguePrompt(
   const castLines = plan.cast
     .map((member) => {
       const persona = resolveMemberPersona(options.personas, member, view, dialogueContextText)
-      const prompt = dialoguePersonaPrompt(persona, 11000)
+      const prompt = dialoguePersonaPrompt(persona, 11000, {
+        participatingCast: plan.cast.map((c) => c.name)
+      })
       return [
         `### ${member.name}（say: "${member.name}"）${member.role ? ` — ${member.role}` : ''}`,
         prompt ? prompt : `角色提示词：${GENERIC_PROFILE}`
@@ -598,7 +600,9 @@ function formatSpeakerVoiceBlock(
     const member = plan.cast.find((entry) => entry.name === name)
     if (!member) continue
     const persona = resolveMemberPersona(options.personas, member, options.view, contextText)
-    const prompt = dialoguePersonaPrompt(persona, 3200).trim()
+    const prompt = dialoguePersonaPrompt(persona, 3200, {
+      participatingCast: plan.cast.map((c) => c.name)
+    }).trim()
     if (!prompt) continue
     rows.push(`### ${name}\n${prompt}`)
   }

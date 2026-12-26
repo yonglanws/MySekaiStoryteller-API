@@ -2604,7 +2604,9 @@ export class CatalogView {
           contextText: sceneContext
         })
         const prompt = compact
-          ? dialoguePersonaPrompt(persona, 11000)
+          ? dialoguePersonaPrompt(persona, 11000, {
+              participatingCast: scope.map((m) => m.name)
+            })
           : (persona?.prompt?.trim() ?? '')
         const allOutfits = this.outfitsFor(model)
         const frontOutfits = allOutfits.filter((m) => !isBackViewModel(m))

@@ -876,6 +876,44 @@ function extractBulletBlocks(lines: string[], wantedPrefixes: string[]): string[
   return blocks
 }
 
+const escapeRegExpLiteral = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/** Precompiled patterns for official character full names, multi-char short names and romanji keys. */
+const RELATION_CHAR_PATTERNS: Array<{ id: number; re: RegExp }> = (() => {
+  const out: Array<{ id: number; re: RegExp }> = []
+  for (const ch of CHARACTERS) {
+    const names = new Set<string>([ch.name])
+    // Single-CJK-char short names (e.g. 司 in 公司, 奏 in 演奏) are too ambiguous inside prose.
+    if (ch.shortName && (ch.shortName.length >= 2 || /[^\u4e00-\u9fff]/.test(ch.shortName))) {
+      names.add(ch.shortName)
+    }
+    for (const k of ch.keys) {
+      if (k && k.length >= 2) names.add(k)
+    }
+    for (const token of names) {
+      const isAscii = /^[\x20-\x7e]+$/.test(token)
+      const body = escapeRegExpLiteral(token)
+      const source = isAscii ? `(?<![a-zA-Z0-9])${body}(?![a-zA-Z0-9])` : body
+      out.push({ id: ch.characterId, re: new RegExp(source, 'i') })
+    }
+  }
+  return out
+})()
+
+export interface DialoguePersonaOptions {
+  /** Names or partial entries of the characters participating in the current scene/prompt. */
+  participatingCast?: Array<string | { name?: string; shortName?: string; aliases?: string[] }>
+}
+
+function mentionHasNonLatinToken(text: string, token: string): boolean {
+  if (/^[\x20-\x7e]+$/.test(token)) {
+    return new RegExp(`(?<![a-zA-Z0-9])${escapeRegExpLiteral(token)}(?![a-zA-Z0-9])`, 'i').test(
+      text
+    )
+  }
+  return text.includes(token)
+}
+
 function packChunks(chunks: string[], maxChars: number): string {
   let output = ''
   for (const raw of chunks) {
@@ -964,7 +1002,8 @@ export function planningPersonaPrompt(
  */
 export function dialoguePersonaPrompt(
   persona: PersonaEntry | null,
-  maxChars = DIALOGUE_PERSONA_MAX_CHARS
+  maxChars = DIALOGUE_PERSONA_MAX_CHARS,
+  options?: DialoguePersonaOptions
 ): string {
   if (!persona) return ''
   const raw = normalizePjskTerminology(persona.prompt.trim())
@@ -994,6 +1033,66 @@ export function dialoguePersonaPrompt(
 
   // 提取可单独提权的细粒度区块（人际关系 / 心理模型 / 重要记忆），防止被长篇基本信息挤出
   const relationBlocks = extractBulletBlocks(bodyLines, ['人际关系'])
+  const hasCastFilter = Array.isArray(options?.participatingCast)
+  const priorityRelationBlocks: string[] = []
+  const demotedRelationBlocks: string[] = []
+  if (hasCastFilter) {
+    const selfIds = new Set<number>()
+    for (const candidate of [persona.canonicalName, persona.name, ...(persona.aliases ?? [])]) {
+      if (!candidate) continue
+      const meta = findCharacterMeta(candidate)
+      if (meta) selfIds.add(meta.characterId)
+    }
+    const castIds = new Set<number>()
+    const extraRawTokens: string[] = []
+    for (const item of options!.participatingCast!) {
+      const values =
+        typeof item === 'string' ? [item] : [item?.name, item?.shortName, ...(item?.aliases ?? [])]
+      let matchedChar = false
+      for (const rawVal of values) {
+        const val = rawVal?.trim()
+        if (!val) continue
+        const meta = findCharacterMeta(val)
+        if (meta) {
+          matchedChar = true
+          if (!selfIds.has(meta.characterId)) castIds.add(meta.characterId)
+          continue
+        }
+        const subMeta = CHARACTERS.find((ch) => val.includes(ch.name))
+        if (subMeta) {
+          matchedChar = true
+          if (!selfIds.has(subMeta.characterId)) castIds.add(subMeta.characterId)
+        }
+      }
+      const primary = values[0]?.trim()
+      if (
+        !matchedChar &&
+        primary &&
+        primary.length >= 2 &&
+        primary !== persona.name &&
+        !(persona.aliases ?? []).includes(primary)
+      ) {
+        extraRawTokens.push(primary)
+      }
+    }
+    const seenRel = new Set<string>()
+    for (const block of relationBlocks) {
+      if (seenRel.has(block)) continue
+      seenRel.add(block)
+      const mentionedIds = new Set<number>()
+      for (const { id, re } of RELATION_CHAR_PATTERNS) {
+        if (!selfIds.has(id) && re.test(block)) mentionedIds.add(id)
+      }
+      const hasCastPartner =
+        [...mentionedIds].some((id) => castIds.has(id)) ||
+        extraRawTokens.some((token) => mentionHasNonLatinToken(block, token))
+      if (mentionedIds.size === 0 || hasCastPartner) {
+        priorityRelationBlocks.push(block)
+      } else {
+        demotedRelationBlocks.push(block)
+      }
+    }
+  }
   const psycheRanges = sectionRanges(bodyLines, ['心理模型'])
   const basicInfoRanges = sectionRanges(bodyLines, ['基本信息'])
   const memoryBlocks = extractBulletBlocks(bodyLines, ['重要记忆'])
@@ -1025,7 +1124,10 @@ export function dialoguePersonaPrompt(
   if (coreMech) priorityChunks.push(coreMech)
   const langStyle = findH2('语言与风格')
   if (langStyle) priorityChunks.push(langStyle)
-  if (relationBlocks.length > 0) priorityChunks.push(`### 人际关系\n${relationBlocks.join('\n')}`)
+  const prioritizedRelBlocks = hasCastFilter ? priorityRelationBlocks : relationBlocks
+  if (prioritizedRelBlocks.length > 0) {
+    priorityChunks.push(`### 人际关系\n${prioritizedRelBlocks.join('\n')}`)
+  }
 
   if (psycheRanges.length > 0) {
     for (const r of psycheRanges) {
@@ -1049,6 +1151,11 @@ export function dialoguePersonaPrompt(
   }
   const env = findH2('环境感知')
   if (env) priorityChunks.push(env)
+  // Non-cast-only relation bullets are kept out of the high-priority cast relations block but
+  // retained once here (already excluded from knowledgeWithoutRelations above -> never duplicated).
+  if (demotedRelationBlocks.length > 0) {
+    priorityChunks.push(`### 补充人际关系参考\n${demotedRelationBlocks.join('\n')}`)
+  }
 
   const packed = packChunks(priorityChunks, maxChars)
   if (packed.length >= 200 || cleaned.length <= maxChars) {

@@ -270,7 +270,11 @@ export async function executeResearchTool(
         const exprBlock = includeExpressions
           ? buildModelExpressionOverview(m, { moods: moodsArg, compact: true })
           : null
-        const dialoguePersona = persona ? personasMod.dialoguePersonaPrompt(persona, 11000) : ''
+        const dialoguePersona = persona
+          ? personasMod.dialoguePersonaPrompt(persona, 11000, {
+              participatingCast: list.map((m) => m.name)
+            })
+          : ''
         const planningHighlights = persona ? personasMod.planningPersonaPrompt(persona, 3200) : ''
         const actingNotes = persona ? personasMod.actingPersonaPrompt(persona, 2200) : ''
         return {
