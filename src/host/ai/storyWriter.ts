@@ -1025,7 +1025,7 @@ export class StoryWriter {
           { role: 'system', content: messages.system },
           { role: 'user', content: messages.user }
         ],
-        { temperature: 0.2, signal: options.signal }
+        { temperature: 0.2, signal: options.signal, stage: 'cast' }
       )
       const castField = Array.isArray(data) ? undefined : (data as Record<string, unknown>).cast
       const raw = Array.isArray(data)

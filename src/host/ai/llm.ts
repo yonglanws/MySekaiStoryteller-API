@@ -91,7 +91,28 @@ export class LlmError extends Error {
 }
 
 const RETRY_STATUS = new Set([408, 409, 425, 429, 500, 502, 503, 504])
-const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+const sleep = (ms: number, signal?: AbortSignal): Promise<void> =>
+  new Promise((resolve, reject) => {
+    const abortErr = (): Error =>
+      signal?.reason instanceof Error ? signal.reason : new LlmError('LLM aborted', null, false)
+    if (signal?.aborted) {
+      reject(abortErr())
+      return
+    }
+    const cleanup = (): void => {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', onAbort)
+    }
+    const timer = setTimeout(() => {
+      cleanup()
+      resolve()
+    }, ms)
+    const onAbort = (): void => {
+      cleanup()
+      reject(abortErr())
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
 
 /**
  * 从模型回复里提取 JSON。
@@ -357,11 +378,36 @@ export class LlmClient {
     return this.chainFor()
   }
 
-  /** 阶段覆盖：精确阶段名优先，其次 '*' 通配；都没有则返回 null（用全局配置） */
+  /** 阶段覆盖：精确阶段名 -> 去 agent-/retry/repair 归一键 -> '*' 通配；仅认 own 属性防原型链污染 */
   private stageOverride(stage?: string): LlmStageOverride | null {
     if (!stage) return null
-    const table = this.config.stageModels ?? {}
-    return table[stage] ?? table['*'] ?? null
+    const table: Record<string, unknown> = (this.config.stageModels ?? {}) as Record<
+      string,
+      unknown
+    >
+    const toOverride = (raw: unknown): LlmStageOverride | null => {
+      if (typeof raw === 'string') {
+        const model = raw.trim()
+        return model ? { model, fallbackModels: [], extraBody: {} } : null
+      }
+      if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+        return raw as LlmStageOverride
+      }
+      return null
+    }
+    if (Object.hasOwn(table, stage)) {
+      const exact = toOverride(table[stage])
+      if (exact) return exact
+    }
+    const key = stage.replace(/^agent-/, '').replace(/-(?:retry|repair)$/, '')
+    if (key !== stage && Object.hasOwn(table, key)) {
+      const normalized = toOverride(table[key])
+      if (normalized) return normalized
+    }
+    if (Object.hasOwn(table, '*')) {
+      return toOverride(table['*'])
+    }
+    return null
   }
 
   /** 该阶段实际生效的 max_tokens（用于诊断信息，避免把全局上限误报成阶段上限） */
@@ -466,7 +512,9 @@ export class LlmClient {
 
     const chain = this.chainFor(options.stage)
     let lastError: LlmError | null = null
+    let firstToolUnsupported: LlmError | null = null
     for (let index = 0; index < chain.length; index++) {
+      if (options.signal?.aborted) throw new LlmError('LLM aborted', null, false)
       try {
         const result = await this.chatWithModel(chain[index], messages, options)
         if (cacheKey && cache) {
@@ -487,13 +535,23 @@ export class LlmClient {
             ? error
             : new LlmError(error instanceof Error ? error.message : String(error), null, true)
         lastError = candidate
+        if (candidate.toolCallingUnsupported && !firstToolUnsupported) {
+          firstToolUnsupported = candidate
+        }
         if (options.signal?.aborted) throw candidate
         if (candidate.status === 401 || candidate.status === 403) throw candidate
-        if (index >= chain.length - 1) throw candidate
+        if (index >= chain.length - 1) {
+          throw !candidate.toolCallingUnsupported && firstToolUnsupported
+            ? firstToolUnsupported
+            : candidate
+        }
         this.logger.warn(
           `[AI] 模型 ${chain[index]} 请求失败，切换备用模型 ${chain[index + 1]}：${candidate.message}`
         )
       }
+    }
+    if (firstToolUnsupported && !(lastError && lastError.toolCallingUnsupported)) {
+      throw firstToolUnsupported
     }
     throw lastError ?? new LlmError('LLM request failed', null, true)
   }
@@ -509,8 +567,10 @@ export class LlmClient {
     let tryJson = jsonRequested && this.config.jsonMode !== 'off'
     let jsonFallbackTried = false
     let lastError: Error | null = null
+    const baseMaxTokens = options.maxTokens ?? this.maxTokensForStage(options.stage)
 
     for (let attempt = 0; attempt <= this.config.retries; attempt++) {
+      if (options.signal?.aborted) throw new LlmError('LLM aborted', null, false)
       const startedAt = Date.now()
       const controller = new AbortController()
       const timer = setTimeout(
@@ -523,8 +583,10 @@ export class LlmClient {
       try {
         const hasTools = Boolean(options.tools && options.tools.length > 0)
         const stageOverride = this.stageOverride(options.stage)
-        const stageMaxTokens = this.maxTokensForStage(options.stage)
-        const maxTokens = options.maxTokens ?? stageMaxTokens
+        const maxTokens =
+          attempt > 0
+            ? Math.min(131072, Math.round(baseMaxTokens * (1 + attempt * 0.5)))
+            : baseMaxTokens
         const promptCache = this.config.promptCache ?? { style: 'off' }
         const serializedMessages = messages.map((message, index) => {
           const msg: Record<string, unknown> = {
@@ -646,23 +708,18 @@ export class LlmClient {
                 }))
             : []
           const content = choice?.message?.content
+          if (finishReason === 'length') {
+            throw new LlmError(
+              `${url}: output truncated (finish_reason=length; max_tokens=${maxTokens} reached before complete output)`,
+              null,
+              true
+            )
+          }
           if (
             toolCalls.length === 0 &&
             (typeof content !== 'string' || content.trim().length === 0)
           ) {
-            if (finishReason === 'length') {
-              throw new LlmError(
-                `${url}: empty choice content (finish_reason=length; output truncated at max_tokens=${maxTokens} before JSON/text output)`,
-                null,
-                false
-              )
-            }
             throw new LlmError(`${url}: empty choice content`, null, true)
-          }
-          if (finishReason === 'length') {
-            this.logger.warn(
-              `[AI] LLM ${parsed.model ?? model} truncated with finish_reason=length (max_tokens=${maxTokens})`
-            )
           }
           const latencyMs = Date.now() - startedAt
           const usage = parsed.usage
@@ -702,7 +759,7 @@ export class LlmClient {
         options.signal?.removeEventListener('abort', onAbort)
       }
 
-      await sleep(800 * 2 ** attempt + Math.random() * 400)
+      await sleep(800 * 2 ** attempt + Math.random() * 400, options.signal)
     }
 
     throw lastError ?? new LlmError('LLM request failed', null, true)

@@ -415,13 +415,19 @@ const LlmSchema = z.object({
   stageModels: z
     .record(
       z.string(),
-      z.object({
-        model: z.string().optional(),
-        fallbackModels: z.array(z.string()).default([]),
-        extraBody: z.record(z.string(), z.unknown()).default({}),
-        maxTokens: z.number().int().positive().optional(),
-        temperature: z.number().optional()
-      })
+      z.preprocess(
+        (val) =>
+          typeof val === 'string' && val.trim()
+            ? { model: val.trim(), fallbackModels: [], extraBody: {} }
+            : val,
+        z.object({
+          model: z.string().optional(),
+          fallbackModels: z.array(z.string()).default([]),
+          extraBody: z.record(z.string(), z.unknown()).default({}),
+          maxTokens: z.number().int().positive().optional(),
+          temperature: z.number().optional()
+        })
+      )
     )
     .default({}),
   /**
@@ -449,7 +455,7 @@ const LlmSchema = z.object({
     })
     .default({ enabled: false, ttlMs: 600_000, maxEntries: 64 }),
   temperature: z.number().default(0.85),
-  maxTokens: z.number().default(8192),
+  maxTokens: z.number().int().positive().max(131072).default(8192),
   timeoutMs: z.number().default(120_000),
   retries: z.number().default(2),
   /** JSON 校验失败后带错误信息让模型重写的轮数 */
@@ -998,7 +1004,25 @@ function applyEnvOverrides(
           (entry) => entry && typeof entry === 'object' && !Array.isArray(entry)
         )
       ) {
-        config.llm.modelExtraBody = parsed as Record<string, Record<string, unknown>>
+        const cleanBody: Record<string, Record<string, unknown>> = {}
+        for (const [modelKey, rawEntry] of Object.entries(parsed as Record<string, unknown>)) {
+          if (modelKey === '__proto__' || modelKey === 'constructor' || modelKey === 'prototype') {
+            continue
+          }
+          const safeEntry: Record<string, unknown> = {}
+          for (const [innerKey, innerVal] of Object.entries(rawEntry as Record<string, unknown>)) {
+            if (
+              innerKey === '__proto__' ||
+              innerKey === 'constructor' ||
+              innerKey === 'prototype'
+            ) {
+              continue
+            }
+            safeEntry[innerKey] = innerVal
+          }
+          cleanBody[modelKey] = safeEntry
+        }
+        config.llm.modelExtraBody = cleanBody
       }
     } catch {
       // 非法 JSON 忽略，保持配置里的值
@@ -1010,6 +1034,11 @@ function applyEnvOverrides(
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
         const table: Record<string, LlmStageOverride> = {}
         for (const [stage, raw] of Object.entries(parsed as Record<string, unknown>)) {
+          if (stage === '__proto__' || stage === 'constructor' || stage === 'prototype') continue
+          if (typeof raw === 'string' && raw.trim()) {
+            table[stage] = { model: raw.trim(), fallbackModels: [], extraBody: {} }
+            continue
+          }
           if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue
           const entry = raw as Record<string, unknown>
           const override: LlmStageOverride = {

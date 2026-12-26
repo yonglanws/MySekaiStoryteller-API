@@ -496,17 +496,21 @@ test('LlmClient and StoryWriter surface finish_reason=length when output is trun
     content: 'Let me think step by step about the dialogue...',
     finish_reason: 'length'
   }
-  await assert.rejects(
-    client.chatJson([{ role: 'user', content: 'hi' }]),
-    /no JSON value in model response \(finish_reason=length; output truncated at max_tokens=8192/
-  )
+  await assert.rejects(client.chatJson([{ role: 'user', content: 'hi' }]), (err) => {
+    assert.equal(err.retryable, true)
+    assert.match(err.message, /finish_reason=length/)
+    assert.match(err.message, /truncated/)
+    return true
+  })
 
   // 3) Truncated/unterminated JSON + finish_reason=length
   replyPayload = { content: '{"snippets": [{"type": "Talk"', finish_reason: 'length' }
-  await assert.rejects(
-    client.chatJson([{ role: 'user', content: 'hi' }]),
-    /unterminated JSON in model response \(finish_reason=length; output truncated at max_tokens=8192/
-  )
+  await assert.rejects(client.chatJson([{ role: 'user', content: 'hi' }]), (err) => {
+    assert.equal(err.retryable, true)
+    assert.match(err.message, /finish_reason=length/)
+    assert.match(err.message, /truncated/)
+    return true
+  })
 
   // 4) StoryWriter.generate surfaces finish_reason=length in StoryGenerationError.details
   replyPayload = { content: 'Still thinking without emitting JSON', finish_reason: 'length' }
@@ -514,10 +518,12 @@ test('LlmClient and StoryWriter surface finish_reason=length when output is trun
   await assert.rejects(
     writer.generate({ pipeline: 'single', cast: ['1'], prompt: '天台聊天' }),
     (err) => {
-      assert.ok(Array.isArray(err.details))
+      const detailsHit =
+        Array.isArray(err.details) && err.details.some((d) => d.includes('finish_reason=length'))
+      const messageHit = String(err.message ?? '').includes('finish_reason=length')
       assert.ok(
-        err.details.some((d) => d.includes('finish_reason=length')),
-        `expected finish_reason=length in details, got: ${JSON.stringify(err.details)}`
+        detailsHit || messageHit,
+        `expected finish_reason=length in details or message, got: ${JSON.stringify(err.message)} ${JSON.stringify(err.details)}`
       )
       return true
     }
