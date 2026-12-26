@@ -11,6 +11,51 @@ export interface EmbeddingClientConfig {
   queryInstruct: string
   timeoutMs: number
   batchSize: number
+  /** Max retries for retryable failures (network/timeout/408/429/5xx), clamped 0..3, default 1. */
+  maxRetries?: number
+}
+
+function clampMaxRetries(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return 1
+  return Math.min(3, Math.max(0, Math.floor(value)))
+}
+
+class EmbeddingHttpError extends Error {
+  readonly retryable: boolean
+  constructor(message: string, retryable: boolean) {
+    super(message)
+    this.name = 'EmbeddingHttpError'
+    this.retryable = retryable
+  }
+}
+
+function makeAbortError(reason?: unknown): Error {
+  if (reason instanceof Error) return reason
+  const err = new Error(typeof reason === 'string' && reason ? reason : 'The operation was aborted')
+  err.name = 'AbortError'
+  return err
+}
+
+function sleepWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(makeAbortError(signal.reason))
+      return
+    }
+    const cleanup = (): void => {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', onAbort)
+    }
+    const timer = setTimeout(() => {
+      cleanup()
+      resolve()
+    }, ms)
+    const onAbort = (): void => {
+      cleanup()
+      reject(makeAbortError(signal?.reason))
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
 }
 
 interface OpenAiEmbeddingResponse {
@@ -55,7 +100,8 @@ export function resolveEmbeddingConfig(
     batchSize:
       typeof rag.batchSize === 'number' && rag.batchSize >= 1
         ? Math.min(128, Math.floor(rag.batchSize))
-        : 32
+        : 32,
+    maxRetries: clampMaxRetries((rag as { retries?: unknown }).retries)
   }
 }
 
@@ -173,45 +219,79 @@ export class EmbeddingClient {
     const key = this.apiKey()
     if (key) headers.authorization = `Bearer ${key}`
 
-    const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), this.config.timeoutMs)
-    const onAbort = (): void => controller.abort()
-    signal?.addEventListener('abort', onAbort, { once: true })
+    const maxRetries = clampMaxRetries(this.config.maxRetries ?? 1)
+    for (let attempt = 0; ; attempt++) {
+      if (signal?.aborted) throw makeAbortError(signal.reason)
+      const controller = new AbortController()
+      let timedOut = false
+      const timer = setTimeout(() => {
+        timedOut = true
+        controller.abort()
+      }, this.config.timeoutMs)
+      const onAbort = (): void => controller.abort()
+      signal?.addEventListener('abort', onAbort, { once: true })
 
-    try {
-      const response = await fetch(url, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(payload),
-        signal: controller.signal
-      })
-      if (!response.ok) {
-        const errText = await response.text().catch(() => '')
-        throw new Error(`Embedding HTTP ${response.status}: ${errText.slice(0, 200)}`)
-      }
-      const json = (await response.json()) as OpenAiEmbeddingResponse
-      if (!Array.isArray(json.data) || json.data.length !== inputs.length) {
-        throw new Error(
-          `Embedding response size mismatch: expected ${inputs.length}, got ${json.data?.length ?? 0}`
-        )
-      }
-      const ordered = [...json.data].sort((a, b) => (a.index ?? 0) - (b.index ?? 0))
-      return ordered.map((item, idx) => {
-        if (!Array.isArray(item.embedding) || item.embedding.length === 0) {
-          throw new Error(`Embedding vector[${idx}] is empty`)
+      let backoffMs = 0
+      try {
+        const response = await fetch(url, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(payload),
+          signal: controller.signal
+        })
+        if (!response.ok) {
+          const errText = await response.text().catch(() => '')
+          const retryable =
+            response.status === 408 || response.status === 429 || response.status >= 500
+          throw new EmbeddingHttpError(
+            `Embedding HTTP ${response.status}: ${errText.slice(0, 200)}`,
+            retryable
+          )
         }
-        return l2Normalize(Float32Array.from(item.embedding))
-      })
-    } catch (error) {
-      this.logger?.debug?.(
-        `[RAG] Embedding request failed (${this.config.model}): ${
-          error instanceof Error ? error.message : String(error)
-        }`
-      )
-      throw error
-    } finally {
-      clearTimeout(timer)
-      signal?.removeEventListener('abort', onAbort)
+        const json = (await response.json()) as OpenAiEmbeddingResponse
+        if (!Array.isArray(json.data) || json.data.length !== inputs.length) {
+          throw new Error(
+            `Embedding response size mismatch: expected ${inputs.length}, got ${json.data?.length ?? 0}`
+          )
+        }
+        const ordered = [...json.data].sort((a, b) => (a.index ?? 0) - (b.index ?? 0))
+        return ordered.map((item, idx) => {
+          if (!Array.isArray(item.embedding) || item.embedding.length === 0) {
+            throw new Error(`Embedding vector[${idx}] is empty`)
+          }
+          return l2Normalize(Float32Array.from(item.embedding))
+        })
+      } catch (error) {
+        if (signal?.aborted) {
+          throw makeAbortError(signal.reason ?? error)
+        }
+        const isRetryable =
+          error instanceof EmbeddingHttpError
+            ? error.retryable
+            : timedOut ||
+              (error instanceof Error && error.name === 'AbortError') ||
+              error instanceof TypeError ||
+              (error instanceof Error && /fetch failed/i.test(error.message))
+        if (!isRetryable || attempt >= maxRetries) {
+          this.logger?.debug?.(
+            `[RAG] Embedding request failed (${this.config.model}): ${
+              error instanceof Error ? error.message : String(error)
+            }`
+          )
+          throw error
+        }
+        backoffMs = 300 * 2 ** attempt
+        this.logger?.debug?.(
+          `[RAG] Embedding attempt ${attempt + 1} failed, retrying in ${backoffMs}ms: ${
+            error instanceof Error ? error.message : String(error)
+          }`
+        )
+      } finally {
+        clearTimeout(timer)
+        signal?.removeEventListener('abort', onAbort)
+      }
+      // Backoff runs AFTER per-attempt timer/listener cleanup and aborts immediately on external signal.
+      await sleepWithSignal(backoffMs, signal)
     }
   }
 }

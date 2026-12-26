@@ -586,6 +586,7 @@ export async function runAgenticStoryGeneration(
       queryInstruct: '',
       timeoutMs: 30_000,
       batchSize: 32,
+      retries: 1,
       cacheDir: '',
       fallbackLexical: true,
       sekaiStorySearchUrl: '',

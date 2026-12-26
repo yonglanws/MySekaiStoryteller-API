@@ -100,7 +100,10 @@ export function calibrateRerankScores(
 /**
  * 解析多厂商 `/rerank` 响应格式：`results[]`、`data[]`、`output.results[]`。
  */
-export function parseRerankResponse(json: unknown): Array<{ index: number; rawScore: number }> {
+export function parseRerankResponse(
+  json: unknown,
+  docCount?: number
+): Array<{ index: number; rawScore: number }> {
   if (!json || typeof json !== 'object') return []
   const obj = json as Record<string, unknown>
   const output =
@@ -120,7 +123,12 @@ export function parseRerankResponse(json: unknown): Array<{ index: number; rawSc
     const rec = row as Record<string, unknown>
     const idx = Number(rec.index ?? i)
     const rawScore = Number(rec.relevance_score ?? rec.score ?? rec.logit)
-    if (Number.isInteger(idx) && idx >= 0 && Number.isFinite(rawScore)) {
+    if (
+      Number.isInteger(idx) &&
+      idx >= 0 &&
+      Number.isFinite(rawScore) &&
+      (docCount === undefined || idx < docCount)
+    ) {
       parsed.push({ index: idx, rawScore })
     }
   }
@@ -207,7 +215,7 @@ export class RerankClient {
       }
 
       const json = (await response.json()) as unknown
-      const rawItems = parseRerankResponse(json)
+      const rawItems = parseRerankResponse(json, documents.length)
       if (rawItems.length === 0) return null
 
       const items = calibrateRerankScores(rawItems).filter((item) => item.index < documents.length)

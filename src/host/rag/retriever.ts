@@ -1067,12 +1067,41 @@ export class AdaptiveRagRetriever {
     if (this.rerankClient?.enabled) {
       const primaryQuery = buildPrimaryRerankQuery(req)
       const docs = poolIndices.map((idx) => this.chunks[idx].text)
-      const reranked = await this.rerankClient.rerank(primaryQuery, docs, {
-        topN: Math.min(docs.length, this.rerankClient.config.topN),
-        signal: req.signal
-      })
-      throwIfAborted()
-      if (reranked && reranked.items.length > 0) {
+      const expectedTopN = Math.min(docs.length, this.rerankClient.config.topN)
+      try {
+        const reranked = await this.rerankClient.rerank(primaryQuery, docs, {
+          topN: expectedTopN,
+          signal: req.signal
+        })
+        throwIfAborted()
+        if (!reranked || !Array.isArray(reranked.items) || reranked.items.length === 0) {
+          throw new Error('Rerank response is empty or malformed')
+        }
+        // Most /rerank servers return exactly top_n rows; some return the whole document pool.
+        const validCounts = new Set([expectedTopN, docs.length])
+        if (!validCounts.has(reranked.items.length)) {
+          throw new Error(
+            `Rerank item count ${reranked.items.length} mismatches expected ${expectedTopN} (or pool ${docs.length})`
+          )
+        }
+        const seenIndices = new Set<number>()
+        for (const item of reranked.items) {
+          if (
+            !item ||
+            !Number.isInteger(item.index) ||
+            item.index < 0 ||
+            item.index >= poolIndices.length
+          ) {
+            throw new Error(`Rerank item index out of range: ${item?.index}`)
+          }
+          if (seenIndices.has(item.index)) {
+            throw new Error(`Duplicate rerank index: ${item.index}`)
+          }
+          seenIndices.add(item.index)
+          if (!Number.isFinite(item.score)) {
+            throw new Error(`Non-finite rerank score at index ${item.index}`)
+          }
+        }
         rerankMode = 'reranked'
         rerankLatencyMs = reranked.latencyMs
         for (const item of reranked.items) {
@@ -1081,7 +1110,19 @@ export class AdaptiveRagRetriever {
             rerankScoreByChunkIdx.set(chunkIdx, item.score)
           }
         }
+      } catch (error) {
+        // User cancellation must reject the whole retrieve; internal timeout / 5xx / protocol
+        // errors only degrade this Stage-2 rerank to the Stage-1 fusion scores.
+        throwIfAborted(error)
+        rerankMode = 'fallback'
+        rerankScoreByChunkIdx.clear()
+        this.logger?.warn?.(
+          `[RAG] Rerank degraded to fallback (${this.rerankClient.model}): ${
+            error instanceof Error ? error.message : String(error)
+          }`
+        )
       }
+      throwIfAborted()
     }
 
     const minScore =

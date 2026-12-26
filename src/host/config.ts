@@ -357,6 +357,8 @@ const RagSchema = z.object({
   queryInstruct: z.string().default(''),
   timeoutMs: z.number().int().positive().default(30_000),
   batchSize: z.number().int().min(1).max(128).default(32),
+  /** Embedding 请求可重试错误（网络/超时/408/429/5xx）的最大重试次数（0..3，默认 1） */
+  retries: z.number().int().min(0).max(3).default(1),
   /** 磁盘向量与增量 chunkHash 缓存目录（相对仓库根） */
   cacheDir: z.string().default('cache/rag'),
   /** Embedding API 不可用或关闭时自动回落 BM25+CJK-bigram 词法检索 */
