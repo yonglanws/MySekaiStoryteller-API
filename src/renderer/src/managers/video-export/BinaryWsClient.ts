@@ -52,6 +52,8 @@ export interface WaitBufferReadyOptions {
   highWaterBytes?: number
   lowWaterBytes?: number
   pollMs?: number
+  /** 背压等待最大时长（ms），默认 30_000；显式传 0 表示不超时（仅特殊场景使用） */
+  timeoutMs?: number
   onHighWater?: (bufferedBytes: number) => void
 }
 
@@ -295,6 +297,8 @@ export class BinaryWsClient {
     const highWater = opts.highWaterBytes ?? this.highWaterBytes
     const lowWater = opts.lowWaterBytes ?? this.lowWaterBytes
     const pollMs = opts.pollMs ?? 8
+    const timeoutMs = opts.timeoutMs ?? 30_000
+    const startedAt = Date.now()
     if (this.bufferedAmount > highWater) {
       opts.onHighWater?.(this.bufferedAmount)
       while (
@@ -303,6 +307,11 @@ export class BinaryWsClient {
         this.isOpen &&
         this.bufferedAmount > lowWater
       ) {
+        if (timeoutMs > 0 && Date.now() - startedAt >= timeoutMs) {
+          // 上游消费端卡死（长期高于低水位）：主动关闭卡死连接并快速失败，绝不无限挂起导出。
+          this.close()
+          throw new Error('WebSocket send buffer backpressure timeout')
+        }
         await new Promise<void>((resolve) => nativeSetTimeout(resolve, pollMs))
       }
       if (this.asyncError) throw this.asyncError

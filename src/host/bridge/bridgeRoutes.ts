@@ -55,7 +55,10 @@ import {
 } from './bridgeSecurity'
 import {
   createBridgeLifecycle,
+  drainRawReorderOnClose,
+  enqueueRawWrite,
   extractWorkerId,
+  RAW_CHUNK_MAX_PENDING_REORDER,
   type BridgeController,
   type PipeStreamEntry
 } from './bridgeLifecycle'
@@ -355,11 +358,64 @@ export function createBridgeRouter(deps: BridgeDeps): Router {
       workerId,
       taskId,
       idleTimer: null,
-      lastIdleTouchAt: 0
+      lastIdleTouchAt: 0,
+      rawNextSeq: 0,
+      rawReorder: new Map(),
+      rawWriteChain: Promise.resolve(),
+      rawFailed: null
     }
     framesPipeSessions.set(id, entry)
     lifecycle.touchPipeIdle(entry)
     return { id, videoPath }
+  }
+
+  function updateLastRawFrameFromBody(entry: PipeStreamEntry, body: Buffer): void {
+    if (
+      entry.rawFrameBytes > 0 &&
+      body.length >= entry.rawFrameBytes &&
+      body.length % entry.rawFrameBytes === 0
+    ) {
+      if (!entry.lastRawFrame || entry.lastRawFrame.length !== entry.rawFrameBytes) {
+        entry.lastRawFrame = Buffer.allocUnsafe(entry.rawFrameBytes)
+      }
+      body.copy(entry.lastRawFrame, 0, body.length - entry.rawFrameBytes)
+    }
+  }
+
+  /** 在 rawWriteChain 内串行执行的真实写：写成功后才更新 lastRawFrame 与 idle 时间。 */
+  async function writeRawChunkBody(
+    entry: PipeStreamEntry,
+    id: string,
+    body: Buffer,
+    frameCount: number | undefined
+  ): Promise<void> {
+    if (entry.rawFailed) throw entry.rawFailed
+    await entry.session.write(body, frameCount)
+    updateLastRawFrameFromBody(entry, body)
+    if (framesPipeSessions.has(id)) lifecycle.touchPipeIdle(entry)
+  }
+
+  /** 把从 rawNextSeq 起连续存在的批次依次串到 rawWriteChain；HTTP resolve 在各自批次真实写完后触发。 */
+  function pumpOrderedRawChunks(entry: PipeStreamEntry, id: string): void {
+    while (entry.rawReorder.has(entry.rawNextSeq)) {
+      const item = entry.rawReorder.get(entry.rawNextSeq)!
+      entry.rawReorder.delete(entry.rawNextSeq)
+      entry.rawNextSeq++
+      entry.rawWriteChain = entry.rawWriteChain.then(async () => {
+        try {
+          await writeRawChunkBody(entry, id, item.body, item.frameCount)
+          item.resolve()
+        } catch (error) {
+          const wrapped = error instanceof Error ? error : new Error(String(error))
+          item.reject(wrapped)
+          if (!entry.rawFailed) {
+            entry.rawFailed = wrapped
+            drainRawReorderOnClose(entry, wrapped)
+            void lifecycle.cleanupPipeSession(id, wrapped).catch(() => {})
+          }
+        }
+      })
+    }
   }
 
   async function handleInvoke(channel: string, args: unknown[], req: Request): Promise<unknown> {
@@ -433,26 +489,34 @@ export function createBridgeRouter(deps: BridgeDeps): Router {
         if (rawCount === 0) return { repeated: 0 }
         lifecycle.touchPipeIdle(entry)
         try {
-          if (entry.lastRawFrame && entry.lastRawFrame.length > 0) {
-            if (entry.session instanceof RustFramesPipeSession) {
-              await entry.session.write(entry.lastRawFrame, 1, { repeatCount: rawCount })
+          // 串到 rawWriteChain 尾部执行，并在执行时刻读取 lastRawFrame：避免 repeat 插到未写完批次前面
+          // 或把仍在内存里的旧 lastRawFrame 提前重复。
+          return await enqueueRawWrite(entry, async () => {
+            if (entry.rawFailed) throw entry.rawFailed
+            if (entry.lastRawFrame && entry.lastRawFrame.length > 0) {
+              if (entry.session instanceof RustFramesPipeSession) {
+                await entry.session.write(entry.lastRawFrame, 1, { repeatCount: rawCount })
+              } else {
+                for (let i = 0; i < rawCount; i++) {
+                  await entry.session.write(entry.lastRawFrame, 1)
+                }
+              }
             } else {
-              for (let i = 0; i < rawCount; i++) {
-                await entry.session.write(entry.lastRawFrame, 1)
+              const repeatable = entry.session as FramesPipeSession & {
+                repeatLastFrame?: (count?: number) => Promise<void>
+              }
+              if (typeof repeatable.repeatLastFrame === 'function') {
+                await repeatable.repeatLastFrame(rawCount)
+              } else {
+                throw new BridgeSecurityError(
+                  'Cannot repeat frame before any frame was written',
+                  400
+                )
               }
             }
-          } else {
-            const repeatable = entry.session as FramesPipeSession & {
-              repeatLastFrame?: (count?: number) => Promise<void>
-            }
-            if (typeof repeatable.repeatLastFrame === 'function') {
-              await repeatable.repeatLastFrame(rawCount)
-            } else {
-              throw new BridgeSecurityError('Cannot repeat frame before any frame was written', 400)
-            }
-          }
-          if (framesPipeSessions.has(id)) lifecycle.touchPipeIdle(entry)
-          return { repeated: rawCount }
+            if (framesPipeSessions.has(id)) lifecycle.touchPipeIdle(entry)
+            return { repeated: rawCount }
+          })
         } catch (error) {
           if (error instanceof BridgeSecurityError) throw error
           await lifecycle.cleanupPipeSession(
@@ -473,6 +537,9 @@ export function createBridgeRouter(deps: BridgeDeps): Router {
           entry.idleTimer = null
         }
         try {
+          // finish 前等待已串链写入完成，并拒绝仍在乱序等待未写完的批次，防止 entry 删除后请求永久挂起。
+          await entry.rawWriteChain.catch(() => {})
+          drainRawReorderOnClose(entry, new Error('Pipe stream session finishing'))
           const videoPath = await entry.session.finish()
           const frameCount = entry.session.frameCount
           if (typeof frameCount === 'number') {
@@ -991,7 +1058,7 @@ export function createBridgeRouter(deps: BridgeDeps): Router {
   ): Promise<unknown> {
     switch (channel) {
       case 'electron:frames-stream-chunk': {
-        const payload = args[0] as { id?: string; frameCount?: unknown } | undefined
+        const payload = args[0] as { id?: string; frameCount?: unknown; seq?: unknown } | undefined
         const id = payload?.id
         const entry = id ? framesPipeSessions.get(id) : undefined
         if (!entry || !id) throw new Error('Unknown frames stream session')
@@ -1005,19 +1072,48 @@ export function createBridgeRouter(deps: BridgeDeps): Router {
         }
         const framesInChunk = payload?.frameCount as number | undefined
         lifecycle.touchPipeIdle(entry)
-        try {
-          await entry.session.write(body, framesInChunk)
-          if (
-            entry.rawFrameBytes > 0 &&
-            body.length >= entry.rawFrameBytes &&
-            body.length % entry.rawFrameBytes === 0
-          ) {
-            if (!entry.lastRawFrame || entry.lastRawFrame.length !== entry.rawFrameBytes) {
-              entry.lastRawFrame = Buffer.allocUnsafe(entry.rawFrameBytes)
-            }
-            body.copy(entry.lastRawFrame, 0, body.length - entry.rawFrameBytes)
+
+        // 兼容 number 与 query 字符串形式的 seq；非负整数才走重排，否则按旧无 seq 客户端兼容处理。
+        const rawSeq = payload?.seq
+        const seqNum =
+          typeof rawSeq === 'number'
+            ? rawSeq
+            : typeof rawSeq === 'string' && rawSeq.trim() !== ''
+              ? Number(rawSeq)
+              : undefined
+        const hasValidSeq = seqNum !== undefined && Number.isInteger(seqNum) && seqNum >= 0
+
+        if (hasValidSeq) {
+          if (entry.rawFailed) throw entry.rawFailed
+          if (seqNum < entry.rawNextSeq) {
+            throw new BridgeSecurityError(
+              `Duplicate or stale raw chunk seq ${seqNum} (already written up to ${entry.rawNextSeq})`,
+              400
+            )
           }
-          if (framesPipeSessions.has(id)) lifecycle.touchPipeIdle(entry)
+          if (
+            seqNum - entry.rawNextSeq >= RAW_CHUNK_MAX_PENDING_REORDER ||
+            entry.rawReorder.size >= RAW_CHUNK_MAX_PENDING_REORDER
+          ) {
+            const gapErr = new BridgeSecurityError('Raw chunk seq gap', 400)
+            drainRawReorderOnClose(entry, gapErr)
+            await lifecycle.cleanupPipeSession(id, gapErr).catch(() => {})
+            throw gapErr
+          }
+          return await new Promise<unknown>((resolve, reject) => {
+            entry.rawReorder.set(seqNum, {
+              body,
+              frameCount: framesInChunk,
+              resolve: () => resolve(null),
+              reject
+            })
+            pumpOrderedRawChunks(entry, id)
+          })
+        }
+
+        // 旧客户端未传 seq：同样串到同一条 rawWriteChain，确保与带 seq 批次互不交叉并行写。
+        try {
+          await enqueueRawWrite(entry, () => writeRawChunkBody(entry, id, body, framesInChunk))
           return null
         } catch (error) {
           await lifecycle.cleanupPipeSession(

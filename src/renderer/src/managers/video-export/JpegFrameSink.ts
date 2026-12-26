@@ -62,6 +62,8 @@ export class JpegFrameSink {
   private framesDir: string
   private frameCount = 0
   private pipeSessionId: string | null = null
+  /** HTTP raw 批次单调递增序号（host 端按 seq 重排写管道，消除跨连接并发 POST 乱序） */
+  private rawChunkSeq = 0
   private pipeVideoPath: string | null = null
   private finishedPipeVideoPath: string | null = null
 
@@ -368,6 +370,8 @@ export class JpegFrameSink {
           )
         )
         this.pipeSessionId = started.id
+        // 每次新建 host pipe 会话必须重置 rawChunkSeq，host 端新 entry.rawNextSeq 从 0 开始。
+        this.rawChunkSeq = 0
         this.pipeVideoPath = started.videoPath
         this.logger.info(
           `Raw YUV420p pipe stream started: id=${started.id}, sharedGl=${converter.isSharedContext}, batch=${this.rawBatchFrames} → ${started.videoPath}`
@@ -464,10 +468,13 @@ export class JpegFrameSink {
       pooledBatch = batchBuf
     }
 
+    const seq = this.rawChunkSeq++
     const sendTask = window.electron.ipcRenderer
       .invoke('electron:frames-stream-chunk', {
         id: sessionId,
-        data: payload
+        data: payload,
+        seq,
+        frameCount: frames.length
       })
       .catch((error) => {
         this.rawPipelineError ??= error instanceof Error ? error : new Error(String(error))
@@ -610,6 +617,7 @@ export class JpegFrameSink {
       if (started?.id && started.videoPath) {
         const sessionId = started.id
         this.pipeSessionId = sessionId
+        this.rawChunkSeq = 0
         this.pipeVideoPath = started.videoPath
         this.capturer.setFrameHandler(async (_index, data) => {
           await window.electron.ipcRenderer.invoke('electron:frames-stream-chunk', {
@@ -623,6 +631,7 @@ export class JpegFrameSink {
     } catch (error) {
       this.logger.warn('JPEG pipe stream unavailable, falling back to disk frame batches:', error)
       this.pipeSessionId = null
+      this.rawChunkSeq = 0
       this.pipeVideoPath = null
     }
 
@@ -792,6 +801,7 @@ export class JpegFrameSink {
       })) as { videoPath?: string } | undefined
       const videoPath = result?.videoPath || this.pipeVideoPath!
       this.pipeSessionId = null
+      this.rawChunkSeq = 0
       this.finishedPipeVideoPath = videoPath
       this.logger.info(
         `${this.rawMode ? 'Raw YUV420p' : 'JPEG'} pipe finished: ${this.frameCount} frames → ${videoPath}`
@@ -840,6 +850,7 @@ export class JpegFrameSink {
     if (this.pipeSessionId) {
       const id = this.pipeSessionId
       this.pipeSessionId = null
+      this.rawChunkSeq = 0
       await window.electron?.ipcRenderer
         ?.invoke?.('electron:frames-stream-cancel', { id })
         ?.catch(() => {})

@@ -34,6 +34,53 @@ export interface PipeStreamEntry {
   idleTimer: ReturnType<typeof setTimeout> | null
   lastIdleTouchAt: number
   cleaning?: Promise<void>
+  /** 下一个期望写入的 HTTP 批次序号（按 session 生命周期从 0 单调递增） */
+  rawNextSeq: number
+  /** 已到达但序号还不连续的乱序批次缓冲（有界，上限 RAW_CHUNK_MAX_PENDING_REORDER） */
+  rawReorder: Map<
+    number,
+    {
+      body: Buffer
+      frameCount?: number
+      resolve: () => void
+      reject: (err: unknown) => void
+    }
+  >
+  /** 会话级串行写链：所有带 seq/无 seq 批次及 repeat 写入都串在链尾，链本身永不 reject */
+  rawWriteChain: Promise<void>
+  /** 首次写管道或序号缺口错误；设置后拒绝后续一切写入并排空 rawReorder */
+  rawFailed: Error | null
+}
+
+/** 乱序缓冲最大批次窗口（seq - rawNextSeq 与 Map.size 双上限），超出视为永久缺口防无限内存积压 */
+export const RAW_CHUNK_MAX_PENDING_REORDER = 32
+
+/** 会话关闭/清理时拒绝并清空全部仍在乱序等待的 HTTP 批次 Promise（绝不挂起请求）。 */
+export function drainRawReorderOnClose(entry: PipeStreamEntry, err: Error): void {
+  if (!entry.rawFailed) entry.rawFailed = err
+  if (entry.rawReorder.size === 0) return
+  const pendingItems = Array.from(entry.rawReorder.values())
+  entry.rawReorder.clear()
+  for (const item of pendingItems) {
+    try {
+      item.reject(entry.rawFailed)
+    } catch {
+      // ignore individual reject errors
+    }
+  }
+}
+
+/**
+ * 将写任务追加到会话唯一串行写链：返回的 Promise 随本次 task 成败 resolve/reject，
+ * 但内部 `entry.rawWriteChain` 始终吞掉异常继续前进，后续批次绝不因前一批 reject 而永久挂起。
+ */
+export function enqueueRawWrite<T>(entry: PipeStreamEntry, task: () => Promise<T>): Promise<T> {
+  const run = entry.rawWriteChain.then(task)
+  entry.rawWriteChain = run.then(
+    () => undefined,
+    () => undefined
+  )
+  return run
 }
 
 export interface PipeFrameInfo {
@@ -420,6 +467,7 @@ export function createBridgeLifecycle(opts: {
       return
     }
     framesPipeSessions.delete(id)
+    drainRawReorderOnClose(entry, reason ?? new Error('Pipe stream session closed'))
     entry.lastRawFrame = null
     pipeVideoFrameCounts.delete(canonicalComparePath(entry.videoPath))
     if (entry.idleTimer) {
