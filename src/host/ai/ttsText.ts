@@ -54,15 +54,30 @@ export function sanitizeMusicNotes(text: string, speaker = ''): string {
 }
 
 /**
+ * 归一化已知会被翻译模型生造成合法日文汉字、但并非官方写法的 PJSK 人名（如「笑夢」→「えむ」）。
+ * 刻意不替换简体「笑梦」，让简体字继续被 isJapaneseSpeechText 拦截并触发重试补翻。
+ */
+export function normalizeKnownPjskTtsNames(text: string): string {
+  const value = String(text ?? '')
+  if (!value.includes('笑夢')) return value
+  return value
+    .replace(/鳳笑夢/g, '鳳えむ')
+    .replace(/小笑夢/g, 'えむちゃん')
+    .replace(/笑夢/g, 'えむ')
+}
+
+/**
  * 清洗发往 IrodoriTTS 的日文台词：
  * - v4（默认）：剥离零宽字符与非法 ♪（歌唱语境 ♪->🎵），保留安全 Emoji 并裁剪 <=2；
- * - v5（v5-mf / v5-rf）：剥离全部 emoji 与 ♪ 音符（绝不把 ♪ 转成 🎵），不调用 emoji 预算。
+ * - v5（v5-mf / v5-rf）：剥离全部 emoji 与 ♪ 音符（绝不把 ♪ 转成 🎵），不调用 emoji 预算；
+ * - 两者均会把误写为日文汉字的「笑夢」归一化为官方假名「えむ」。
  */
 export function cleanTtsText(text: string, speaker = '', variant?: string): string {
+  const normalized = normalizeKnownPjskTtsNames(stripZeroWidthChars(text))
   if (isIrodoriV5(variant)) {
-    return stripIrodoriV5Emojis(stripZeroWidthChars(text))
+    return stripIrodoriV5Emojis(normalized)
   }
-  return enforceIrodoriEmojiBudget(stripZeroWidthChars(sanitizeMusicNotes(text, speaker)), 2)
+  return enforceIrodoriEmojiBudget(sanitizeMusicNotes(normalized, speaker), 2)
 }
 
 /**
@@ -216,9 +231,8 @@ export async function ensureJapaneseTtsText(
       if (next !== data.content) data.content = next
     }
     if (typeof data.ttsText === 'string' && data.ttsText) {
-      const next = isV5
-        ? stripIrodoriV5Emojis(stripZeroWidthChars(data.ttsText))
-        : sanitizeMusicNotes(stripZeroWidthChars(data.ttsText), speaker)
+      const normalized = normalizeKnownPjskTtsNames(stripZeroWidthChars(data.ttsText))
+      const next = isV5 ? stripIrodoriV5Emojis(normalized) : sanitizeMusicNotes(normalized, speaker)
       if (next !== data.ttsText) data.ttsText = next
     }
   }

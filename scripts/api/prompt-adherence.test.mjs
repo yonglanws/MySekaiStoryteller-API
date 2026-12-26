@@ -1115,6 +1115,29 @@ test('explicit prompt address rules override model and persona defaults', () => 
   assert.ok(plan.understanding.addressRules.length > 0)
 })
 
+test('prompt structure routes 自称 and unprefixed 读作/念作 pronunciation rules into addressRules', () => {
+  const prompt =
+    '要求日语称呼上司是直接称呼队友的名字的，宁宁是直接称呼队友的名字的，笑梦是称呼司为司君（司くん）、类为类君（類くん）、宁宁为小宁宁（寧々ちゃん）。类称呼司为司君（司くん）、宁宁为宁宁（寧々）、笑梦为笑梦君（えむくん）。（设定上笑梦读作えむ，类会称呼为えむくん），司自称我（おれ）。笑梦念成emu。司自称是未来的大明星。'
+  const structure = extractPromptStructure(prompt)
+  assert.ok(
+    structure.addressRules.some((item) => item.includes('司自称我（おれ）')),
+    `expected 自称 in addressRules, got: ${JSON.stringify(structure.addressRules)}`
+  )
+  assert.ok(
+    structure.addressRules.some((item) => item.includes('笑梦读作えむ')),
+    `expected 读作 in addressRules, got: ${JSON.stringify(structure.addressRules)}`
+  )
+  assert.ok(
+    structure.addressRules.some((item) => item.includes('笑梦念成emu')),
+    `expected 念成 in addressRules, got: ${JSON.stringify(structure.addressRules)}`
+  )
+  assert.ok(
+    structure.plotBeats.some((item) => item.includes('未来的大明星')),
+    '剧情性「自称是未来的大明星」应保留在 plotBeats'
+  )
+  assert.ok(!structure.plotBeats.some((item) => item.includes('司自称我（おれ）')))
+})
+
 test('honorific address mentions pull the addressed character into cast', () => {
   const model = (id, name, shortName, characterId, unit) => ({
     id,

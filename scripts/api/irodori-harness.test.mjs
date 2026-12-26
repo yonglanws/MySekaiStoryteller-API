@@ -251,6 +251,7 @@ test('validateAndFixStory sanitizes ttsCaption, clamps ttsSpeed, caps ttsSpecial
 })
 
 test('StoryWriter staged pipeline passes speaker, persona style, emotion, and ttsCaption to ttsTranslator after voiceDirection', async (t) => {
+  let translateSystemPrompt = ''
   let translateUserPrompt = ''
   const server = http.createServer(async (req, res) => {
     let raw = ''
@@ -314,6 +315,7 @@ test('StoryWriter staged pipeline passes speaker, persona style, emotion, and tt
         ]
       }
     } else if (system.includes('中日翻译')) {
+      translateSystemPrompt = system
       translateUserPrompt = user
       reply = ['今日は風が強いね😮‍💨。', '端っこに立たないで、早くこっち来て！']
     } else {
@@ -368,6 +370,7 @@ test('StoryWriter staged pipeline passes speaker, persona style, emotion, and tt
   )
 
   const { story } = await writer.generate({ prompt: '天台对话', targetMinutes: 0.2 })
+  assert.ok(translateSystemPrompt.includes('凤笑梦→鳳えむ（えむ；严禁写笑夢/笑梦）'))
   assert.ok(translateUserPrompt.includes('少し遠くを見ながら穏やかに呟く。'))
   assert.ok(translateUserPrompt.includes('瑞希说话轻快俏皮'))
 

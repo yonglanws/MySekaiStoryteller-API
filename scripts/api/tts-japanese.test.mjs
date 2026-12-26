@@ -19,7 +19,8 @@ const {
   TtsTextTranslationError,
   stripZeroWidthChars,
   hasZeroWidthChars,
-  cleanTtsText
+  cleanTtsText,
+  normalizeKnownPjskTtsNames
 } = require('../../out-host/host/ai/ttsText.js')
 const {
   selectSpeechText,
@@ -345,4 +346,124 @@ test('zero-width chars are stripped while Irodori TTS emojis (including ZWJ 😮
   assert.equal(story.snippets[0].data.content.includes('\u200b'), false)
   assert.equal(story.snippets[0].data.ttsText, '🥺ほんの少し言葉に詰まる間も……分かっちゃうんだ。')
   assert.equal(story.snippets[1].data.ttsText, '😮‍💨はぁ……そうだよね。')
+})
+
+test('simplified PJSK character names fail Japanese check and trigger re-translation, while 笑夢 normalizes to えむ', async () => {
+  // 线上真实漏网样例：句中有假名，但简体人名字形绕过了旧版校验
+  for (const leaked of [
+    '……朝っぱらから、誰が来たのよ。笑梦、いきなり玄関にダッシュしないで……',
+    '笑梦、宁宁、类、先に食べててくれ！　開けるのは俺が行く！',
+    'でも类、次は一緒に行かない。',
+    '😰宁々、それは後で……その……',
+    '志步はギターを練習してるよ。',
+    '穂波じゃなくて穗波だよ。',
+    'ありがとう、绘名。',
+    '小豆泽こはねの歌。',
+    '花里实乃理ちゃん。',
+    '晓山瑞希だよ。',
+    '凤えむです！',
+    '镜音リンと镜音レン。'
+  ]) {
+    assert.equal(isJapaneseSpeechText(leaked), false, `should reject: ${leaked}`)
+  }
+
+  // 合法日文官方写法必须放行（包括云う等日文常用字）
+  for (const valid of [
+    '😊おれに任せろ！えむ、寧々、類、ちょっと一歩下がっててくれ。',
+    '草薙寧々です。',
+    '志歩、穂波、絵名、暁山瑞希、小豆沢こはね、花里みのり。',
+    '鏡音リン、鏡音レン、鳳えむ。',
+    'そう云うわけじゃないよ。'
+  ]) {
+    assert.equal(isJapaneseSpeechText(valid), true, `should accept: ${valid}`)
+  }
+
+  // 笑夢（合法日文汉字但非官方读法）在 cleanTtsText 与预清洗阶段均确定性归一化为 えむ
+  assert.equal(normalizeKnownPjskTtsNames('鳳笑夢です！'), '鳳えむです！')
+  assert.equal(
+    normalizeKnownPjskTtsNames('小笑夢って、本当に優しいんだね。'),
+    'えむちゃんって、本当に優しいんだね。'
+  )
+  assert.equal(
+    normalizeKnownPjskTtsNames('笑夢くん、ジャムを取ってくれるかな。'),
+    'えむくん、ジャムを取ってくれるかな。'
+  )
+  assert.equal(cleanTtsText('笑夢、待って！', '宁宁', 'v5-mf'), 'えむ、待って！')
+  assert.equal(cleanTtsText('😊笑夢、待って！', '宁宁'), '😊えむ、待って！')
+
+  // 首轮返回含简体「笑梦/宁宁/类」应被拦截并在下一轮重试补翻成官方假名/汉字
+  let calls = 0
+  const story = {
+    models: [],
+    images: [],
+    snippets: [
+      talk('笑梦、宁宁、类，你们先吃着！', ''),
+      talk('小笑梦真是个好人呢。', '😊小笑夢って、本当に優しいんだね。')
+    ]
+  }
+  await ensureJapaneseTtsText(
+    story,
+    async () => {
+      calls += 1
+      return calls === 1
+        ? ['笑梦、宁宁、类、先に食べててくれ！']
+        : ['えむ、寧々、類、先に食べててくれ！']
+    },
+    { info() {}, warn() {} },
+    { strict: true }
+  )
+  assert.equal(calls, 2)
+  assert.equal(story.snippets[0].data.ttsText, 'えむ、寧々、類、先に食べててくれ！')
+  assert.equal(story.snippets[1].data.ttsText, '😊えむちゃんって、本当に優しいんだね。')
+})
+
+test('StoryWriter ttsTranslator includes all 12 WxS pairwiseAddress rules without truncating at 10', async () => {
+  const { StoryWriter } = require('../../out-host/host/ai/storyWriter.js')
+  const { Logger } = require('tslog')
+  let capturedSystem = ''
+  const fakeLlm = {
+    async chatJson(messages) {
+      capturedSystem = messages.find((m) => m.role === 'system')?.content ?? ''
+      return { data: ['えむくん、準備はいいかい？'] }
+    }
+  }
+  const writer = new StoryWriter(
+    fakeLlm,
+    { personaDirs: [], personas: [] },
+    {},
+    new Logger({ type: 'hidden' }),
+    ['平静']
+  )
+  const pairwiseAddress = [
+    { from: '司', to: '笑梦', zh: '笑梦', ja: 'えむ' },
+    { from: '司', to: '宁宁', zh: '宁宁', ja: '寧々' },
+    { from: '司', to: '类', zh: '类', ja: '類' },
+    { from: '宁宁', to: '司', zh: '司', ja: '司' },
+    { from: '宁宁', to: '笑梦', zh: '笑梦', ja: 'えむ' },
+    { from: '宁宁', to: '类', zh: '类', ja: '類' },
+    { from: '笑梦', to: '司', zh: '司君', ja: '司くん' },
+    { from: '笑梦', to: '宁宁', zh: '小宁宁', ja: '寧々ちゃん' },
+    { from: '笑梦', to: '类', zh: '类君', ja: '類くん' },
+    { from: '类', to: '司', zh: '司君', ja: '司くん' },
+    { from: '类', to: '宁宁', zh: '宁宁', ja: '寧々' },
+    { from: '类', to: '笑梦', zh: '笑梦君', ja: 'えむくん' }
+  ]
+  const translator = writer.ttsTranslator(undefined, [], pairwiseAddress, null, undefined, [
+    'r1',
+    'r2',
+    'r3',
+    'r4',
+    'r5',
+    'r6',
+    'r7',
+    'r8',
+    'r9-keep-me'
+  ])
+  await translator(['笑梦君，准备好了吗？'])
+  assert.ok(
+    capturedSystem.includes('类→笑梦: えむくん'),
+    '12th pairwiseAddress rule must not be dropped'
+  )
+  assert.ok(capturedSystem.includes('r9-keep-me'), '9th userAddressRule must not be dropped')
+  assert.ok(capturedSystem.includes('凤笑梦→鳳えむ（えむ；严禁写笑夢/笑梦）'))
 })

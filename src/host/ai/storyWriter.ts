@@ -112,7 +112,7 @@ import {
 import { EmbeddingClient, resolveEmbeddingConfig } from '../rag/embeddingClient'
 import { RerankClient, resolveRerankConfig } from '../rag/rerankClient'
 import { AdaptiveRagRetriever } from '../rag/retriever'
-import { loadStoryCorpus } from '../rag/storyCorpus'
+import { loadStoryCorpus, PJSK_CHARACTER_LEXICON } from '../rag/storyCorpus'
 import type { RagMetaSummary, RagRetrieveResult } from '../rag/types'
 
 export type StoryMode = 'story' | 'chat'
@@ -143,6 +143,16 @@ const DEFAULT_TALK_INAPP_ASSETS = [
 
 const TTS_TRANSLATE_CHUNK_SIZE = 12
 const TTS_TRANSLATE_CONCURRENCY = 4
+
+const PJSK_TTS_NAME_GLOSSARY = PJSK_CHARACTER_LEXICON.filter(
+  (entry) => entry.cnFull !== entry.jpFull
+)
+  .map((entry) =>
+    entry.key === 'emu'
+      ? `${entry.cnFull}→${entry.jpFull}（${entry.jpKana}；严禁写笑夢/笑梦）`
+      : `${entry.cnFull}→${entry.jpFull}（${entry.jpKana}）`
+  )
+  .join('、')
 
 /** single / chat 一次成稿也必须在最终成片上校验用户明确给出的必引台词。 */
 function assertSingleStoryRequiredQuotes(
@@ -3578,11 +3588,11 @@ ${JSON.stringify(examplePatch, null, 2)}
   ): TtsBatchTranslator {
     const addressLines = (pairwiseAddress ?? [])
       .map((a) => `${a.from}→${a.to}: ${a.ja || a.zh}`)
-      .slice(0, 10)
+      .slice(0, 24)
     const userAddressRules = (addressRules ?? [])
       .map((rule) => rule.trim())
       .filter(Boolean)
-      .slice(0, 8)
+      .slice(0, 20)
     const jpSamples = [
       ...(ragContext?.sections?.dialogueVoice ?? []),
       ...(ragContext?.sections?.canonPlot ?? [])
@@ -3610,16 +3620,17 @@ ${JSON.stringify(examplePatch, null, 2)}
         ? '4. 非语言语气句（如「……呜」「……っ」「嗯……」等）请译为自然的日语拟声或副语言英文事件标签（如 [soft breathy sigh]、[soft inhalation]、[soft breathy giggle]），不要只输出裸标点或孤立促音「……っ」，严禁用 emoji 代替。'
         : '4. 非语言语气句（如「……呜」「……っ」「嗯……」等）请译为自然的日语拟声或副语言提示，不要只输出裸标点或孤立促音「……っ」。',
       '5. 只输出说出口或内心独白的台词正文，严禁插入「(笑)」「（ため息）」等括号动作提示。',
+      `6. 官方日文人名与读音表（一律使用官方日文写法/假名，严禁保留简体字或生造日文汉字如「笑夢」「宁々」）：${PJSK_TTS_NAME_GLOSSARY}`,
       ...(addressLines.length > 0
-        ? [`6. 角色日文称呼表（务必遵守）：${addressLines.join('；')}`]
+        ? [`7. 角色日文称呼表（务必遵守）：${addressLines.join('；')}`]
         : []),
       ...(userAddressRules.length > 0
         ? [
-            `7. 用户指定的称呼/自称/读音设定（最高优先级，翻译时必须遵守）：${userAddressRules.join('；')}`
+            `8. 用户指定的称呼/自称/读音设定（最高优先级，翻译时必须遵守）：${userAddressRules.join('；')}`
           ]
         : []),
       ...(jpSamples.length > 0
-        ? [`8. 官方日文口吻参考（仅学语气与人称，严禁照抄）：\n${jpSamples.join('\n---\n')}`]
+        ? [`9. 官方日文口吻参考（仅学语气与人称，严禁照抄）：\n${jpSamples.join('\n---\n')}`]
         : [])
     ].join('\n')
 
