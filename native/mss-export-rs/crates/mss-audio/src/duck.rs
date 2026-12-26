@@ -79,8 +79,8 @@ pub fn compute_bgm_duck_gain_buffer(
             }
         }
 
-        if let Some(end_sample) = span.end_sample {
-            let release_start = end_sample;
+        if span.end_sample.is_some() {
+            let release_start = end;
             let release_samples = (release_sec * sr).round().max(1.0) as usize;
             let release_end = total_samples.min(release_start.saturating_add(release_samples));
             for (i, g) in gains[release_start..release_end].iter_mut().enumerate() {
@@ -203,6 +203,44 @@ mod tests {
         assert!((duck[4200] - 0.80).abs() < 1e-6);
         assert!((duck[4750] - 0.90).abs() < 1e-6);
         assert_eq!(duck[5500], 1.0);
+    }
+
+    #[test]
+    fn release_end_sample_beyond_total_is_clamped() {
+        let tail_past_end = compute_bgm_duck_gain_buffer(
+            100,
+            48_000,
+            &[DuckSpan {
+                start_sample: 0,
+                end_sample: Some(999_999),
+                kind: DuckKind::Voice,
+            }],
+        );
+        assert_eq!(tail_past_end.len(), 100);
+        assert!(tail_past_end.iter().all(|g| (*g - 0.65).abs() < 1e-6));
+
+        let both_past_end = compute_bgm_duck_gain_buffer(
+            100,
+            48_000,
+            &[DuckSpan {
+                start_sample: 500,
+                end_sample: Some(600),
+                kind: DuckKind::Voice,
+            }],
+        );
+        assert!(both_past_end.iter().all(|g| (*g - 1.0).abs() < 1e-6));
+
+        let partial_tail = compute_bgm_duck_gain_buffer(
+            100,
+            48_000,
+            &[DuckSpan {
+                start_sample: 80,
+                end_sample: Some(999_999),
+                kind: DuckKind::Voice,
+            }],
+        );
+        assert!(partial_tail[..80].iter().all(|g| (*g - 1.0).abs() < 1e-6));
+        assert!(partial_tail[80..].iter().all(|g| (*g - 0.65).abs() < 1e-6));
     }
 
     #[test]
