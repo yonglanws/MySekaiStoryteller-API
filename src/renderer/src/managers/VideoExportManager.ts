@@ -2083,7 +2083,7 @@ export default class VideoExportManager {
           wallMs: Math.round(virtualClock.realTimeMs() - realStart),
           avgPumpFps: pumpMs > 0 ? Math.round((segFrames / (pumpMs / 1000)) * 10) / 10 : 0
         }
-        return {
+        const segmentResult: ExportResult = {
           success: true,
           duration: segDurationSec,
           frameCount: segFrames,
@@ -2092,6 +2092,19 @@ export default class VideoExportManager {
           segmentConvert,
           timings
         }
+        // Attach this segment's real post-render motionTrace/logs diagnostics so host segment merge
+        // receives segment-specific motions instead of only the empty prepare-phase snapshot.
+        this.attachDiagnostics(
+          segmentResult,
+          snippets,
+          timeline,
+          timestampRecorder,
+          ttsAudioResults,
+          'fast',
+          options,
+          ttsEnabled
+        )
+        return segmentResult
       }
 
       // 官方 WaitAllFinished + 开场黑幕收尾 + 0.25s 停留 + 0.25s BGM/黑幕淡出。

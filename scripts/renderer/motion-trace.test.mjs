@@ -198,7 +198,7 @@ test('AdvancedModel records request/loaded/started/interrupted with clip duratio
   assert.equal(body.stopCalls, 0, '整个切换过程都没有清空旧动作')
 })
 
-test('AdvancedModel excludes standing-pose replacement and finished clips from interrupted events', async () => {
+test('AdvancedModel tags standing-pose replacement with standingPose flag and skips finished clips', async () => {
   const f = fixture()
   const { default: AdvancedModel } = f.load('model/AdvancedModel.ts')
   const { motionTrace } = f.load('managers/video-export/MotionTraceCollector.ts')
@@ -254,38 +254,43 @@ test('AdvancedModel excludes standing-pose replacement and finished clips from i
   assert.equal(events.filter((event) => event.event === 'started').length, 1)
   assert.equal(model.currentBodyMotion, 'w-normal-nod01')
 
-  // LayoutAppear 静态站姿被第一句动作替换：不算真实动作被腰斩。
+  // LayoutAppear 静态站姿被第一句动作替换：记录 standingPose=true 的轨迹供汇总层精确剔除，不计真实腰斩。
   body.playing = true
   body.finished = false
   await model.startCharacterChannel(0, 'w-cute-smile01', [], undefined, undefined, true, 2)
   events = Array.from(motionTrace.snapshot())
+  const afterStanding = events.filter((event) => event.event === 'interrupted')
+  assert.equal(afterStanding.length, 1, 'standing pose replacement records tagged trace event')
   assert.equal(
-    events.filter((event) => event.event === 'interrupted').length,
-    0,
-    'standing pose replacement must not record interrupted'
+    afterStanding[0].standingPose,
+    true,
+    'standing pose replacement has standingPose === true'
   )
 
-  // 已播满 clipDurationMs 的正常换动作：也不算腰斩。
+  // 已播满 clipDurationMs 的正常换动作：不新增中断记录。
   model.currentBodyStartedAt = Date.now() - 3000
   model.currentBodyClipDurationMs = 2600
   await model.startCharacterChannel(0, 'w-normal-glad01', [], undefined, undefined, true, 3)
   events = Array.from(motionTrace.snapshot())
   assert.equal(
     events.filter((event) => event.event === 'interrupted').length,
-    0,
-    'completed clip replacement must not record interrupted'
+    1,
+    'completed clip replacement must not record additional interrupted'
   )
 
-  // 真正中途打断仍要记录，并带正确的 previous。
+  // 真正中途打断仍要记录，并带正确的 previous 和 standingPose=false。
   model.currentBodyStartedAt = Date.now() - 300
   model.currentBodyClipDurationMs = 2600
   await model.startCharacterChannel(0, 'w-normal-nod01', [], undefined, undefined, true, 4)
   events = Array.from(motionTrace.snapshot())
   const interrupted = events.filter((event) => event.event === 'interrupted')
-  assert.equal(interrupted.length, 1)
-  assert.equal(interrupted[0].name, 'w-normal-nod01')
-  assert.equal(interrupted[0].previous, 'w-normal-glad01')
-  assert.ok(interrupted[0].playedMs >= 250)
+  assert.equal(interrupted.length, 2)
+  const real = interrupted.find((event) => event.standingPose !== true)
+  assert.ok(real)
+  assert.equal(real.name, 'w-normal-nod01')
+  assert.equal(real.previous, 'w-normal-glad01')
+  assert.equal(real.standingPose, false)
+  assert.ok(real.playedMs >= 250)
 })
 
 test('startStandingPose fallback holds resting pose, skips blink sleep, allows immediate Talk motion & same-name replay', async () => {

@@ -19,7 +19,7 @@ export interface MotionTraceEvent {
   loadMs?: number
   /** 从开始播放到被下一 cue 打断/自然结束的时长 */
   playedMs?: number
-  /** motion3.json 的 Meta.Duration（秒） */
+  /** motion3.json 的 Meta.Duration（毫秒） */
   clipDurationMs?: number
   /** 这次 cue 使用的官方混合时间（毫秒） */
   fadeMs?: number

@@ -2216,12 +2216,13 @@ export default class AdvancedModel extends Live2DModel {
           const playedMs = Math.max(0, loadedAt - this.currentBodyStartedAt)
           const previousMotion = this.currentBodyMotion
           const previousClipMs = this.currentBodyClipDurationMs
-          // 只有真实中途腰斩才记 interrupted：
-          // - LayoutAppear 静态兜底站姿（startStandingPose）不算表演动作被打断；
-          // - 已播完 clipDurationMs 的正常换动作不算腰斩。
+          // 记录被替换动作的中断轨迹并显式带 standingPose 标记，让汇总层精确区分：
+          // - LayoutAppear 静态兜底站姿（startStandingPose）替换时 standingPose=true（不计真实打断）；
+          // - 已播完 clipDurationMs 的正常换动作不算腰斩，仍不记录。
           const previousIsStandingPose = this.currentBodyIsStandingPose === true
-          const previousAlreadyFinished = previousClipMs > 0 && playedMs >= previousClipMs
-          if (!previousIsStandingPose && !previousAlreadyFinished) {
+          const previousAlreadyFinished =
+            !previousIsStandingPose && previousClipMs > 0 && playedMs >= previousClipMs
+          if (!previousAlreadyFinished) {
             motionTrace.record({
               at: loadedAt,
               modelId: this.metadata.id,
@@ -2232,7 +2233,8 @@ export default class AdvancedModel extends Live2DModel {
               event: 'interrupted',
               playedMs,
               clipDurationMs: previousClipMs,
-              previous: previousMotion
+              previous: previousMotion,
+              standingPose: previousIsStandingPose
             })
           }
         }

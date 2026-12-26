@@ -7,6 +7,7 @@ import { hasSpeakableSpeechText, isJapaneseSpeechText } from '../../../../common
 import { isThinkingTalkSnippet } from '../../../../common/official/innerThought'
 import { normalizeIrodoriSpeechText } from '../../../../common/tts/irodori'
 import { bakeStoryPlan } from '../../../../common/export/storyPlan'
+import { summarizeMotionEvents } from '../../../../common/export/motionSummary'
 import {
   PLAYCORE_WARMUP_FRAMES,
   videoFrameCountForStoryFrames
@@ -73,11 +74,6 @@ function speakerHasConfiguredVoice(
     if (!c) return false
     return c === name || c.includes(name) || name.includes(c)
   })
-}
-
-function isStandingPoseName(name: string | undefined): boolean {
-  if (!name) return false
-  return /(?:^|-)(?:default|stand)\d*$/i.test(name)
 }
 
 function snippetActions(snippet: SnippetData, durationMs: number): DiagnosticAction[] {
@@ -340,25 +336,12 @@ export function buildExportDiagnostics(input: ExportDiagnosticsInput): ExportDia
     '物理摆动由依赖的 model3.json 驱动，未逐帧复刻 SSE 的确定性物理积分'
   ]
 
-  const motionStarts = input.motion.filter((event) => event.event === 'started').length
   // 只有真实中途腰斩才计入 motionInterrupts：排除 LayoutAppear 静态兜底站姿
-  // （startStandingPose）以及已播完 clipDurationMs 的正常换动作。
-  const isRealMotionInterrupt = (event: (typeof input.motion)[number]): boolean => {
-    if (event.event !== 'interrupted') return false
-    if (event.standingPose === true) return false
-    if (isStandingPoseName(event.previous ?? event.name)) return false
-    if (
-      typeof event.playedMs === 'number' &&
-      typeof event.clipDurationMs === 'number' &&
-      event.clipDurationMs > 0 &&
-      event.playedMs >= event.clipDurationMs
-    ) {
-      return false
-    }
-    return true
-  }
-  const motionInterrupts = input.motion.filter(isRealMotionInterrupt)
-  for (const event of motionInterrupts) {
+  // （startStandingPose）以及已播完 clipDurationMs 的正常换动作。口径与分段合并共享 motionSummary.ts。
+  const { motionEvents, motionStarts, motionInterrupts, interruptEvents } = summarizeMotionEvents(
+    input.motion
+  )
+  for (const event of interruptEvents) {
     // 官方动作本来就是一整句一个 cue；短句/入场后第一句可能 500ms 就切换。
     // 只有 <400ms 才算“闪一下”（约 12 帧），值得写进 anomalies。
     // 入场动作被第一句台词接管是官方行为（Appear 只等淡入 7 帧），不算异常。
@@ -387,9 +370,9 @@ export function buildExportDiagnostics(input: ExportDiagnosticsInput): ExportDia
     ttsUnconfiguredVoiceLines,
     ttsSkippedNonVerbalLines,
     ttsFailedLines,
-    motionEvents: input.motion.length,
+    motionEvents,
     motionStarts,
-    motionInterrupts: motionInterrupts.length,
+    motionInterrupts,
     layoutAppears,
     layoutClears,
     logEntries: input.logs.length,

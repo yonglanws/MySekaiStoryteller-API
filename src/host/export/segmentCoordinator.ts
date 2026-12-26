@@ -3,6 +3,7 @@ import * as os from 'node:os'
 import path from 'node:path'
 import { ILogObj, Logger } from 'tslog'
 import type { ExportDiagnostics } from '../../common/types/ExportDiagnostics'
+import { mergeSegmentMotionDiagnostics } from '../../common/export/motionSummary'
 import type { ExportTask } from '../servers/VideoApiServer'
 import type { ExportResultPayload, PreparedSegmentPlan } from '../pool/renderPool'
 import {
@@ -342,20 +343,27 @@ export class SegmentCoordinator {
       }
 
       const diagnostics: ExportDiagnostics | undefined = prepared.diagnostics
-        ? {
-            ...prepared.diagnostics,
-            export: {
-              ...prepared.diagnostics.export,
-              frameCount: totalFrames,
-              durationMs: videoDurationMs,
-              outputSize: concatRes.fileSize,
-              timings: mergedTimings,
-              encoder: encoderLabel,
-              segments: segments.length,
-              convert: anyFfmpegConvert ? 'ffmpeg' : 'browser',
-              color: 'bt709/tv'
-            }
-          }
+        ? mergeSegmentMotionDiagnostics(
+            {
+              ...prepared.diagnostics,
+              export: {
+                ...prepared.diagnostics.export,
+                frameCount: totalFrames,
+                durationMs: videoDurationMs,
+                outputSize: concatRes.fileSize,
+                timings: mergedTimings,
+                encoder: encoderLabel,
+                segments: segments.length,
+                convert: anyFfmpegConvert ? 'ffmpeg' : 'browser',
+                color: 'bt709/tv'
+              }
+            },
+            segOutputs.map((s, idx) => ({
+              segmentIndex: idx,
+              startFrame: segments[idx]?.start ?? 0,
+              diagnostics: s.result.diagnostics
+            }))
+          )
         : undefined
 
       this.jobs.delete(task.taskId)

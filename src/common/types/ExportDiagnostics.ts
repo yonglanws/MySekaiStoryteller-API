@@ -67,6 +67,8 @@ export interface DiagnosticMotionEvent {
   reason?: string
   /** 被替换的是 LayoutAppear 的静态兜底站姿（不计入真实动作打断） */
   standingPose?: boolean
+  /** 并行分段导出合并时的分段序号（0 起）；单段导出省略 */
+  segmentIndex?: number
 }
 
 export interface DiagnosticLogRecord {
