@@ -1128,79 +1128,106 @@ test('main.ts /api/v1/script/generate forwards directorReview boolean for hybrid
   )
   fs.writeFileSync(path.join(resDir, 'images', 'cloud', 'bg_01.webp'), 'x')
 
-  const livePort = await getFreePort()
   const mainEntry = path.resolve(process.cwd(), 'out-host', 'host', 'main.js')
-  let logs = ''
-  let child = null
+  let lastLogs = ''
+  let passed = false
   try {
-    child = spawn(process.execPath, [mainEntry], {
-      cwd: process.cwd(),
-      env: {
-        ...process.env,
-        MSS_TEST_LLM_KEY: 'test-key',
-        MSS_HOST: '127.0.0.1',
-        MSS_PORT: String(livePort),
-        MSS_OUTPUT_DIR: outDir,
-        MSS_RESOURCE_DIR: resDir,
-        MSS_WEB_RENDERER_DIR: webDir,
-        MSS_ASSETS_CLOUD_CATALOG: 'false',
-        MSS_ASSETS_CLOUD_ONLY: 'false',
-        MSS_LLM_ENABLED: 'true',
-        MSS_LLM_BASE_URL: `http://127.0.0.1:${llmServer.address().port}/v1`,
-        MSS_LLM_API_KEY_ENV: 'MSS_TEST_LLM_KEY',
-        MSS_LLM_MODEL: 'mock-http',
-        MSS_LLM_PIPELINE: 'hybrid',
-        MSS_LLM_TRANSLATE: 'false',
-        MSS_RAG_ENABLED: 'false',
-        MSS_TTS_ENABLED: 'false',
-        MSS_WORKERS: '1',
-        MSS_BROWSER_CHANNELS: '',
-        MSS_BROWSER_EXECUTABLE: path.join(tmpDir, 'missing.exe')
-      },
-      stdio: ['ignore', 'pipe', 'pipe']
-    })
-    child.stdout?.on('data', (c) => (logs += c.toString()))
-    child.stderr?.on('data', (c) => (logs += c.toString()))
-
-    let ready = false
-    for (let i = 0; i < 120; i++) {
-      try {
-        const h = await fetch(`http://127.0.0.1:${livePort}/api/v1/health`)
-        if (h.ok) {
-          ready = true
-          break
-        }
-      } catch {
-        // wait
+    // getFreePort() closes its probe socket before main.js binds, so a concurrent test server can
+    // grab that port in between (its /health also returns 200 and /generate requires auth -> 401).
+    // Bounded retry with a fresh port on early child exit or 401; keep all real assertions intact.
+    for (let attempt = 0; attempt < 3 && !passed; attempt++) {
+      const livePort = await getFreePort()
+      let logs = ''
+      let child = null
+      const stopChild = async () => {
+        if (!child || child.exitCode !== null) return
+        const exited = once(child, 'exit')
+        child.kill('SIGKILL')
+        await Promise.race([exited, new Promise((r) => setTimeout(r, 1000))])
       }
-      await new Promise((r) => setTimeout(r, 100))
-    }
-    assert.ok(ready, `main.js failed to start:\n${logs}`)
+      try {
+        child = spawn(process.execPath, [mainEntry], {
+          cwd: process.cwd(),
+          env: {
+            ...process.env,
+            MSS_TEST_LLM_KEY: 'test-key',
+            MSS_HOST: '127.0.0.1',
+            MSS_PORT: String(livePort),
+            MSS_OUTPUT_DIR: outDir,
+            MSS_RESOURCE_DIR: resDir,
+            MSS_WEB_RENDERER_DIR: webDir,
+            MSS_ASSETS_CLOUD_CATALOG: 'false',
+            MSS_ASSETS_CLOUD_ONLY: 'false',
+            MSS_LLM_ENABLED: 'true',
+            MSS_LLM_BASE_URL: `http://127.0.0.1:${llmServer.address().port}/v1`,
+            MSS_LLM_API_KEY_ENV: 'MSS_TEST_LLM_KEY',
+            MSS_LLM_MODEL: 'mock-http',
+            MSS_LLM_PIPELINE: 'hybrid',
+            MSS_LLM_TRANSLATE: 'false',
+            MSS_RAG_ENABLED: 'false',
+            MSS_TTS_ENABLED: 'false',
+            MSS_WORKERS: '1',
+            MSS_BROWSER_CHANNELS: '',
+            MSS_BROWSER_EXECUTABLE: path.join(tmpDir, 'missing.exe')
+          },
+          stdio: ['ignore', 'pipe', 'pipe']
+        })
+        child.stdout?.on('data', (c) => (logs += c.toString()))
+        child.stderr?.on('data', (c) => (logs += c.toString()))
 
-    const genRes = await fetch(`http://127.0.0.1:${livePort}/api/v1/script/generate`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        prompt: '短剧测试',
-        pipeline: 'agent',
-        targetMinutes: 0.2,
-        translateForTts: false,
-        directorReview: true
-      })
-    })
-    const genJson = await genRes.json()
-    assert.equal(genRes.status, 200, `${JSON.stringify(genJson)}\n${logs}`)
-    assert.equal(genJson.meta.pipeline, 'agent')
-    assert.equal(sawDirectorReview, true, 'directorReview boolean must be forwarded to StoryWriter')
-    assert.ok(genJson.meta.directorReview)
-  } finally {
-    if (child && !child.killed) {
-      child.kill('SIGKILL')
-      await new Promise((r) => setTimeout(r, 150))
+        let ready = false
+        for (let i = 0; i < 120; i++) {
+          if (child.exitCode !== null) break
+          try {
+            const h = await fetch(`http://127.0.0.1:${livePort}/api/v1/health`)
+            if (h.ok && child.exitCode === null) {
+              ready = true
+              break
+            }
+          } catch {
+            // wait
+          }
+          await new Promise((r) => setTimeout(r, 100))
+        }
+        if (!ready || child.exitCode !== null) {
+          lastLogs = logs
+          continue
+        }
+
+        const genRes = await fetch(`http://127.0.0.1:${livePort}/api/v1/script/generate`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            prompt: '短剧测试',
+            pipeline: 'agent',
+            targetMinutes: 0.2,
+            translateForTts: false,
+            directorReview: true
+          })
+        })
+        const genJson = await genRes.json()
+        if (genRes.status === 401 && attempt < 2) {
+          lastLogs = `${JSON.stringify(genJson)}\n${logs}`
+          continue
+        }
+        assert.equal(genRes.status, 200, `${JSON.stringify(genJson)}\n${logs}`)
+        assert.equal(genJson.meta.pipeline, 'agent')
+        assert.equal(
+          sawDirectorReview,
+          true,
+          'directorReview boolean must be forwarded to StoryWriter'
+        )
+        assert.ok(genJson.meta.directorReview)
+        passed = true
+      } finally {
+        await stopChild()
+      }
     }
+  } finally {
     llmServer.closeAllConnections?.()
     fs.rmSync(tmpDir, { recursive: true, force: true })
   }
+  assert.ok(passed, `main.js directorReview test failed after bounded port retries:\n${lastLogs}`)
 })
 
 test('staged StoryWriter blocks rewritten required quotes when polishDialogue=false and explore=false', async (t) => {
