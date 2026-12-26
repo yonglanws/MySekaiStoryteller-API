@@ -25,7 +25,10 @@ function loadConfigFromTempRepo(tempRepo) {
   const fakeDirname = path.join(tempRepo, 'out-host', 'host')
   const fakeFilename = path.join(fakeDirname, 'config.js')
   const fn = new Function('exports', 'require', 'module', '__filename', '__dirname', code)
-  fn(mod.exports, require, mod, fakeFilename, fakeDirname)
+  const configDir = path.dirname(compiledConfigPath)
+  const localRequire = (spec) =>
+    spec.startsWith('.') ? require(path.resolve(configDir, spec)) : require(spec)
+  fn(mod.exports, localRequire, mod, fakeFilename, fakeDirname)
   return mod.exports
 }
 

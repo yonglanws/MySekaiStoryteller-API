@@ -20,6 +20,7 @@ export interface AgenticGenerationOptions {
   logger: Logger<ILogObj>
   maxToolTurns?: number
   directorReview?: boolean
+  ttsVariant?: string
   signal?: AbortSignal
 }
 
@@ -626,7 +627,8 @@ export async function runAgenticStoryGeneration(
     stubCatalog,
     options.logger,
     options.emotionLabels ?? [],
-    options.ragRetriever ?? null
+    options.ragRetriever ?? null,
+    { ttsVariant: options.ttsVariant }
   )
   const result = await writer.generateFromView(
     {

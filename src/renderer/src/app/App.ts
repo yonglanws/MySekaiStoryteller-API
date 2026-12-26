@@ -78,6 +78,15 @@ export interface ApiExportTtsConfig {
     speakerKvMaxLayers?: number
     timbreLockMode?: 'normal' | 'off'
     specialSceneCfgScaleCaption?: number
+    variant?: 'v4' | 'v5-mf' | 'v5-rf'
+    clarityStyleEnabled?: boolean
+    defaultStyleCaption?: string
+    numCandidates?: number
+    continuationWav?: string
+    originalText?: string
+    tScheduleMode?: string
+    cfgScaleStyle?: number
+    cfgScaleTag?: number
   }
   characters: Array<{
     characterName: string

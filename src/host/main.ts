@@ -139,7 +139,15 @@ async function bootstrap(): Promise<void> {
     config.tts.irodori.emotionLabels,
     config.tts.characters
   )
-  const storyWriter = new StoryWriter(llmClient, config.llm, resourceCatalog, logger, emotionLabels)
+  const storyWriter = new StoryWriter(
+    llmClient,
+    config.llm,
+    resourceCatalog,
+    logger,
+    emotionLabels,
+    undefined,
+    { ttsVariant: config.tts.irodori.variant ?? 'v4' }
+  )
   logger.info(
     `[LLM] Personas loaded: ${loadedPersonaCount} (dirs=${config.llm.personaDirs.length}, inline=${config.llm.personas.length})`
   )

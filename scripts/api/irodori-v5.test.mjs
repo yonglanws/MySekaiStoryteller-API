@@ -447,7 +447,7 @@ test('v5 payload does not inject v4 non-verbal emojis but preserves explicit emo
     ttsCaption: '泣き出しそう。',
     emotion: '伤心'
   })
-  assert.ok(!/[😭🥺😮🌬️]/u.test(bareSokuon.input), bareSokuon.input)
+  assert.ok(!/😭|🥺|😮|🌬️/u.test(bareSokuon.input), bareSokuon.input)
 
   // 显式 emoji 原样保留，不被 v4 伤心剥离规则去掉
   const explicitEmoji = buildIrodoriSpeechRequest(
@@ -770,7 +770,6 @@ test('IrodoriSchema keeps new fields optional by default and wires MSS_IRODORI_V
 
 test('TTSService strips ASCII tags for Japanese guard and namespaces cache by v5 options', async (t) => {
   const renderer = path.join(root, 'src/renderer/src')
-  const common = path.join(root, 'src/common')
   const sentPayloads = []
   const wav = Buffer.alloc(46)
   wav.write('RIFF', 0)

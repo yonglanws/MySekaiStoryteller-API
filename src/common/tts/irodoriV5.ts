@@ -252,7 +252,7 @@ function sanitizeScopedV5Tags(input: string): string {
 function filterInlineV5Tags(input: string, maxTags: number): string {
   let inlineTagCount = 0
   // 交替分支同时吃掉落单的 [ 或 ]，只保留成对且合法的方括号标签。
-  return input.replace(/\[([^\[\]]*)\]|[\[\]]/g, (_whole, inner: string | undefined) => {
+  return input.replace(/\[([^[\]]*)\]|\[|\]/g, (_whole, inner: string | undefined) => {
     if (inner === undefined) return ''
     const tagBody = inner.trim().replace(/\s+/g, ' ')
     if (
