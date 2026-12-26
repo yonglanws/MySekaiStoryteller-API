@@ -305,6 +305,20 @@ test('config LlmSchema maxTokens cap, stageModels string shorthand, and env JSON
   assert.equal(okCfg.llm.maxTokens, 131072)
   assert.equal(okCfg.llm.stageModels.storyboard.model, 'yaml-short-model')
 
+  writeFileSync(
+    yamlPath,
+    'llm:\n  model: global-yaml-model\n  stageModels:\n    storyboard:\n      model: sb-model\n      maxTokens: 200000\n',
+    'utf8'
+  )
+  assert.throws(() => loadHostConfig(), /maxTokens|131072|too_big|Too big/i)
+
+  writeFileSync(
+    yamlPath,
+    'llm:\n  model: global-yaml-model\n  stageModels:\n    storyboard:\n      model: sb-model\n      maxTokens: 131072\n',
+    'utf8'
+  )
+  assert.equal(loadHostConfig().llm.stageModels.storyboard.maxTokens, 131072)
+
   // Env JSON with dangerous keys (JSON.parse creates own __proto__ key!)
   process.env.MSS_LLM_STAGE_MODELS =
     '{"__proto__":{"model":"evil"},"constructor":{"model":"evil2"},"prototype":{"model":"evil3"},"storyboard":"env-short"}'

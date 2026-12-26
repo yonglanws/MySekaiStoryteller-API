@@ -430,7 +430,7 @@ const LlmSchema = z.object({
           model: z.string().optional(),
           fallbackModels: z.array(z.string()).default([]),
           extraBody: z.record(z.string(), z.unknown()).default({}),
-          maxTokens: z.number().int().positive().optional(),
+          maxTokens: z.number().int().positive().max(131072).optional(),
           temperature: z.number().optional()
         })
       )
