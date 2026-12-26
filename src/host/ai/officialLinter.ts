@@ -2720,7 +2720,9 @@ export function enforceOfficialStoryInvariants(
         data.content = stripZeroWidthChars(data.content)
       }
       if (typeof data.ttsCaption === 'string' && data.ttsCaption) {
-        data.ttsCaption = sanitizeIrodoriCaption(data.ttsCaption)
+        data.ttsCaption = sanitizeIrodoriCaption(data.ttsCaption, undefined, {
+          requireKanaForCjk: true
+        })
       }
       if (typeof data.ttsText === 'string' && data.ttsText) {
         data.ttsText = enforceIrodoriEmojiBudget(stripZeroWidthChars(data.ttsText), 2)

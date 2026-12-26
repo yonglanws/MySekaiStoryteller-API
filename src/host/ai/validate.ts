@@ -4158,7 +4158,9 @@ export function validateAndFixStory(
         labels.length > 0 ? (labels.includes(rawEmotion) ? rawEmotion : '') : rawEmotion
 
       // Irodori 逐句语音导演字段清洗与钳制
-      data.ttsCaption = sanitizeIrodoriCaption(toStr(data.ttsCaption, ''))
+      data.ttsCaption = sanitizeIrodoriCaption(toStr(data.ttsCaption, ''), undefined, {
+        requireKanaForCjk: true
+      })
       const isSpecialScene = toBool(data.ttsSpecialScene, false)
       if (isSpecialScene) {
         data.ttsSpecialScene = true

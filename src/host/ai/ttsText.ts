@@ -815,17 +815,22 @@ export function alignStoryTtsEmotionsAndCaptions(
       /明る|楽し|軽やか|朗らか|笑顔|嬉し/.test(rawExistingCaption)
     const existingCaption =
       rawExistingCaption && !staleJoyfulCaption
-        ? sanitizeIrodoriCaption(rawExistingCaption, emo)
+        ? sanitizeIrodoriCaption(rawExistingCaption, emo, { requireKanaForCjk: true })
         : ''
     if (existingCaption) {
       if (existingCaption !== rawExistingCaption) {
         p.data.ttsCaption = existingCaption
         updatedCaptions += 1
       }
-    } else if (hasTranslationContent(p.content)) {
-      const generated = sanitizeIrodoriCaption(buildAlignedTtsCaption(emo, p), emo)
+    } else {
+      const generated = hasTranslationContent(p.content)
+        ? sanitizeIrodoriCaption(buildAlignedTtsCaption(emo, p), emo)
+        : ''
       if (generated) {
         p.data.ttsCaption = generated
+        updatedCaptions += 1
+      } else if (rawExistingCaption) {
+        p.data.ttsCaption = ''
         updatedCaptions += 1
       }
     }

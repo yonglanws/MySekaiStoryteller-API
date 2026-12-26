@@ -234,7 +234,8 @@ export function normalizeVoiceDirectionPlan(
     // 越界/空洞行号一律丢弃，绝不让单条脏数据把整个语音导演阶段炸掉。
     if (!line) return
     const rawCaption = str(item.ttsCaption ?? item.caption ?? item.delivery).trim()
-    const ttsCaption = sanitizeIrodoriCaption(rawCaption) || undefined
+    const ttsCaption =
+      sanitizeIrodoriCaption(rawCaption, undefined, { requireKanaForCjk: true }) || undefined
     const rawSpecialScene =
       typeof item.ttsSpecialScene === 'boolean'
         ? item.ttsSpecialScene
@@ -589,7 +590,9 @@ export function applyVoiceDirectionPlan(
       const entry = plan?.get(line.id)
       const emotion = stableEmotions?.get(line.id) ?? entry?.emotion ?? ''
       const finalEmotion = allowed.size === 0 ? emotion : allowed.has(emotion) ? emotion : ''
-      const ttsCaption = entry?.ttsCaption ? sanitizeIrodoriCaption(entry.ttsCaption) : ''
+      const ttsCaption = entry?.ttsCaption
+        ? sanitizeIrodoriCaption(entry.ttsCaption, undefined, { requireKanaForCjk: true })
+        : ''
       const rawSpecialScene = Boolean(entry?.ttsSpecialScene)
       const ttsSpecialScene =
         rawSpecialScene &&

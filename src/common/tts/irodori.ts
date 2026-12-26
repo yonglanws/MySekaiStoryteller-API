@@ -282,7 +282,11 @@ function stripSadPositiveCaptionClauses(caption: string): string {
  * 3. 折叠多余空白与残余标点；
  * 4. 控制长度在 120 字符以内，优先在句末标点截断。
  */
-export function sanitizeIrodoriCaption(caption: string, emotion?: string): string {
+export function sanitizeIrodoriCaption(
+  caption: string,
+  emotion?: string,
+  options?: { requireKanaForCjk?: boolean }
+): string {
   const raw = text(caption)
   if (!raw) return ''
 
@@ -306,6 +310,15 @@ export function sanitizeIrodoriCaption(caption: string, emotion?: string): strin
     const slice = cleaned.slice(0, MAX_CAPTION_LENGTH)
     const lastStop = Math.max(slice.lastIndexOf('。'), slice.lastIndexOf('、'))
     cleaned = (lastStop >= 24 ? slice.slice(0, lastStop + 1) : slice).trim()
+  }
+  // Optional ttsCaption-only filter: CJK text with zero kana is non-Japanese style text -> reject.
+  // Never applied to spoken ttsText (pure-kanji Japanese words like 約束 are spoken text, not captions).
+  if (
+    options?.requireKanaForCjk === true &&
+    /\p{Script=Han}/u.test(cleaned) &&
+    !/[ぁ-んァ-ヶ]/u.test(cleaned)
+  ) {
+    return ''
   }
   return cleaned
 }
@@ -419,7 +432,9 @@ export function normalizeIrodoriSpeechText(
   caption?: string,
   emotion?: string
 ): NormalizedIrodoriSpeech {
-  const sanitizedCaption = sanitizeIrodoriCaption(caption ?? '', emotion)
+  const sanitizedCaption = sanitizeIrodoriCaption(caption ?? '', emotion, {
+    requireKanaForCjk: true
+  })
   const emotionLabel = text(emotion)
   const emotionFiltered =
     emotionLabel === '伤心' || emotionLabel === '生气'
@@ -536,11 +551,14 @@ export function resolveIrodoriVoice(
   }
 
   // 逐句 caption 覆盖（清洗身份冲突词与伤心句中的积极笑颜词根）
-  const lineCaption = sanitizeIrodoriCaption(lineOverride?.ttsCaption ?? '', label)
+  const lineCaption = sanitizeIrodoriCaption(lineOverride?.ttsCaption ?? '', label, {
+    requireKanaForCjk: true
+  })
   if (lineCaption) {
     merged.caption = lineCaption
   } else if (merged.caption !== undefined) {
-    merged.caption = sanitizeIrodoriCaption(merged.caption, label)
+    merged.caption =
+      sanitizeIrodoriCaption(merged.caption, label, { requireKanaForCjk: true }) || undefined
   }
 
   // 逐句语速覆盖 + 音色锁钳制
@@ -579,13 +597,14 @@ export function buildIrodoriSpeechRequest(
   const isSpecialScene = Boolean(lineOverride?.ttsSpecialScene)
   const overrideEmotion = lineOverride?.emotion
   const cleanedLineCaption = lineOverride?.ttsCaption?.trim()
-    ? sanitizeIrodoriCaption(lineOverride.ttsCaption, overrideEmotion)
+    ? sanitizeIrodoriCaption(lineOverride.ttsCaption, overrideEmotion, { requireKanaForCjk: true })
     : ''
   const rawCaption = cleanedLineCaption || voice.caption
   const normalized = normalizeIrodoriSpeechText(input, rawCaption, overrideEmotion)
   const finalInput = normalized.skip ? '' : normalized.text
   const finalCaption =
-    normalized.caption ?? sanitizeIrodoriCaption(rawCaption ?? '', overrideEmotion)
+    normalized.caption ??
+    sanitizeIrodoriCaption(rawCaption ?? '', overrideEmotion, { requireKanaForCjk: true })
 
   const payload: Record<string, unknown> = {
     model: text(defaults.model) || 'irodori-tts',

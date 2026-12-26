@@ -3472,7 +3472,9 @@ ${JSON.stringify(examplePatch, null, 2)}
         speaker: line.speaker,
         content: line.content,
         emotion: line.emotion ?? '',
-        ttsCaption: line.ttsCaption ? sanitizeIrodoriCaption(line.ttsCaption, line.emotion) : '',
+        ttsCaption: line.ttsCaption
+          ? sanitizeIrodoriCaption(line.ttsCaption, line.emotion, { requireKanaForCjk: true })
+          : '',
         ttsText: ''
       }
     }))
@@ -3600,14 +3602,17 @@ ${JSON.stringify(examplePatch, null, 2)}
           ? `把下面 ${items.length} 条台词结合角色与声演指令翻译成日语，只输出长度相同的 JSON 字符串数组：\n${JSON.stringify(
               items.map((item) => {
                 const style = this.speakerStyleHint(item.speaker, personas, effectiveLookup)
+                const cleanedItemCaption = item.ttsCaption
+                  ? sanitizeIrodoriCaption(item.ttsCaption, item.emotion, {
+                      requireKanaForCjk: true
+                    })
+                  : ''
                 return {
                   text: item.text,
                   ...(item.speaker ? { speaker: item.speaker } : {}),
                   ...(style ? { style } : {}),
                   ...(item.emotion ? { emotion: item.emotion } : {}),
-                  ...(item.ttsCaption
-                    ? { ttsCaption: sanitizeIrodoriCaption(item.ttsCaption, item.emotion) }
-                    : {})
+                  ...(cleanedItemCaption ? { ttsCaption: cleanedItemCaption } : {})
                 }
               })
             )}`
