@@ -105,6 +105,8 @@ const VideoSchema = z.object({
   useRustExporter: z.boolean().default(true),
   /** 并行分段导出上限（参考 SekaiStoryExporter --jobs N；1 = 单段） */
   exportJobs: z.number().int().min(1).max(8).default(1),
+  /** 排队中的导出任务上限（不含正在执行的任务；满队返回 HTTP 429 queue_full，0 = 不允许额外排队） */
+  maxQueuedExports: z.number().int().min(0).max(1000).default(32),
   exportFastEncoder: z.enum(['auto', 'webcodecs', 'frames']).default('auto'),
   /** fast 模式的编码帧率上限（≤ video.fps）；动画仍按 video.fps 推进 */
   fastFps: z.number().default(30),
@@ -829,6 +831,11 @@ function applyEnvOverrides(
   if (env.MSS_EXPORT_JOBS) {
     const v = parseInt(env.MSS_EXPORT_JOBS, 10)
     if (Number.isFinite(v) && v >= 1 && v <= 8) config.video.exportJobs = v
+  }
+  if (env.MSS_VIDEO_MAX_QUEUED_EXPORTS || env.MSS_MAX_QUEUED_EXPORTS) {
+    const rawQ = env.MSS_VIDEO_MAX_QUEUED_EXPORTS || env.MSS_MAX_QUEUED_EXPORTS || ''
+    const v = parseInt(rawQ, 10)
+    if (Number.isFinite(v)) config.video.maxQueuedExports = Math.min(1000, Math.max(0, v))
   }
   if (env.MSS_EXPORT_FAST_ENCODER) {
     const v = env.MSS_EXPORT_FAST_ENCODER.toLowerCase()

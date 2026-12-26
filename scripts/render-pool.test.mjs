@@ -26,13 +26,24 @@ async function createPool(t, options = {}) {
     tts: { characters: [] },
     bgm: { enabled: false }
   }
-  const pool = new RenderPool(new Logger({ type: 'hidden' }), config, {
-    send(workerId, message) {
-      sent.push({ workerId, ...message })
-      return options.send?.(message) ?? true
+  const pool = new RenderPool(
+    new Logger({ type: 'hidden' }),
+    config,
+    {
+      send(workerId, message) {
+        sent.push({ workerId, ...message })
+        return options.send?.(message) ?? true
+      },
+      closeAll: () => undefined
     },
-    closeAll: () => undefined
-  })
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    options.maxBufferedTasks !== undefined
+      ? { maxBufferedTasks: options.maxBufferedTasks }
+      : undefined
+  )
   pool.onExportResult = (taskId, result) => {
     results.push({ taskId, ...result })
     options.onResult?.(taskId, result, pool)
@@ -119,6 +130,33 @@ test('cancelled buffered work never consumes a worker', async (t) => {
     ['running', 'next']
   )
   assert.equal(f.aborts().length, 0)
+})
+
+test('RenderPool maxBufferedTasks guard rejects overflow via export-result failure callback', async (t) => {
+  const f = await createPool(t, { maxBufferedTasks: 2 })
+  f.pool.dispatch(f.task('running'))
+  f.pool.dispatch(f.task('buffer-1'))
+  f.pool.dispatch(f.task('buffer-2'))
+  assert.equal(f.pool.stats().bufferedTasks, 2)
+  assert.equal(f.results.length, 0)
+
+  f.pool.dispatch(f.task('overflow'))
+  assert.equal(f.pool.stats().bufferedTasks, 2, 'bufferedTasks never exceeds maxBufferedTasks')
+  assert.equal(f.results.length, 1)
+  assert.equal(f.results[0].taskId, 'overflow')
+  assert.equal(f.results[0].success, false)
+  assert.match(f.results[0].error, /buffered queue full|maxBufferedTasks/i)
+  assert.deepEqual(
+    f.starts().map((m) => m.args[0].taskId),
+    ['running'],
+    'overflow task is never dispatched to a worker'
+  )
+
+  f.complete('running')
+  assert.deepEqual(
+    f.starts().map((m) => m.args[0].taskId),
+    ['running', 'buffer-1']
+  )
 })
 
 test('unresponsive cancellation recycles within one grace period and immediately starts queued work', async (t) => {

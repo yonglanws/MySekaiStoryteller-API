@@ -543,7 +543,20 @@ export function registerAiRoutes(
       })
     } catch (error) {
       if (generated) {
-        if (!res.writableEnded) {
+        if (
+          (error as { code?: unknown } | null)?.code === 'queue_full' &&
+          !res.headersSent &&
+          !res.writableEnded
+        ) {
+          const retryAfterSec = Number((error as { retryAfterSec?: unknown })?.retryAfterSec) || 30
+          res.setHeader('Retry-After', String(retryAfterSec))
+          res.status(429).json({
+            success: false,
+            error: 'queue_full',
+            message: 'Export queue is full',
+            retryAfterSec
+          })
+        } else if (!res.writableEnded) {
           res.status(500).json({
             success: false,
             message: server.redactPaths(error instanceof Error ? error.message : String(error)),

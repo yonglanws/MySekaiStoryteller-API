@@ -86,6 +86,8 @@ export interface ExportTask {
   queuedPeers?: number
 }
 
+const EXPORT_QUEUE_RETRY_AFTER_SEC = 30
+
 /**
  * 导出任务分发器：把队列中的任务交给渲染池（无头浏览器页面）。
  */
@@ -246,6 +248,8 @@ export class VideoApiServer {
   private pendingExports: Map<string, PendingExport> = new Map()
   private exportQueue: ExportTask[] = []
   private activeExports: Set<string> = new Set()
+  /** 已对外取消但 worker 尚未确认释放的任务（仍计入 activeExports 占槽，绝不提前放行新任务） */
+  private cancellingExports: Set<string> = new Set()
   private exportTimers: Map<string, ReturnType<typeof setTimeout>> = new Map()
   private taskRecords: Map<string, TaskStatusRecord> = new Map()
   private readonly port: number
@@ -253,6 +257,7 @@ export class VideoApiServer {
   private readonly outputDir: string
   private readonly video: VideoSettings
   private readonly maxConcurrentExports: number
+  private readonly maxQueuedExports: number
   private readonly fileRetentionMs: number
   private readonly apiKey: string
   private readonly bridgeToken: string
@@ -284,6 +289,8 @@ export class VideoApiServer {
       video: VideoSettings
       /** 同时渲染的导出任务上限，应与 render.workers 对齐 */
       maxConcurrentExports?: number
+      /** 排队任务上限（不含运行中任务）；不传时取 video.maxQueuedExports（默认 32） */
+      maxQueuedExports?: number
       /** 在 API 路由之后挂载额外路由（静态资源、桥接层等），共享同一端口 */
       registerExtraRoutes?: (app: express.Application, server: VideoApiServer) => void
       /** 导出前预处理；抛错时 HTTP 返回 400，不进入渲染队列 */
@@ -311,6 +318,12 @@ export class VideoApiServer {
       1,
       options.maxConcurrentExports ?? DEFAULT_MAX_CONCURRENT_EXPORTS
     )
+    const rawMaxQueued =
+      options.maxQueuedExports ??
+      (typeof options.video?.maxQueuedExports === 'number' ? options.video.maxQueuedExports : 32)
+    this.maxQueuedExports = Number.isFinite(rawMaxQueued)
+      ? Math.max(0, Math.min(1000, Math.floor(rawMaxQueued)))
+      : 32
     const envRetentionHours = Number(process.env.MSS_FILE_RETENTION_HOURS)
     this.fileRetentionMs =
       Number.isFinite(envRetentionHours) && envRetentionHours > 0
@@ -363,9 +376,57 @@ export class VideoApiServer {
     return this.draining
   }
 
-  /** 是否仍有在途导出（关停排空用） */
+  /** 是否仍有未取消的在途导出（关停排空用；已取消但 worker 收尾中的任务只保留槽位计数，不阻塞关停排空） */
   hasActiveExports(): boolean {
-    return this.activeExports.size > 0 || this.exportQueue.length > 0
+    let activeNonCancelling = 0
+    for (const id of this.activeExports) {
+      if (!this.cancellingExports.has(id)) activeNonCancelling++
+    }
+    return activeNonCancelling > 0 || this.exportQueue.length > 0
+  }
+
+  /**
+   * 队列准入上限判定：排队数 + 当前占 worker 槽位数 >= maxConcurrentExports + maxQueuedExports。
+   * cancelling 中的任务仍在 activeExports 里占槽，因此取消期间不会虚增准入额度。
+   */
+  private isExportQueueFull(): boolean {
+    return (
+      this.exportQueue.length + this.activeExports.size >=
+      this.maxConcurrentExports + this.maxQueuedExports
+    )
+  }
+
+  private rejectQueueFull(res: Response): void {
+    res.setHeader('Retry-After', String(EXPORT_QUEUE_RETRY_AFTER_SEC))
+    res.status(429).json({
+      success: false,
+      error: 'queue_full',
+      message: 'Export queue is full',
+      retryAfterSec: EXPORT_QUEUE_RETRY_AFTER_SEC
+    })
+  }
+
+  /**
+   * 幂等终态槽位释放：仅当 taskId 当前确实占用 activeExports 槽位时才删除并触发一次 processQueue。
+   * taskId 每次注册唯一不重用，迟到或重复的完成回调无法误删后续任务。
+   */
+  private releaseExportSlot(taskId: string): void {
+    const removed = this.activeExports.delete(taskId)
+    this.cancellingExports.delete(taskId)
+    if (removed) {
+      this.processQueue()
+    }
+  }
+
+  /**
+   * HTTP 等待方 Promise 的 finally 收尾：取消中的任务保留 worker 槽位，直到 worker 真正释放回调
+   * （resolveExport/rejectExport）到达后才释放；非取消路径（正常完成/未派发错误）可正常释放。
+   */
+  private releaseHttpExportSlot(taskId: string): void {
+    if (this.cancellingExports.has(taskId)) return
+    if (this.activeExports.delete(taskId)) {
+      this.processQueue()
+    }
   }
 
   /** 校验外部 Bearer API Key（配置后生效，使用 SHA-256 + timingSafeEqual）。 */
@@ -756,6 +817,7 @@ export class VideoApiServer {
         version: PACKAGE_VERSION,
         draining: this.draining,
         activeExports: this.activeExports.size,
+        cancellingExports: this.cancellingExports.size,
         queuedExports: this.exportQueue.length,
         pendingExports: this.pendingExports.size,
         cleanup: this.getCleanupStats(),
@@ -787,6 +849,7 @@ export class VideoApiServer {
     this.app.get('/api/v1/status', (_req: Request, res: Response) => {
       res.json({
         activeExports: this.activeExports.size,
+        cancellingExports: this.cancellingExports.size,
         queuedExports: this.exportQueue.length,
         pendingExports: this.pendingExports.size,
         maxConcurrent: this.maxConcurrentExports,
@@ -1204,6 +1267,15 @@ export class VideoApiServer {
     if (!this.dispatcher) {
       throw new Error('No render worker available. Please ensure the render pool is running.')
     }
+    if (this.isExportQueueFull()) {
+      const queueFullError = new Error('Export queue is full') as Error & {
+        code?: string
+        retryAfterSec?: number
+      }
+      queueFullError.code = 'queue_full'
+      queueFullError.retryAfterSec = EXPORT_QUEUE_RETRY_AFTER_SEC
+      throw queueFullError
+    }
     if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > MAX_EXPORT_TIMEOUT_MS) {
       throw new Error(`Invalid timeout: expected an integer between 1 and ${MAX_EXPORT_TIMEOUT_MS}`)
     }
@@ -1247,12 +1319,24 @@ export class VideoApiServer {
       if (timeoutId) clearTimeout(timeoutId)
       signal?.removeEventListener('abort', onAbort)
       this.pendingExports.delete(taskId)
-      this.activeExports.delete(taskId)
-      this.processQueue()
+      this.releaseHttpExportSlot(taskId)
     }
   }
 
   private async handleExportRequest(req: Request, res: Response): Promise<void> {
+    // draining 判断必须在 queue_full 之前：满队且 draining 时返回 503 而非 429。
+    if (this.draining) {
+      res.setHeader('Retry-After', '5')
+      res.status(503).json({
+        success: false,
+        message: 'Server is shutting down and not accepting new requests'
+      })
+      return
+    }
+    if (this.isExportQueueFull()) {
+      this.rejectQueueFull(res)
+      return
+    }
     if (!this.dispatcher) {
       res.status(503).json({
         success: false,
@@ -1381,8 +1465,7 @@ export class VideoApiServer {
             this.exportTimers.delete(taskId)
           }
           this.pendingExports.delete(taskId)
-          this.activeExports.delete(taskId)
-          this.processQueue()
+          this.releaseHttpExportSlot(taskId)
         })
 
       res.status(202).json({
@@ -1444,8 +1527,7 @@ export class VideoApiServer {
     } finally {
       if (timeoutId !== null) clearTimeout(timeoutId)
       this.pendingExports.delete(taskId)
-      this.activeExports.delete(taskId)
-      this.processQueue()
+      this.releaseHttpExportSlot(taskId)
     }
   }
 
@@ -1521,9 +1603,15 @@ export class VideoApiServer {
     }
 
     if (this.activeExports.has(taskId)) {
-      this.activeExports.delete(taskId)
+      if (this.cancellingExports.has(taskId)) {
+        // 幂等重复取消：不重复触发 dispatcher.cancel / pending.reject，也不重复释放槽位
+        return { cancelled: true, cleanup: Promise.resolve() }
+      }
+      this.cancellingExports.add(taskId)
+      // 不立即 activeExports.delete、不立即 processQueue：worker 仍占 Chromium 页直到完成/回收回调到达。
+      // 对外状态立即落 taskRecords 为 cancelled（pending.reject 让 HTTP 调用方立刻拿到取消结果）。
       const result = recordCancelledPending(this.pendingExports.get(taskId), runDispatcherCancel())
-      this.logger.info(`[API] Cancelled active export: ${taskId}`)
+      this.logger.info(`[API] Cancelling active export (slot held until worker settles): ${taskId}`)
       return result
     }
 
@@ -1564,6 +1652,7 @@ export class VideoApiServer {
     }
   ): void {
     const pending = this.pendingExports.get(taskId)
+    const wasCancelling = this.cancellingExports.has(taskId)
     if (pending) {
       this.logger.info(
         `[API] Resolving export task: ${taskId}, success=${result.success}, videoPath=${result.videoPath}`
@@ -1580,29 +1669,39 @@ export class VideoApiServer {
         timings: result.timings,
         diagnostics: result.diagnostics
       })
-      this.activeExports.delete(taskId)
-      this.processQueue()
+      this.releaseExportSlot(taskId)
     } else {
-      this.logger.error(`[API] CRITICAL: No pending export found for task: ${taskId}`)
-      this.logger.error(
-        `[API] pendingExports keys: ${Array.from(this.pendingExports.keys()).join(', ')}`
-      )
-      this.logger.error(`[API] activeExports: ${Array.from(this.activeExports).join(', ')}`)
-      this.logger.error(`[API] queue length: ${this.exportQueue.length}`)
+      // 取消后 worker 迟到完成：pendingExports 已在取消时清理，此处负责真正释放保留的 worker 槽位。
+      this.releaseExportSlot(taskId)
+      if (wasCancelling) {
+        this.logger.info(`[API] Cancelled task settled after worker release: ${taskId}`)
+      } else {
+        this.logger.error(`[API] CRITICAL: No pending export found for task: ${taskId}`)
+        this.logger.error(
+          `[API] pendingExports keys: ${Array.from(this.pendingExports.keys()).join(', ')}`
+        )
+        this.logger.error(`[API] activeExports: ${Array.from(this.activeExports).join(', ')}`)
+        this.logger.error(`[API] queue length: ${this.exportQueue.length}`)
+      }
     }
   }
 
   rejectExport(taskId: string, error: Error): void {
     const pending = this.pendingExports.get(taskId)
+    const wasCancelling = this.cancellingExports.has(taskId)
     if (pending) {
       this.logger.error(`[API] Rejecting export task: ${taskId}`, error)
       this.recordRecentExport(taskId, false)
       pending.finalizing = true
       pending.reject(error)
-      this.activeExports.delete(taskId)
-      this.processQueue()
+      this.releaseExportSlot(taskId)
     } else {
-      this.logger.warn(`[API] No pending export found for task: ${taskId}`)
+      this.releaseExportSlot(taskId)
+      if (wasCancelling) {
+        this.logger.info(`[API] Cancelled task rejected after worker release: ${taskId}`)
+      } else {
+        this.logger.warn(`[API] No pending export found for task: ${taskId}`)
+      }
     }
   }
 
@@ -1651,6 +1750,7 @@ export class VideoApiServer {
     this.pendingExports.clear()
     this.exportQueue = []
     this.activeExports.clear()
+    this.cancellingExports.clear()
     this.taskRecords.clear()
 
     if (this.server) {

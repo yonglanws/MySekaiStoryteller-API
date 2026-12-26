@@ -158,6 +158,7 @@ export class RenderPool implements ExportDispatcher {
   private readonly workers = new Map<string, WorkerState>()
   private readonly readyWaiters = new Map<string, ReadyWaiter[]>()
   private readonly bufferedTasks: ExportTask[] = []
+  private readonly maxBufferedTasks: number
   private readonly subTaskWaiters = new Map<string, (result: ExportResultPayload) => void>()
   private readonly segmentCoordinator: SegmentCoordinator
   private sharedBrowser: Browser | null = null
@@ -182,11 +183,20 @@ export class RenderPool implements ExportDispatcher {
     },
     private readonly bridgeToken?: string,
     private readonly onWorkerCleanup?: (workerId: string) => void,
-    private readonly taskHooks?: RenderPoolTaskHooks
+    private readonly taskHooks?: RenderPoolTaskHooks,
+    options?: { maxBufferedTasks?: number }
   ) {
     this.logger = logger
     this.config = config
     this.hub = hub
+    const configuredMaxBuffered = options?.maxBufferedTasks ?? this.config.video?.maxQueuedExports
+    const fallbackMaxBuffered = Math.max(64, (this.config.render?.workers ?? 1) * 8)
+    this.maxBufferedTasks =
+      typeof configuredMaxBuffered === 'number' &&
+      Number.isFinite(configuredMaxBuffered) &&
+      configuredMaxBuffered >= 0
+        ? Math.floor(configuredMaxBuffered)
+        : fallbackMaxBuffered
     this.segmentCoordinator = new SegmentCoordinator(logger, {
       dispatchSubTask: (subTask) => this.dispatchSubTask(subTask),
       cancelSubTask: (subTaskId) => this.cancel(subTaskId),
@@ -1043,6 +1053,13 @@ export class RenderPool implements ExportDispatcher {
 
     const worker = this.pickIdleWorker()
     if (!worker || !this.hasEnoughFreeMemory()) {
+      // 第二道防线：防止内部调用方绕过 VideoApiServer HTTP 队列无界塞入 bufferedTasks。
+      if (this.bufferedTasks.length >= this.maxBufferedTasks) {
+        const error = `Render pool buffered queue full (maxBufferedTasks=${this.maxBufferedTasks})`
+        this.logger.error(`[Pool] Rejecting task ${task.taskId}: ${error}`)
+        this.emitExportResult(task.taskId, { taskId: task.taskId, success: false, error })
+        return
+      }
       // 正常情况下 VideoApiServer 的并发上限保证有空闲 worker；此处仅兜底
       // （含内存护栏暂缓派发——由看门狗巡检周期内的 flushBufferedTasks 重试）
       this.bufferedTasks.push(task)

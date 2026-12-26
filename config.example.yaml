@@ -73,6 +73,7 @@ video:
   maxOutputMbps: 6.5       # 成品码率软上限 Mbps（env: MSS_MAX_OUTPUT_MBPS；超限时自动启用 Rust QSV CRF 重编码）
   useRustExporter: true    # 启用原生 Rust NAPI 导出器与音频/口型加速（env: MSS_USE_RUST_EXPORTER）
   exportJobs: 1            # 并行分段渲染数（env: MSS_EXPORT_JOBS；Intel Iris Xe 单媒体引擎下 1 最快，独显多流可调 2–3）
+  maxQueuedExports: 32     # 排队导出任务上限，不含正在执行的任务；满队返回 429 queue_full（env: MSS_VIDEO_MAX_QUEUED_EXPORTS）
   ttsMode: concurrent      # TTS 与渲染调度：concurrent | serial（env: MSS_TTS_MODE）
                            # concurrent（默认）= 边渲染边并发合成语音，端到端耗时最短
                            # serial = 先合成完全部语音再开始渲染，避免与 WebGL/编码争资源
