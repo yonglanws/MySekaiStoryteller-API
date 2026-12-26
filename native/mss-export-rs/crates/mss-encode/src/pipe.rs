@@ -19,6 +19,8 @@ use crate::color;
 use crate::hardware::{Codec, EncoderSpec, resolve_encoder};
 
 const QUEUED_FRAMES: usize = 8;
+/// Bounded stderr tail retained for error diagnostics (64 KiB).
+const STDERR_TAIL_MAX_BYTES: usize = 64 * 1024;
 
 enum PipeBuf {
     Owned(Vec<u8>),
@@ -189,6 +191,22 @@ fn write_frames_loop(
     Ok(written_chunks)
 }
 
+fn kill_child_tree(child: &mut Child) {
+    #[cfg(windows)]
+    {
+        // On Windows Child::kill only terminates the direct process (e.g. a wrapper cmd.exe),
+        // leaving its children alive holding inherited stdin/stderr pipe handles open so reader
+        // threads never see EOF. taskkill /T /F terminates the whole process tree.
+        let _ = Command::new("taskkill")
+            .args(["/PID", &child.id().to_string(), "/T", "/F"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    let _ = child.kill();
+}
+
 #[derive(Clone)]
 pub struct PipeAbortHandle {
     child: Arc<Mutex<Option<Child>>>,
@@ -208,7 +226,7 @@ impl PipeAbortHandle {
         if let Ok(mut guard) = self.child.lock()
             && let Some(ref mut child) = *guard
         {
-            let _ = child.kill();
+            kill_child_tree(child);
         }
     }
 
@@ -231,6 +249,8 @@ pub struct PipeSession {
     started: Instant,
     child: Arc<Mutex<Option<Child>>>,
     aborted: Arc<AtomicBool>,
+    stderr_tail: Arc<Mutex<Vec<u8>>>,
+    stderr_handle: Option<JoinHandle<()>>,
     tx: Option<mpsc::SyncSender<PipeBuf>>,
     recycle_rx: mpsc::Receiver<Vec<u8>>,
     spare: Vec<Vec<u8>>,
@@ -349,6 +369,39 @@ impl PipeSession {
             .take()
             .ok_or_else(|| "ffmpeg child stdin unavailable".to_owned())?;
 
+        // Drain ffmpeg stderr concurrently from spawn time so OS pipe buffers never fill
+        // (a full stderr pipe would block ffmpeg on write -> block on stdin -> deadlock writer).
+        // Keep only a bounded 64 KiB tail for error diagnostics.
+        let stderr_tail = Arc::new(Mutex::new(Vec::new()));
+        let stderr_handle = match child.stderr.take() {
+            Some(mut stderr_pipe) => {
+                let tail_buf = Arc::clone(&stderr_tail);
+                match std::thread::Builder::new()
+                    .name("mss-export-stderr".into())
+                    .spawn(move || {
+                        let mut chunk = [0u8; 8192];
+                        loop {
+                            match stderr_pipe.read(&mut chunk) {
+                                Ok(0) | Err(_) => break,
+                                Ok(n) => {
+                                    if let Ok(mut guard) = tail_buf.lock() {
+                                        guard.extend_from_slice(&chunk[..n]);
+                                        if guard.len() > STDERR_TAIL_MAX_BYTES {
+                                            let excess = guard.len() - STDERR_TAIL_MAX_BYTES;
+                                            guard.drain(..excess);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }) {
+                    Ok(handle) => Some(handle),
+                    Err(_) => None,
+                }
+            }
+            None => None,
+        };
+
         let (tx, rx) = mpsc::sync_channel::<PipeBuf>(QUEUED_FRAMES);
         let (recycle_tx, recycle_rx) = mpsc::sync_channel::<Vec<u8>>(QUEUED_FRAMES + 2);
         let writer = std::thread::Builder::new()
@@ -368,6 +421,8 @@ impl PipeSession {
             started,
             child: Arc::new(Mutex::new(Some(child))),
             aborted: Arc::new(AtomicBool::new(false)),
+            stderr_tail,
+            stderr_handle,
             tx: Some(tx),
             recycle_rx,
             spare: Vec::with_capacity(QUEUED_FRAMES + 1),
@@ -667,11 +722,17 @@ impl PipeSession {
             .and_then(|mut g| g.take())
             .ok_or_else(|| "ffmpeg child missing".to_owned())?;
         if self.aborted.load(Ordering::Acquire) || writer_res.is_err() {
-            let _ = child.kill();
+            kill_child_tree(&mut child);
         }
-        let output = child
-            .wait_with_output()
+        // stderr is continuously drained by stderr_handle; just wait for exit then join drain thread
+        // (child exit closes stderr write end -> thread reaches EOF -> join never blocks).
+        let status = child
+            .wait()
             .map_err(|e| format!("failed to wait on ffmpeg: {e}"))?;
+        if let Some(handle) = self.stderr_handle.take() {
+            let _ = handle.join();
+        }
+        let stderr = self.stderr_tail_text();
 
         if self.aborted.load(Ordering::Acquire) {
             let _ = std::fs::remove_file(&self.partial);
@@ -680,14 +741,13 @@ impl PipeSession {
 
         if let Err(e) = writer_res {
             let _ = std::fs::remove_file(&self.partial);
-            return Err(format!("ffmpeg stdin write error: {e}"));
+            return Err(format!("ffmpeg stdin write error: {e}\n{}", stderr.trim()));
         }
-        if !output.status.success() {
+        if !status.success() {
             let _ = std::fs::remove_file(&self.partial);
-            let stderr = String::from_utf8_lossy(&output.stderr);
             return Err(format!(
                 "ffmpeg pipe-encode exited with {}: {}",
-                output.status,
+                status,
                 stderr.trim()
             ));
         }
@@ -696,6 +756,10 @@ impl PipeSession {
                 "encoder reported success but wrote no output: {}",
                 self.partial.display()
             ));
+        }
+        if self.aborted.load(Ordering::Acquire) {
+            let _ = std::fs::remove_file(&self.partial);
+            return Err("pipe session aborted".to_owned());
         }
         if self.output.exists() {
             let _ = std::fs::remove_file(&self.output);
@@ -717,15 +781,25 @@ impl PipeSession {
         })
     }
 
+    fn stderr_tail_text(&self) -> String {
+        self.stderr_tail
+            .lock()
+            .map(|g| String::from_utf8_lossy(&g[..]).into_owned())
+            .unwrap_or_default()
+    }
+
     pub fn abort(mut self) {
         self.aborted.store(true, Ordering::Release);
         self.tx.take();
         if let Some(mut child) = self.child.lock().ok().and_then(|mut g| g.take()) {
-            let _ = child.kill();
+            kill_child_tree(&mut child);
             let _ = child.wait();
         }
         if let Some(w) = self.writer.take() {
             let _ = w.join();
+        }
+        if let Some(h) = self.stderr_handle.take() {
+            let _ = h.join();
         }
         let _ = std::fs::remove_file(&self.partial);
         let _ = std::fs::remove_file(&self.output);
@@ -736,16 +810,24 @@ impl Drop for PipeSession {
     fn drop(&mut self) {
         self.tx.take();
         if let Some(mut child) = self.child.lock().ok().and_then(|mut g| g.take()) {
-            let _ = child.kill();
+            kill_child_tree(&mut child);
             let _ = child.wait();
         }
         if let Some(w) = self.writer.take() {
             let _ = w.join();
         }
+        if let Some(h) = self.stderr_handle.take() {
+            let _ = h.join();
+        }
+        if let Some(w) = self.writer.take() {
+            let _ = w.join();
+        }
         if self.aborted.load(Ordering::Acquire) {
-            let _ = std::fs::remove_file(&self.partial);
             let _ = std::fs::remove_file(&self.output);
         }
+        // `finish` success already renamed `.partial` -> `output` (so this is a no-op);
+        // any `.partial` still on disk is an interrupted/failed/aborted leftover and must be removed.
+        let _ = std::fs::remove_file(&self.partial);
     }
 }
 
@@ -1187,6 +1269,8 @@ mod tests {
             started: Instant::now(),
             child: Arc::new(Mutex::new(None)),
             aborted: Arc::new(AtomicBool::new(false)),
+            stderr_tail: Arc::new(Mutex::new(Vec::new())),
+            stderr_handle: None,
             tx: Some(tx),
             recycle_rx,
             spare: Vec::new(),
@@ -1269,6 +1353,8 @@ mod tests {
             started: Instant::now(),
             child: Arc::new(Mutex::new(None)),
             aborted: Arc::new(AtomicBool::new(false)),
+            stderr_tail: Arc::new(Mutex::new(Vec::new())),
+            stderr_handle: None,
             tx: Some(tx),
             recycle_rx,
             spare: Vec::new(),
@@ -1300,5 +1386,222 @@ mod tests {
                 PipeBuf::Owned(_) => panic!("expected zero-copy PipeBuf::Shared"),
             }
         }
+    }
+
+    struct TempTestDir(PathBuf);
+
+    impl TempTestDir {
+        fn new(tag: &str) -> Self {
+            static SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
+            let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let dir = std::env::temp_dir().join(format!(
+                "mss-pipe-rs-test-{}-{}-{}",
+                std::process::id(),
+                tag,
+                seq
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).expect("create temp test dir");
+            Self(dir)
+        }
+    }
+
+    impl Drop for TempTestDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn write_fake_ffmpeg(dir: &Path, name: &str, js_source: &str) -> PathBuf {
+        let js_path = dir.join(format!("{name}.js"));
+        std::fs::write(&js_path, js_source).expect("write fake ffmpeg js");
+        #[cfg(windows)]
+        {
+            let cmd_path = dir.join(format!("{name}.cmd"));
+            let cmd_body = format!("@echo off\r\nnode \"{}\" %*\r\n", js_path.display());
+            std::fs::write(&cmd_path, cmd_body).expect("write cmd wrapper");
+            cmd_path
+        }
+        #[cfg(not(windows))]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let sh_path = dir.join(format!("{name}.sh"));
+            let sh_body = format!("#!/bin/sh\nexec node \"{}\" \"$@\"\n", js_path.display());
+            std::fs::write(&sh_path, sh_body).expect("write sh wrapper");
+            let mut perms = std::fs::metadata(&sh_path).unwrap().permissions();
+            perms.set_mode(0o755);
+            std::fs::set_permissions(&sh_path, perms).unwrap();
+            sh_path
+        }
+    }
+
+    fn fake_pipe_opts(ffmpeg: PathBuf, output: PathBuf) -> PipeEncodeOptions {
+        PipeEncodeOptions {
+            ffmpeg,
+            output,
+            width: 64,
+            height: 64,
+            fps: 30,
+            format: PipeFormat::Yuv420p,
+            codec: Codec::H264,
+            encoder_choice: "libx264".to_owned(),
+            crf: 23,
+            preset: None,
+            gop: Some(120),
+            faststart: false,
+            rust_yuv_convert: false,
+            low_power: false,
+            dedup: false,
+        }
+    }
+
+    fn assert_no_partial_files(dir: &Path) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            assert!(!name.contains(".partial"), "unexpected partial file left: {path:?}");
+        }
+    }
+
+    #[test]
+    fn fake_ffmpeg_5mb_stderr_flood_does_not_deadlock_and_keeps_stderr_tail() {
+        let dir_guard = TempTestDir::new("flood-fail");
+        let dir = dir_guard.0.clone();
+        let js = r#"
+const fs = require('node:fs');
+const out = process.argv[process.argv.length - 1];
+const chunk = Buffer.alloc(65536, 'x');
+chunk.write('ffmpeg warning spam line\n');
+for (let i = 0; i < 80; i += 1) {
+  fs.writeSync(2, chunk);
+}
+fs.writeSync(2, '\nFLOOD_TAIL_SENTINEL_7f3a\n');
+process.stdin.on('data', () => {});
+process.stdin.on('end', () => {
+  try { fs.writeFileSync(out, 'partial-garbage'); } catch (e) {}
+  process.exit(1);
+});
+process.stdin.resume();
+"#;
+        let ffmpeg = write_fake_ffmpeg(&dir, "flood_fail", js);
+        let output = dir.join("out.mp4");
+        let partial = partial_output_path(&output);
+        let opts = fake_pipe_opts(ffmpeg, output.clone());
+
+        let mut session = PipeSession::open(&opts).expect("open fake ffmpeg pipe");
+        let frame = vec![0x42u8; (64 * 64 * 3) / 2];
+        for _ in 0..16 {
+            session
+                .write_chunk(&frame, Some(1), 1, Some(false))
+                .expect("push frame while stderr floods");
+        }
+        let err = session
+            .finish()
+            .expect_err("fake ffmpeg exits 1 after draining stdin");
+        assert!(err.contains("exited with"), "unexpected error message: {err}");
+        assert!(
+            err.contains("FLOOD_TAIL_SENTINEL_7f3a"),
+            "stderr tail must be retained after 5MB of stderr spam; err prefix = {}",
+            &err[..err.len().min(120)]
+        );
+        assert!(
+            err.len() <= STDERR_TAIL_MAX_BYTES + 256,
+            "stderr tail buffer must stay bounded (~64 KiB), got err len {}",
+            err.len()
+        );
+        assert!(!partial.exists(), "failed finish must not leave .partial");
+        assert!(!output.exists(), "failed finish must not leave output");
+        assert_no_partial_files(&dir);
+    }
+
+    #[test]
+    fn fake_ffmpeg_5mb_stderr_flood_success_keeps_output_and_removes_partial() {
+        let dir_guard = TempTestDir::new("flood-ok");
+        let dir = dir_guard.0.clone();
+        let js = r#"
+const fs = require('node:fs');
+const out = process.argv[process.argv.length - 1];
+const chunk = Buffer.alloc(65536, 'x');
+for (let i = 0; i < 80; i += 1) {
+  fs.writeSync(2, chunk);
+}
+process.stdin.on('data', () => {});
+process.stdin.on('end', () => {
+  try { fs.writeFileSync(out, 'valid-mp4'); } catch (e) { process.exit(2); }
+  process.exit(0);
+});
+process.stdin.resume();
+"#;
+        let ffmpeg = write_fake_ffmpeg(&dir, "flood_ok", js);
+        let output = dir.join("ok.mp4");
+        let partial = partial_output_path(&output);
+        let opts = fake_pipe_opts(ffmpeg, output.clone());
+
+        let mut session = PipeSession::open(&opts).expect("open fake ffmpeg pipe");
+        let frame = vec![0x11u8; (64 * 64 * 3) / 2];
+        for _ in 0..16 {
+            session.write_chunk(&frame, Some(1), 1, Some(false)).unwrap();
+        }
+        let res = session.finish().expect("finish succeeds after 5MB stderr flood");
+        assert!(res.ok);
+        assert_eq!(res.file_size, 9);
+        assert_eq!(std::fs::read(&output).unwrap(), b"valid-mp4");
+        assert!(!partial.exists(), "rename moved .partial out of existence");
+        assert!(output.exists(), "Drop after successful finish must keep output");
+        assert_no_partial_files(&dir);
+    }
+
+    #[test]
+    fn drop_before_finish_removes_partial_unconditionally_and_abort_cleans_up() {
+        let dir_guard = TempTestDir::new("drop-partial");
+        let dir = dir_guard.0.clone();
+        let js = r#"
+const fs = require('node:fs');
+const out = process.argv[process.argv.length - 1];
+fs.writeFileSync(out, 'in-progress-partial');
+process.stdin.on('data', () => {});
+process.stdin.resume();
+setInterval(() => {}, 1000);
+"#;
+        let ffmpeg = write_fake_ffmpeg(&dir, "partial_hold", js);
+        let output = dir.join("dropped.mp4");
+        let partial = partial_output_path(&output);
+        let opts = fake_pipe_opts(ffmpeg.clone(), output.clone());
+
+        let session = PipeSession::open(&opts).expect("open fake ffmpeg pipe");
+        let mut appeared = false;
+        for _ in 0..500 {
+            if partial.exists() {
+                appeared = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(appeared, "fake ffmpeg should create .partial before Drop");
+        assert!(!session.aborted.load(Ordering::Acquire));
+        // Plain Drop WITHOUT abort() and WITHOUT finish(): .partial must still be removed.
+        drop(session);
+        assert!(!partial.exists(), "Drop before finish must remove .partial");
+        assert!(!output.exists(), "Drop before finish must not create output");
+        assert_no_partial_files(&dir);
+
+        // abort() path also removes both partial and output.
+        let output2 = dir.join("aborted.mp4");
+        let partial2 = partial_output_path(&output2);
+        let opts2 = fake_pipe_opts(ffmpeg, output2.clone());
+        let session2 = PipeSession::open(&opts2).expect("open second fake ffmpeg pipe");
+        let mut appeared2 = false;
+        for _ in 0..500 {
+            if partial2.exists() {
+                appeared2 = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(appeared2);
+        session2.abort();
+        assert!(!partial2.exists());
+        assert!(!output2.exists());
+        assert_no_partial_files(&dir);
     }
 }
