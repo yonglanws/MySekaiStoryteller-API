@@ -172,6 +172,29 @@ test('Wait/delay unit protection clamps millisecond mis-fills and zeroes Wait de
   assert.equal(normalizeSnippetDelaySeconds(700), 0.7)
   assert.equal(normalizeSnippetDelaySeconds(99999), SNIPPET_DELAY_MAX_SECONDS)
 
+  // P0-13: 阈值两侧连续无断崖，且在 [15, 30] 与全局都满足小步长差值上界与各自上限
+  for (let x = 15; x < 30; x += 0.5) {
+    assert.ok(
+      Math.abs(waitDelayToMs(x + 0.5) - waitDelayToMs(x)) < 2000,
+      `waitDelayToMs cliff at ${x}: ${waitDelayToMs(x)} -> ${waitDelayToMs(x + 0.5)}`
+    )
+  }
+  for (let x = 0; x < 20000; x += 0.5) {
+    const a = waitDelayToMs(x)
+    const b = waitDelayToMs(x + 0.5)
+    assert.ok(a >= 0 && a <= SNIPPET_DELAY_MAX_SECONDS * 1000)
+    assert.ok(Math.abs(b - a) < 2000, `waitDelayToMs global cliff at ${x}: ${a} -> ${b}`)
+
+    const wa = normalizeWaitDurationMs(x)
+    const wb = normalizeWaitDurationMs(x + 0.5)
+    assert.ok(wa >= 0 && wa <= WAIT_MAX_DURATION_MS)
+    assert.ok(Math.abs(wb - wa) < 2000, `normalizeWaitDurationMs cliff at ${x}: ${wa} -> ${wb}`)
+  }
+  assert.ok(waitDelayToMs(19.99) < 20000 && waitDelayToMs(19.99) >= 14800)
+  assert.ok(Math.abs(waitDelayToMs(20) - waitDelayToMs(19.99)) <= 1)
+  assert.equal(normalizeWaitDurationMs(600), 600)
+  assert.equal(normalizeWaitDurationMs(1200), 1200)
+
   const patched = applyDirectorReviewPatches(
     {
       snippets: [

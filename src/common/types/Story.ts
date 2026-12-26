@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { MAX_STORY_IMAGES, MAX_STORY_MODELS, MAX_STORY_SNIPPETS } from '../export/timingLimits'
 
 export enum LayoutModes {
   Normal = 'Normal',
@@ -60,7 +61,8 @@ const LayoutPositionSchema = z.object({
 const baseSnippetFields = {
   wait: z.boolean().optional(),
   progressBehavior: ProgressBehaviorEnum.optional(),
-  delay: z.number().default(0)
+  /** 片段前置延迟（秒）。schema 拒绝负数与非有限值，原始 /export 再由 normalizeRawExportTiming 收紧上限。 */
+  delay: z.number().finite().min(0).max(86400).default(0)
 }
 
 /** Timed character cues. `at` is a fraction of the containing snippet's duration. */
@@ -302,7 +304,10 @@ export const SnippetSchema = z.discriminatedUnion('type', [
     type: z.literal('Wait'),
     ...baseSnippetFields,
     data: z.object({
-      /** 纯等待时长（毫秒）。官方 Action 0 的 delay 在时间线里是独立 wait 节点。 */
+      /**
+       * 纯等待时长（毫秒）。官方 Action 0 的 delay 在时间线里是独立 wait 节点。
+       * 单次硬顶分层收口：AI validate 封顶 8000ms，原始 /export 由 normalizeRawExportTiming 封顶 30000ms。
+       */
       duration: z.number().finite().min(0).max(600000)
     })
   }),
@@ -561,9 +566,9 @@ export const SnippetSchema = z.discriminatedUnion('type', [
 ])
 
 export const StorySchema = z.object({
-  models: z.array(ModelSchema),
-  images: z.array(ImageSchema),
-  snippets: z.array(SnippetSchema)
+  models: z.array(ModelSchema).max(MAX_STORY_MODELS),
+  images: z.array(ImageSchema).max(MAX_STORY_IMAGES),
+  snippets: z.array(SnippetSchema).max(MAX_STORY_SNIPPETS)
 })
 
 export type ModelData = z.infer<typeof ModelSchema>

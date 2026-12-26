@@ -128,9 +128,10 @@ test('NAPI addon loads in-process and CLI fallback works when MSS_USE_RUST_NAPI=
 
 test('bakeStoryPlanRust matches TS bakeStoryPlan 1:1 and identifies blackout/wait/idle static spans', async () => {
   const snippets = [
-    { type: 'BlackOut', wait: true, delay: 0, data: { duration: 0.5 } },
-    { type: 'Wait', wait: true, delay: 0, data: { duration: 1.0 } },
-    { type: 'BlackIn', wait: true, delay: 0, data: { duration: 0.5 } },
+    { type: 'BlackOut', wait: true, delay: 0, data: { duration: 500 } },
+    { type: 'Wait', wait: true, delay: 0, data: { duration: 1000 } },
+    { type: 'BlackIn', wait: true, delay: 0, data: { duration: 500 } },
+    { type: 'CameraMove', wait: true, delay: 0, data: { x: 20, y: 0, duration: 5 } },
     {
       type: 'LayoutAppear',
       wait: true,

@@ -1,6 +1,7 @@
 import { ILogObj, Logger } from 'tslog'
 import { DEFAULT_BGM_FADE_MS, MAX_BGM_FADE_MS } from '../../common/audio/bgm'
 import { StorySchema, type StoryData } from '../../common/types/Story'
+import { SNIPPET_DELAY_MAX_SECONDS } from '../../common/export/timingLimits'
 import {
   enforceOfficialStoryInvariants,
   isExplicitThinkingTalkSnippet,
@@ -102,31 +103,53 @@ const toBool = (value: unknown, fallback = false): boolean => {
 
 /** AI 剧情里 Wait 的最长停顿（毫秒）：防止模型把毫秒误写进按秒计的 snippet.delay 导致超长定格。 */
 export const WAIT_MAX_DURATION_MS = 8000
-/** 非 Wait 片段 snippet.delay 的安全上限（秒）。 */
-export const SNIPPET_DELAY_MAX_SECONDS = 15
+/** 非 Wait 片段 snippet.delay 的安全上限（秒），与原始 /export 共用 common 常量。 */
+export { SNIPPET_DELAY_MAX_SECONDS }
 
 /**
- * 把 Wait.data.duration 规范成毫秒：兼容模型偶尔误写秒（0 < duration <= 10 视为秒），
- * 并夹断到 WAIT_MAX_DURATION_MS。
+ * AI 边界专用：把 Wait.data.duration 规范成毫秒（上限 WAIT_MAX_DURATION_MS = 8000ms）。
+ * 全局连续的分段线性函数（无 <=10 / >=20 之类的千倍断崖），所有分段端点严格衔接：
+ * - `0 <= x <= 10`：`min(8000, x * 1000)`（秒解释：1.2 -> 1200，6 -> 6000，8~10 -> 8000 平台）；
+ * - `10 < x < 600`：从 `(10, 8000)` 线性下降到 `(600, 600)`（斜率 -7400/590 ≈ -12.54 ms/unit）；
+ * - `x >= 600`：按毫秒原值（`600 -> 600`、`900 -> 900`、`1200 -> 1200`），再统一夹断到 `[0, 8000]`。
  */
 export function normalizeWaitDurationMs(rawDuration: number): number {
   if (!Number.isFinite(rawDuration) || rawDuration <= 0) return 0
-  const ms = rawDuration <= 10 ? rawDuration * 1000 : rawDuration
-  return Math.round(Math.min(WAIT_MAX_DURATION_MS, Math.max(0, ms)))
+  const maxMs = WAIT_MAX_DURATION_MS
+  let ms: number
+  if (rawDuration <= 10) {
+    ms = Math.min(maxMs, rawDuration * 1000)
+  } else if (rawDuration < 600) {
+    ms = maxMs - ((rawDuration - 10) * (maxMs - 600)) / (600 - 10)
+  } else {
+    ms = rawDuration
+  }
+  return Math.round(Math.min(maxMs, Math.max(0, ms)))
 }
 
 /**
- * Wait 上误填的 snippet.delay（单位是秒）换算为毫秒：
- * - >= 20 视为把毫秒当秒填了（如 600/700）；
- * - 0 < delay <= 20 视为秒（如 0.6 / 1.5，或误写的 15 秒也会被封顶）。
+ * AI 边界专用：把 Wait 上误填的 `snippet.delay`（声明单位秒）估算为毫秒，
+ * 供 mergeWaitDelayIntoData 合并进 data.duration（合并后再由 maxMs 封顶）。
+ * 全局连续的分段线性函数（上限 SNIPPET_DELAY_MAX_SECONDS * 1000 = 15000ms），消除 19.99/20 千倍断崖：
+ * - `0 <= x <= 15`：`x * 1000`（0.7 -> 700，15 -> 15000）；
+ * - `15 < x < 600`：从 `(15, 15000)` 线性下降到 `(600, 600)`（在 [15, 30] 内步长 0.5 的变化仅 ~12.3ms）；
+ * - `x >= 600`：按毫秒原值（600 -> 600，700 -> 700），统一封顶 15000ms。
  */
 export function waitDelayToMs(rawDelay: number): number {
   if (!Number.isFinite(rawDelay) || rawDelay <= 0) return 0
-  const ms = rawDelay >= 20 ? rawDelay : rawDelay * 1000
-  return Math.round(Math.max(0, ms))
+  const capMs = SNIPPET_DELAY_MAX_SECONDS * 1000
+  let ms: number
+  if (rawDelay <= 15) {
+    ms = rawDelay * 1000
+  } else if (rawDelay < 600) {
+    ms = capMs - ((rawDelay - 15) * (capMs - 600)) / (600 - 15)
+  } else {
+    ms = rawDelay
+  }
+  return Math.round(Math.min(capMs, Math.max(0, ms)))
 }
 
-/** 把 Wait 片段上误填的 delay 合并进 data.duration（封顶 WAIT_MAX_DURATION_MS）。 */
+/** 把 Wait 片段上误填的 delay 合并进 data.duration（合并后总额外封顶 WAIT_MAX_DURATION_MS）。 */
 export function mergeWaitDelayIntoData(
   data: Record<string, unknown>,
   rawDelay: number,
@@ -140,18 +163,28 @@ export function mergeWaitDelayIntoData(
 }
 
 /**
- * 规范化非 Wait 片段的 snippet.delay / op.delay（秒）：
- * - >= 20 明显是把毫秒当秒填了，按毫秒换算（700 -> 0.7s）；
- * - 超过 maxSeconds 的夹断到 maxSeconds。
+ * AI 边界专用：规范化非 Wait 片段的 snippet.delay / op.delay（秒），封顶 maxSeconds。
+ * 全局连续的分段线性函数（消除 `>=20` 直接除以 1000 造成的 19.99s -> 0.02s 断崖）：
+ * - `0 <= x <= 15`：按秒原值（`x` 秒）；
+ * - `15 < x < 700`：从 `(15, 15)` 线性下降到 `(700, 0.7)`；
+ * - `x >= 700`：按毫秒误填折算秒（`x / 1000`，700 -> 0.7 连续衔接）；
+ * 最后统一夹断到 `[0, maxSeconds]` 并保留 3 位小数。
  */
 export function normalizeSnippetDelaySeconds(
   rawDelay: number,
   maxSeconds = SNIPPET_DELAY_MAX_SECONDS
 ): number {
   if (!Number.isFinite(rawDelay) || rawDelay <= 0) return 0
-  let seconds = rawDelay >= 20 ? rawDelay / 1000 : rawDelay
-  if (seconds > maxSeconds) seconds = maxSeconds
-  return Number(seconds.toFixed(3))
+  const kneeSec = SNIPPET_DELAY_MAX_SECONDS
+  let seconds: number
+  if (rawDelay <= kneeSec) {
+    seconds = rawDelay
+  } else if (rawDelay < 700) {
+    seconds = kneeSec - ((rawDelay - kneeSec) * (kneeSec - 0.7)) / (700 - kneeSec)
+  } else {
+    seconds = rawDelay / 1000
+  }
+  return Number(Math.min(maxSeconds, Math.max(0, seconds)).toFixed(3))
 }
 
 const toStr = (value: unknown, fallback = ''): string => {

@@ -890,12 +890,16 @@ export function auditEpisode(scenario, episodeId, runtime) {
       snippet.type !== 'FullScreenText' &&
       snippet.type !== 'LayoutAppear' &&
       snippet.type !== 'LayoutClear' &&
-      snippet.type !== 'Move' &&
-      timing.SECONDS_DURATION_SNIPPET_TYPES.has(snippet.type)
+      snippet.type !== 'Move'
     ) {
       const rawDuration = typeof snippet.data?.duration === 'number' ? snippet.data.duration : 0
-      const durationMs = timing.normalizeEffectDurationMs(rawDuration, 0)
-      expectedWaitFrames = timing.framesForSeconds(durationMs / 1000)
+      if (snippet.type === 'Wait' || timing.SCHEMA_MS_DURATION_SNIPPET_TYPES.has(snippet.type)) {
+        const durationMs = Number.isFinite(rawDuration) && rawDuration > 0 ? rawDuration : 0
+        expectedWaitFrames = timing.framesForSeconds(durationMs / 1000)
+      } else if (timing.SECONDS_DURATION_SNIPPET_TYPES.has(snippet.type)) {
+        const durationMs = timing.normalizeEffectDurationMs(rawDuration, 0)
+        expectedWaitFrames = timing.framesForSeconds(durationMs / 1000)
+      }
     }
 
     const isNotLast = i < lastIndex

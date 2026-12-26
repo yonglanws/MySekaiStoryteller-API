@@ -7,13 +7,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::timing::{
-    PLAYCORE_WARMUP_FRAMES, STORY_FPS, TalkAutoInput, appear_shown_move_frames,
+    MAX_STORY_FRAMES, PLAYCORE_WARMUP_FRAMES, STORY_FPS, TalkAutoInput, appear_shown_move_frames,
     character_fade_in_place_ms, character_fade_ms, frames_for_seconds, frames_to_ms,
     full_screen_text_frames, full_screen_text_slots, has_speakable_speech_text,
-    hide_delay_in_place_smooth_ms, is_seconds_duration_snippet_type, move_speed_duration_ms,
-    ms_to_frame_count, ms_to_frames, normalize_effect_duration_ms,
-    silent_punctuation_hold_frames, story_end_frame, talk_auto_frame_timing,
-    talk_window_open_close_frames, visible_text_length,
+    hide_delay_in_place_smooth_ms, is_schema_ms_duration_snippet_type,
+    is_seconds_duration_snippet_type, move_speed_duration_ms, ms_to_frame_count, ms_to_frames,
+    normalize_effect_duration_ms, silent_punctuation_hold_frames, story_end_frame,
+    talk_auto_frame_timing, talk_window_open_close_frames, visible_text_length,
 };
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -221,6 +221,13 @@ fn resolve_action_model_id(raw: Option<&Value>) -> i64 {
     }
 }
 
+fn read_schema_ms(raw: Option<f64>) -> f64 {
+    match raw {
+        Some(d) if d.is_finite() && d > 0.0 => d,
+        _ => 0.0,
+    }
+}
+
 fn plan_duration_frames(ms: f64) -> u32 {
     if ms > 0.0 && ms < crate::timing::FRAME_MS {
         return 0;
@@ -283,12 +290,12 @@ pub fn bake_story_plan(
         let next_type = snippets.get(i + 1).map(snippet_type_of).unwrap_or("");
 
         if blocking {
-            cursor_frame = cursor_frame.max(running_fence_end_frame);
+            cursor_frame = cursor_frame.max(running_fence_end_frame).min(MAX_STORY_FRAMES);
         }
 
-        let delay_start_frame = cursor_frame;
-        let delay_frames = frames_for_seconds(snippet_delay_of(snippet));
-        let start_frame = delay_start_frame + delay_frames;
+        let delay_start_frame = cursor_frame.min(MAX_STORY_FRAMES);
+        let delay_frames = frames_for_seconds(snippet_delay_of(snippet).max(0.0));
+        let start_frame = (delay_start_frame + delay_frames).min(MAX_STORY_FRAMES);
 
         if let Some(close_at) = talk_window_closes_at_frame
             && close_at <= start_frame
@@ -652,6 +659,8 @@ pub fn bake_story_plan(
             });
         }
 
+        active_layout_end_frame = active_layout_end_frame.min(MAX_STORY_FRAMES);
+
         let wait_frames: u32 = if let Some(ref t) = talk {
             t.computed_end_frame.saturating_sub(start_frame)
         } else if let Some(ref f) = fst {
@@ -668,18 +677,24 @@ pub fn bake_story_plan(
             } else {
                 l.move_end_frame.saturating_sub(start_frame)
             }
+        } else if stype == "Wait" || is_schema_ms_duration_snippet_type(stype) {
+            let dur_ms = read_schema_ms(get_opt_f64(data, "duration"));
+            frames_for_seconds(dur_ms / 1000.0)
         } else if is_seconds_duration_snippet_type(stype) {
-            let raw_dur = get_opt_f64(data, "duration");
-            let dur_ms = normalize_effect_duration_ms(raw_dur, 0.0);
+            // BlackOut / BlackIn / ShakeScreen keep legacy seconds-or-ms compatibility.
+            let raw_dur = get_opt_f64(data, "duration").unwrap_or(0.0);
+            let dur_ms = normalize_effect_duration_ms(Some(raw_dur), 0.0);
             frames_for_seconds(dur_ms / 1000.0)
         } else {
             plan_duration_frames(timing.map(|t| t.duration_ms).unwrap_or(0.0))
         };
 
+        let wait_frames = wait_frames.min(MAX_STORY_FRAMES);
         let task_ran = delay_frames > 0 || wait_frames > 0;
         let has_fence = task_ran && i + 1 < snippets.len();
-        let finish_frame = start_frame + wait_frames;
-        let end_frame = finish_frame + u32::from(i + 1 < snippets.len());
+        let finish_frame = (start_frame + wait_frames).min(MAX_STORY_FRAMES);
+        let end_frame = (finish_frame + u32::from(i + 1 < snippets.len())).min(MAX_STORY_FRAMES);
+        let duration_frames = finish_frame.saturating_sub(start_frame);
 
         if let Some(clip_frames) = options.motion_clip_frames.as_ref() {
             for action in &actions {
@@ -701,7 +716,7 @@ pub fn bake_story_plan(
             delay_start_frame,
             start_frame,
             end_frame,
-            duration_frames: wait_frames,
+            duration_frames,
             blocking,
             talk,
             layout,
@@ -709,12 +724,13 @@ pub fn bake_story_plan(
             actions,
         });
 
-        running_fence_end_frame =
-            running_fence_end_frame.max(finish_frame + u32::from(has_fence));
+        running_fence_end_frame = running_fence_end_frame
+            .max(finish_frame + u32::from(has_fence))
+            .min(MAX_STORY_FRAMES);
         last_end_frame = last_end_frame.max(finish_frame);
     }
 
-    let total_frames = story_end_frame(last_end_frame);
+    let total_frames = story_end_frame(last_end_frame).min(MAX_STORY_FRAMES);
     StoryPlan {
         schema_version: 1,
         fps: STORY_FPS,
@@ -897,7 +913,7 @@ mod tests {
                 "type": "Wait",
                 "wait": true,
                 "delay": 0,
-                "data": { "duration": 1.0 }
+                "data": { "duration": 1000 }
             }),
         ];
         let plan = bake_story_plan(
@@ -936,12 +952,31 @@ mod tests {
     #[test]
     fn blackout_cover_marks_hard_static_spans() {
         let snippets = vec![
-            json!({ "type": "BlackOut", "wait": true, "delay": 0, "data": { "duration": 0.5 } }),
-            json!({ "type": "Wait", "wait": true, "delay": 0, "data": { "duration": 1.0 } }),
-            json!({ "type": "BlackIn", "wait": true, "delay": 0, "data": { "duration": 0.5 } }),
+            json!({ "type": "BlackOut", "wait": true, "delay": 0, "data": { "duration": 500 } }),
+            json!({ "type": "Wait", "wait": true, "delay": 0, "data": { "duration": 1000 } }),
+            json!({ "type": "BlackIn", "wait": true, "delay": 0, "data": { "duration": 500 } }),
         ];
         let plan = bake_story_plan(&snippets, &[], &StoryPlanOptions::default());
         let spans = analyze_static_spans(&plan);
         assert!(spans.iter().any(|s| s.kind == StaticSpanKind::BlackoutCovered && s.hard_static));
+    }
+
+    #[test]
+    fn wait_and_camera_move_durations_are_strict_milliseconds_and_capped() {
+        let snippets = vec![
+            json!({ "type": "Wait", "wait": true, "delay": 0, "data": { "duration": 5 } }),
+            json!({ "type": "CameraMove", "wait": true, "delay": 0, "data": { "x": 10, "y": 0, "duration": 5 } }),
+            json!({ "type": "CameraMove", "wait": true, "delay": 0, "data": { "x": 10, "y": 0, "duration": 500 } }),
+        ];
+        let plan = bake_story_plan(&snippets, &[], &StoryPlanOptions::default());
+        assert_eq!(plan.entries[0].duration_frames, 1);
+        assert_eq!(plan.entries[1].duration_frames, 1);
+        assert_eq!(plan.entries[2].duration_frames, 30);
+
+        let huge = vec![json!({ "type": "Wait", "wait": true, "delay": 1e12, "data": { "duration": 500 } })];
+        let capped = bake_story_plan(&huge, &[], &StoryPlanOptions::default());
+        assert_eq!(capped.total_frames, MAX_STORY_FRAMES);
+        assert!(capped.entries.iter().all(|e| e.end_frame <= MAX_STORY_FRAMES && e.start_frame <= MAX_STORY_FRAMES));
+        let _ = analyze_static_spans(&capped);
     }
 }

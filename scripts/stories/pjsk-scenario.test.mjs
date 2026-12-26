@@ -24,27 +24,43 @@ const converter = path.join(here, 'pjsk-scenario.mjs')
 const nodeRequire = createRequire(import.meta.url)
 
 function loadStorySchema() {
-  const file = path.join(root, 'src/common/types/Story.ts')
-  const code = ts.transpileModule(fs.readFileSync(file, 'utf8'), {
-    compilerOptions: {
-      module: ts.ModuleKind.CommonJS,
-      target: ts.ScriptTarget.ES2022,
-      esModuleInterop: true
-    },
-    fileName: file
-  }).outputText
-  const exports = {}
-  const mod = { exports }
-  vm.runInNewContext(`(function (exports, require, module) {\n${code}\n})`, {
-    console,
-    Math,
-    Number,
-    String,
-    Boolean,
-    Array,
-    Object
-  })(exports, (spec) => nodeRequire(spec), mod)
-  return mod.exports.StorySchema
+  const cache = new Map()
+  function loadTs(file) {
+    const resolved = path.resolve(file)
+    if (cache.has(resolved)) return cache.get(resolved).exports
+    const code = ts.transpileModule(fs.readFileSync(resolved, 'utf8'), {
+      compilerOptions: {
+        module: ts.ModuleKind.CommonJS,
+        target: ts.ScriptTarget.ES2022,
+        esModuleInterop: true
+      },
+      fileName: resolved
+    }).outputText
+    const exports = {}
+    const mod = { exports }
+    cache.set(resolved, mod)
+    vm.runInNewContext(`(function (exports, require, module) {\n${code}\n})`, {
+      console,
+      Math,
+      Number,
+      String,
+      Boolean,
+      Array,
+      Object
+    })(
+      exports,
+      (spec) => {
+        if (spec.startsWith('.')) {
+          const target = path.resolve(path.dirname(resolved), spec)
+          return loadTs(fs.existsSync(target) ? target : `${target}.ts`)
+        }
+        return nodeRequire(spec)
+      },
+      mod
+    )
+    return mod.exports
+  }
+  return loadTs(path.join(root, 'src/common/types/Story.ts')).StorySchema
 }
 
 function withTempDir(run) {

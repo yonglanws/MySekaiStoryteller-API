@@ -8,8 +8,10 @@ import {
   CHARACTER_FADE_MS,
   FRAME_MS,
   HIDE_DELAY_IN_PLACE_SMOOTH_MS,
+  MAX_STORY_FRAMES,
   MOVE_SPEED_DURATION_MS,
   PLAYCORE_WARMUP_FRAMES,
+  SCHEMA_MS_DURATION_SNIPPET_TYPES,
   SECONDS_DURATION_SNIPPET_TYPES,
   SILENT_PUNCTUATION_HOLD_FRAMES,
   TALK_WINDOW_OPEN_CLOSE_FRAMES,
@@ -95,12 +97,19 @@ export interface StoryPlanEntry {
   actions: StoryPlanActionCue[]
 }
 
+export interface StoryPlanWarning {
+  code: 'STORY_FRAMES_LIMIT_EXCEEDED'
+  message: string
+}
+
 export interface StoryPlan {
   schemaVersion: 1
   fps: number
   totalFrames: number
   totalMs: number
   entries: StoryPlanEntry[]
+  /** 仅在触及总帧硬顶等安全夹断时返回；未触发时省略该字段。 */
+  warnings?: StoryPlanWarning[]
 }
 
 export interface StoryPlanOptions {
@@ -190,6 +199,7 @@ export function bakeStoryPlan(
   let cursorFrame = PLAYCORE_WARMUP_FRAMES
   let activeLayoutEndFrame = 0
   let lastEndFrame = 0
+  let hitFrameCap = false
   // 全屏文字对话框的 TMP characterInfo 槽数：初值 8，跨行只增不减。
   let fstSlots = 0
   // 全屏文字对话框是否仍开着（连续/keepBars 的行共用黑边；关掉后下一行重新播开）。
@@ -204,12 +214,16 @@ export function bakeStoryPlan(
 
     // PlayCore 前置栅栏：WaitFinished 在 delay 开始前先等所有在跑任务完成。
     if (blocking) {
-      cursorFrame = Math.max(cursorFrame, runningFenceEndFrame)
+      cursorFrame = Math.min(MAX_STORY_FRAMES, Math.max(cursorFrame, runningFenceEndFrame))
     }
 
-    const delayStartFrame = cursorFrame
-    const delayFrames = framesForSeconds(snippet.delay)
-    const startFrame = delayStartFrame + delayFrames
+    const delayStartFrame = Math.min(cursorFrame, MAX_STORY_FRAMES)
+    const rawDelaySeconds = Number(snippet.delay)
+    const delaySeconds =
+      Number.isFinite(rawDelaySeconds) && rawDelaySeconds > 0 ? rawDelaySeconds : 0
+    const delayFrames = framesForSeconds(delaySeconds)
+    const startFrame = Math.min(MAX_STORY_FRAMES, delayStartFrame + delayFrames)
+    if (delayStartFrame + delayFrames > MAX_STORY_FRAMES) hitFrameCap = true
 
     // 对话框窗口状态与参考实现一致：closeWindowOnFinish 在台词结束 0.2s 后
     // 才真正关闭；下一句如果在这之前开始，窗口仍算打开。
@@ -352,7 +366,11 @@ export function bakeStoryPlan(
             duration?: unknown
             actions?: Array<{ at?: unknown; modelId?: unknown; motion?: unknown }>
           }
-          const startRel = framesForSeconds(next.delay) - delayFrames
+          const nextDelaySec = Number(next.delay)
+          const nextDelayFrames = framesForSeconds(
+            Number.isFinite(nextDelaySec) && nextDelaySec > 0 ? nextDelaySec : 0
+          )
+          const startRel = nextDelayFrames - delayFrames
           const consider = (modelRaw: unknown, motionRaw: unknown, atRaw: unknown): void => {
             const motionName = typeof motionRaw === 'string' ? motionRaw.trim() : ''
             if (!motionName) return
@@ -510,8 +528,11 @@ export function bakeStoryPlan(
       }
     }
 
+    activeLayoutEndFrame = Math.min(activeLayoutEndFrame, MAX_STORY_FRAMES)
+
     // 参考实现里各片段的实际等待帧数。Talk/布局/全屏文字用各自的逐帧公式；
-    // 剧本秒数驱动的效果与 Wait 用 f32 `frames_for`；其余沿用已量化的时间线值。
+    // data.duration 用 f32 `frames_for(durationMs / 1000)` 量化；其余沿用已量化的时间线值。
+    // 单位契约：schema 声明为毫秒的字段直接读 ms，绝不做 <=10 秒猜测。
     let waitFrames: number
     if (talk) {
       waitFrames = talk.computedEndFrame - startFrame
@@ -524,21 +545,38 @@ export function bakeStoryPlan(
       waitFrames = (layout.fadeEndFrame ?? layout.moveEndFrame) - startFrame
     } else if (layout && snippet.type === 'Move') {
       waitFrames = layout.moveEndFrame - startFrame
-    } else if (SECONDS_DURATION_SNIPPET_TYPES.has(snippet.type)) {
+    } else if (snippet.type === 'Wait') {
       const rawDuration = typeof data.duration === 'number' ? data.duration : 0
+      const durationMs = Number.isFinite(rawDuration) && rawDuration > 0 ? rawDuration : 0
+      waitFrames = framesForSeconds(durationMs / 1000)
+    } else if (SCHEMA_MS_DURATION_SNIPPET_TYPES.has(snippet.type)) {
+      const rawDuration = typeof data.duration === 'number' ? data.duration : 0
+      const durationMs = Number.isFinite(rawDuration) && rawDuration > 0 ? rawDuration : 0
+      waitFrames = framesForSeconds(durationMs / 1000)
+    } else if (SECONDS_DURATION_SNIPPET_TYPES.has(snippet.type)) {
+      // BlackOut / BlackIn / ShakeScreen / SideFade：Story.ts 与历史契约仍兼容秒输入
+      const rawDuration =
+        typeof data.duration === 'number' && Number.isFinite(data.duration) ? data.duration : 0
       const durationMs = normalizeEffectDurationMs(rawDuration, 0)
       waitFrames = framesForSeconds(durationMs / 1000)
     } else {
       waitFrames = planDurationFrames(timing?.durationMs ?? 0)
     }
-    waitFrames = Math.max(0, waitFrames)
+    waitFrames = Math.min(MAX_STORY_FRAMES, Math.max(0, waitFrames))
     // 参考 PlayCore 在下一帧才启动下一条（非零等待），所以非末条片段的
     // 诊断 endFrame 都包含这一帧栅栏；最后一条片段的 cleanup 就在它结束帧。
     const taskRan = delayFrames > 0 || waitFrames > 0
     const hasFence = taskRan && i < snippets.length - 1
-    const finishFrame = startFrame + waitFrames
-    const endFrame = finishFrame + (i < snippets.length - 1 ? 1 : 0)
-    const durationFrames = waitFrames
+    const rawFinishFrame = startFrame + waitFrames
+    const finishFrame = Math.min(MAX_STORY_FRAMES, rawFinishFrame)
+    const endFrame = Math.min(MAX_STORY_FRAMES, finishFrame + (i < snippets.length - 1 ? 1 : 0))
+    const durationFrames = Math.max(0, finishFrame - startFrame)
+    if (
+      rawFinishFrame > MAX_STORY_FRAMES ||
+      finishFrame + (i < snippets.length - 1 ? 1 : 0) > MAX_STORY_FRAMES
+    ) {
+      hitFrameCap = true
+    }
 
     // 记录本片段动作的 body 收尾帧，供后续 Talk 的 `motions_settled` 使用。
     if (options.motionClipFrames) {
@@ -569,17 +607,31 @@ export function bakeStoryPlan(
     })
 
     // 前置栅栏等的是所有实际运行任务的结束帧 +1；零等待片段与后续同帧串行。
-    runningFenceEndFrame = Math.max(runningFenceEndFrame, finishFrame + (hasFence ? 1 : 0))
+    runningFenceEndFrame = Math.min(
+      MAX_STORY_FRAMES,
+      Math.max(runningFenceEndFrame, finishFrame + (hasFence ? 1 : 0))
+    )
     lastEndFrame = Math.max(lastEndFrame, finishFrame)
   }
 
-  // 成片尾：cleanup 之后 + playedWaitTime + 1 + BGM 淡出 = cleanup + 31。
-  const totalFrames = storyEndFrame(lastEndFrame)
+  // 成片尾：cleanup 之后 + playedWaitTime + 1 + BGM 淡出 = cleanup + 31；硬顶 MAX_STORY_FRAMES。
+  const rawTotalFrames = storyEndFrame(lastEndFrame)
+  const totalFrames = Math.min(MAX_STORY_FRAMES, rawTotalFrames)
+  if (rawTotalFrames > MAX_STORY_FRAMES) hitFrameCap = true
+  const warnings: StoryPlanWarning[] = hitFrameCap
+    ? [
+        {
+          code: 'STORY_FRAMES_LIMIT_EXCEEDED',
+          message: `Story plan exceeded the hard cap of ${MAX_STORY_FRAMES} story frames (15 min at 60fps); frame positions and totalFrames were clamped.`
+        }
+      ]
+    : []
   return {
     schemaVersion: 1,
     fps: 60,
     totalFrames,
     totalMs: framesToMs(totalFrames),
-    entries
+    entries,
+    ...(warnings.length > 0 ? { warnings } : {})
   }
 }

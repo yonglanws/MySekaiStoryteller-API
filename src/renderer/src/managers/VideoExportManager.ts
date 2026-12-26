@@ -283,11 +283,16 @@ export default class VideoExportManager {
         duration?: number
         actions?: Array<{ at?: number; modelId?: number; motion?: string }>
       }
-      const delayFrames = framesForSeconds(Number(next.delay) || 0)
+      const nextDelayNum = Number(next.delay)
+      const nextDelaySec = Number.isFinite(nextDelayNum) && nextDelayNum > 0 ? nextDelayNum : 0
+      const delayFrames = framesForSeconds(nextDelaySec)
       const startFrames = Math.max(0, delayFrames - talkDelayFrames)
       if (startFrames > windowFrames + 1) continue
       consider(Number(data.modelId) || -1, data.motion, startFrames)
-      const actionWindowFrames = framesForSeconds(Number(data.duration) || 2)
+      const nextDurNum = Number(data.duration)
+      const actionWindowFrames = framesForSeconds(
+        Number.isFinite(nextDurNum) && nextDurNum > 0 ? nextDurNum : 2
+      )
       for (const action of data.actions ?? []) {
         consider(
           Number(action.modelId ?? data.modelId) || -1,

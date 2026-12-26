@@ -10,6 +10,10 @@
  * 所有新代码只从这里取常量；旧模块保留自己的导出名作为兼容别名。
  */
 
+import { MAX_STORY_FRAMES } from '../export/timingLimits'
+
+export { MAX_STORY_FRAMES }
+
 export const STORY_FPS = 60
 export const FRAME_MS = 1000 / STORY_FPS
 
@@ -17,14 +21,19 @@ const FRAME_DELTA_F32 = Math.fround(1 / STORY_FPS)
 
 /**
  * Unity `WaitForSeconds` 的帧数：f32 `elapsed` 每帧 += `1/60`，直到 `elapsed >= duration`。
- * `duration <= 0` 等 0 帧；NaN 等 0 帧；Infinity 返回 u32 上限（参考实现饱和）。
+ * - `seconds <= 0`（含负有限数）返回 0 帧；
+ * - 非有限输入（`NaN`、`±Infinity`）抛 `RangeError`，绝不返回 `0xffffffff`（42.9 亿帧）；
+ * - 有限正数结果封顶 `MAX_STORY_FRAMES`（54,000 帧 = 15 分钟 @ 60Hz），循环也硬顶到同一上限，
+ *   避免 `framesForSeconds(1e12)` 返回数万亿帧或长时间空转。
  *
- * 逐位移植 `TimeBase::frames_for`：累加在 f32 里做，f32 不再增长时（2^19 s 之后）
- * 用 f64 余量向上取整。
+ * 逐位移植 `TimeBase::frames_for`：累加在 f32 里做，f32 不再增长时用 f64 余量向上取整。
  */
 export function framesForSeconds(seconds: number): number {
-  if (Number.isNaN(seconds) || seconds <= 0) return 0
-  if (!Number.isFinite(seconds)) return 0xffffffff
+  if (!Number.isFinite(seconds)) {
+    throw new RangeError(`framesForSeconds requires a finite number, got ${String(seconds)}`)
+  }
+  if (seconds <= 0) return 0
+  if (seconds >= MAX_STORY_FRAMES / STORY_FPS) return MAX_STORY_FRAMES
   const duration = Math.fround(seconds)
   const delta = FRAME_DELTA_F32
   let elapsed = 0
@@ -33,10 +42,11 @@ export function framesForSeconds(seconds: number): number {
     const next = Math.fround(elapsed + delta)
     if (next === elapsed) {
       const rest = (duration - elapsed) / delta
-      return Math.min(0xffffffff, frames + Math.ceil(rest))
+      return Math.min(MAX_STORY_FRAMES, frames + Math.ceil(rest))
     }
     elapsed = next
     frames += 1
+    if (frames >= MAX_STORY_FRAMES) return MAX_STORY_FRAMES
   }
   return frames
 }
@@ -102,10 +112,12 @@ export function videoFrameCountForStoryFrames(
 }
 
 export function secondsToFrames(seconds: number): number {
+  if (!Number.isFinite(seconds)) return 0
   return framesForSeconds(seconds)
 }
 
 export function msToFrames(ms: number): number {
+  if (!Number.isFinite(ms)) return 0
   return framesForSeconds(ms / 1000)
 }
 
@@ -113,29 +125,32 @@ export function msToFrames(ms: number): number {
  * 把毫秒对齐到整帧。已经是整帧的量（如 116.667ms = 7 帧）原样返回，
  * 不要再经过 f32 累加——否则 116.667ms 会被算成 8 帧，多出幽灵帧。
  */
-/** 已帧量化的毫秒 → 帧数（不做 f32 累加）；非整帧时退回 framesForSeconds。 */
+/** 已帧量化的毫秒 → 帧数（不做 f32 累加）；非整帧时退回 framesForSeconds，结果封顶 MAX_STORY_FRAMES。 */
 export function msToFrameCount(ms: number): number {
+  if (!Number.isFinite(ms) || ms <= 0) return 0
   const frames = ms / FRAME_MS
   const nearest = Math.round(frames)
-  if (Math.abs(frames - nearest) < 1e-3) return nearest
+  if (Math.abs(frames - nearest) < 1e-3) return Math.min(MAX_STORY_FRAMES, nearest)
   return framesForSeconds(ms / 1000)
 }
 
 export function quantizeMsToFrame(ms: number): number {
+  if (!Number.isFinite(ms)) return 0
   const frames = ms / FRAME_MS
   const nearest = Math.round(frames)
-  if (Math.abs(frames - nearest) < 1e-3) return framesToMs(nearest)
+  if (Math.abs(frames - nearest) < 1e-3) return framesToMs(Math.min(MAX_STORY_FRAMES, nearest))
   return framesToMs(framesForSeconds(ms / 1000))
 }
 
 export function quantizeSecondsToFrame(seconds: number): number {
+  if (!Number.isFinite(seconds)) return 0
   return framesForSeconds(seconds) / STORY_FPS
 }
 
 /**
- * 剧本以秒为单位给出 `duration` 的效果类型。参考实现直接对秒数调用 f32
- * `frames_for`（而不是先把秒乘 1000 再按整帧量化），3s/2s/4s/25s 分别是
- * 181/121/241/1501 帧，比 `msToFrameCount` 多 1 帧。
+ * 使用官方 f32 `frames_for(durationMs / 1000)` 量化 `data.duration` 的片段类型集合。
+ * 注意：该集合只决定帧量化方式（f32 累加 vs 整帧量化），不决定单位猜测！
+ * 单位契约见 `SCHEMA_MS_DURATION_SNIPPET_TYPES` 与下方 `normalizeEffectDurationMs` 说明。
  */
 export const SECONDS_DURATION_SNIPPET_TYPES: ReadonlySet<string> = new Set([
   'BlackOut',
@@ -153,6 +168,36 @@ export const SECONDS_DURATION_SNIPPET_TYPES: ReadonlySet<string> = new Set([
   'FlashbackOut',
   'Wait'
 ])
+
+/**
+ * 在 Story.ts 中明确声明 `data.duration` 为毫秒（ms）的效果/等待类型。
+ * 这些字段在 storyPlan、TimelineCalculator 与播放器 snippet 中必须直接按 ms 读取，
+ * 严禁再走 `normalizeEffectDurationMs` 的 `<=10` 秒猜测。
+ * 不在此集合内的 `SECONDS_DURATION_SNIPPET_TYPES` 成员（`BlackOut`/`BlackIn`/`ShakeScreen`/`SideFade`）
+ * 在 Story.ts/既有测试契约中仍保留秒兼容（如 `BlackOut duration: 0.5`、`SideFade duration: 1` 按 1s），
+ * 继续走遗留 `normalizeEffectDurationMs` 秒/ms 兼容。
+ */
+export const SCHEMA_MS_DURATION_SNIPPET_TYPES: ReadonlySet<string> = new Set([
+  'BlurIn',
+  'BlurOut',
+  'BackgroundBlur',
+  'CameraMove',
+  'CameraZoom',
+  'DollyZoom',
+  'ShakeWindow',
+  'FlashbackIn',
+  'FlashbackOut',
+  'Wait'
+])
+
+/**
+ * 读取 Story schema 已声明为毫秒（ms）的 `data.duration`：不做任何秒/毫秒猜测。
+ * 仅 `undefined`/非有限值回退到 `fallbackMs`；显式传入 `0` 表示瞬时完成（返回 0），负数夹为 0。
+ */
+export function readSchemaDurationMs(duration: number | undefined, fallbackMs = 0): number {
+  if (duration === undefined || !Number.isFinite(duration)) return fallbackMs
+  return Math.max(0, duration)
+}
 
 // ---- talk window ---------------------------------------------------------------------
 
@@ -556,7 +601,9 @@ export const INFINITY_DURATION_SECONDS = 3600
 export const SHAKE_BASE_Y = -8
 
 /**
- * 统一官方秒与项目毫秒：<= 10 视为秒（乘以 1000），> 10 视为毫秒。
+ * 遗留秒/毫秒兼容：`<= 10` 视为秒（乘以 1000），`> 10` 视为毫秒。
+ * 警告：严禁用于 Story.ts 已明确声明为毫秒（ms）的 schema 字段（见 `SCHEMA_MS_DURATION_SNIPPET_TYPES`），
+ * 请改用 `readSchemaDurationMs`。仅保留给 `BlackOut`/`BlackIn`/`ShakeScreen` 及未迁移的遗留秒/ms 字段。
  */
 export function normalizeEffectDurationMs(duration: number | undefined, fallbackMs = 0): number {
   if (duration === undefined || !Number.isFinite(duration)) return fallbackMs

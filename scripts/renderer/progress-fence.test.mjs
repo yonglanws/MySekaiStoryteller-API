@@ -462,7 +462,7 @@ test('SnippetStrategyManager enforces identical PlayCore pre-start fence across 
             type: 'CameraMove',
             progressBehavior: 'Now',
             delay: 0,
-            data: { x: 0.2, y: 0, duration: 0.5 }
+            data: { x: 0.2, y: 0, duration: 500 }
           },
           1
         )
@@ -474,7 +474,7 @@ test('SnippetStrategyManager enforces identical PlayCore pre-start fence across 
             type: 'CameraZoom',
             progressBehavior: 'WaitFinished',
             delay: 0.2,
-            data: { zoom: 1.3, duration: 0.1 }
+            data: { zoom: 1.3, duration: 100 }
           },
           2
         )
@@ -516,11 +516,11 @@ test('All 21 new official snippets are registered and invoke exact Layer/App con
     { type: 'AttachCharacterShader', delay: 0, data: { modelId: 1, shader: 'hologram', level: 2 } },
     { type: 'PlayScenarioEffect', delay: 0, data: { effectName: 'snow', duration: 0.2 } },
     { type: 'StopScenarioEffect', delay: 0, data: { effectName: 'snow', duration: 0.2 } },
-    { type: 'BlurIn', delay: 0, data: { duration: 0.3 } },
-    { type: 'BlurOut', delay: 0, data: { duration: 0.3 } },
-    { type: 'BackgroundBlur', delay: 0, data: { mode: 'In', level: 3, duration: 0.3 } },
-    { type: 'DollyZoom', delay: 0, data: { duration: 0.5, zoom: 1.4, ease: 'OutQuad' } },
-    { type: 'ShakeWindow', delay: 0, data: { duration: 0.5, intensity: 10 } },
+    { type: 'BlurIn', delay: 0, data: { duration: 300 } },
+    { type: 'BlurOut', delay: 0, data: { duration: 300 } },
+    { type: 'BackgroundBlur', delay: 0, data: { mode: 'In', level: 3, duration: 300 } },
+    { type: 'DollyZoom', delay: 0, data: { duration: 500, zoom: 1.4, ease: 'OutQuad' } },
+    { type: 'ShakeWindow', delay: 0, data: { duration: 500, intensity: 10 } },
     { type: 'StopShakeWindow', delay: 0, data: {} },
     { type: 'StopShakeScreen', delay: 0, data: {} },
     { type: 'BgmVolume', delay: 0, data: { volume: 0.4, duration: 0.5 } },

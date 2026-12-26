@@ -3,16 +3,20 @@
 
 pub const STORY_FPS: u32 = 60;
 pub const FRAME_MS: f64 = 1000.0 / 60.0;
+/// Hard cap on story frames: 15 minutes at 60Hz = 54,000 frames (matches TS `MAX_STORY_FRAMES`).
+pub const MAX_STORY_FRAMES: u32 = 54_000;
 const FRAME_DELTA_F32: f32 = 1.0_f32 / 60.0_f32;
 const LAYOUT_BREAK_MARKER: u16 = 0x200B;
 
 /// Unity `WaitForSeconds` frame count using `f32` accumulation (`elapsed += 1/60` until `>= duration`).
+/// Never returns `u32::MAX` / billions of frames: `seconds <= 0` and `NaN` return 0, `+Inf` returns
+/// `MAX_STORY_FRAMES`, and finite positive results are capped at `MAX_STORY_FRAMES`.
 pub fn frames_for_seconds(seconds: f64) -> u32 {
     if seconds.is_nan() || seconds <= 0.0 {
         return 0;
     }
-    if !seconds.is_finite() {
-        return u32::MAX;
+    if !seconds.is_finite() || seconds >= (MAX_STORY_FRAMES as f64) / (STORY_FPS as f64) {
+        return MAX_STORY_FRAMES;
     }
     let duration = seconds as f32;
     let delta = FRAME_DELTA_F32;
@@ -23,10 +27,13 @@ pub fn frames_for_seconds(seconds: f64) -> u32 {
         if next == elapsed {
             let rest = ((duration as f64) - (elapsed as f64)) / (delta as f64);
             let add = rest.ceil().max(0.0);
-            return frames.saturating_add(add as u32);
+            return frames.saturating_add(add as u32).min(MAX_STORY_FRAMES);
         }
         elapsed = next;
         frames = frames.saturating_add(1);
+        if frames >= MAX_STORY_FRAMES {
+            return MAX_STORY_FRAMES;
+        }
     }
     frames
 }
@@ -46,12 +53,22 @@ pub fn ms_to_frame_count(ms: f64) -> u32 {
     let frames = ms / FRAME_MS;
     let nearest = frames.round();
     if (frames - nearest).abs() < 1e-3 {
-        nearest.max(0.0) as u32
+        nearest.max(0.0).min(MAX_STORY_FRAMES as f64) as u32
     } else {
         frames_for_seconds(ms / 1000.0)
     }
 }
 
+/// Schema-ms duration (Story.ts declared in ms): no seconds guessing, `undefined`/non-finite -> fallback.
+pub fn read_schema_duration_ms(duration: Option<f64>, fallback_ms: f64) -> f64 {
+    match duration {
+        Some(d) if d.is_finite() => d.max(0.0),
+        _ => fallback_ms,
+    }
+}
+
+/// Legacy seconds/milliseconds heuristic for `BlackOut`/`BlackIn`/`ShakeScreen` etc. only.
+/// Must NOT be used on fields already declared as ms in Story.ts (`is_schema_ms_duration_snippet_type`).
 pub fn normalize_effect_duration_ms(duration: Option<f64>, fallback_ms: f64) -> f64 {
     match duration {
         Some(d) if d.is_finite() => {
@@ -187,6 +204,25 @@ pub fn story_end_frame(cleanup_frame: u32) -> u32 {
     cleanup_frame + played_wait + 1 + exit_fade
 }
 
+/// Types whose `data.duration` is declared as milliseconds in `Story.ts` (no <=10 seconds guessing).
+pub fn is_schema_ms_duration_snippet_type(ty: &str) -> bool {
+    matches!(
+        ty,
+        "SideFade"
+            | "BlurIn"
+            | "BlurOut"
+            | "BackgroundBlur"
+            | "CameraMove"
+            | "CameraZoom"
+            | "DollyZoom"
+            | "ShakeWindow"
+            | "FlashbackIn"
+            | "FlashbackOut"
+            | "Wait"
+    )
+}
+
+/// Types quantized with f32 `frames_for_seconds(duration_ms / 1000)` in the plan layer.
 pub fn is_seconds_duration_snippet_type(ty: &str) -> bool {
     matches!(
         ty,
@@ -278,6 +314,9 @@ mod tests {
         assert_eq!(frames_for_seconds(30.0), 1801);
         assert_eq!(frames_for_seconds(0.2), 12);
         assert_eq!(frames_for_seconds(0.5), 30);
+        assert_eq!(frames_for_seconds(1e12), MAX_STORY_FRAMES);
+        assert_eq!(frames_for_seconds(f64::INFINITY), MAX_STORY_FRAMES);
+        assert_eq!(frames_for_seconds(f64::NEG_INFINITY), 0);
     }
 
     #[test]

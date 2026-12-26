@@ -5,6 +5,10 @@ import * as fs from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { StorySchema, StoryData } from '../../common/types/Story'
+import {
+  normalizeRawExportTiming,
+  StoryTimingLimitError
+} from '../../common/export/normalizeStoryTiming'
 import type { ExportDiagnostics } from '../../common/types/ExportDiagnostics'
 import type { VideoSettings } from '../config'
 import { writeExportDiagnosticsAsync } from '../exportDiagnostics'
@@ -1209,8 +1213,13 @@ export class VideoApiServer {
     }
 
     const parsedStory = StorySchema.parse(story)
-    await Promise.all([this.prepareStory(parsedStory), this.probeEncoderInBackground()])
-    const { taskId, exportPromise } = this.registerExport(parsedStory, timeoutMs)
+    const timingNormalized = normalizeRawExportTiming(parsedStory)
+    for (const warning of timingNormalized.warnings) {
+      this.logger.warn(`[API] exportStory timing normalized: ${warning.message}`)
+    }
+    const normalizedStory = timingNormalized.story
+    await Promise.all([this.prepareStory(normalizedStory), this.probeEncoderInBackground()])
+    const { taskId, exportPromise } = this.registerExport(normalizedStory, timeoutMs)
     let timeoutId: ReturnType<typeof setTimeout> | null = null
     const onAbort = (): void => {
       this.logger.warn(`[API] Client disconnected before export ${taskId}, cancelling`)
@@ -1294,7 +1303,20 @@ export class VideoApiServer {
     let parsedStory: StoryData
     try {
       parsedStory = StorySchema.parse(body.story)
+      const timingNormalized = normalizeRawExportTiming(parsedStory)
+      parsedStory = timingNormalized.story
+      for (const warning of timingNormalized.warnings) {
+        this.logger.warn(`[API] Export timing normalized: ${warning.message}`)
+      }
     } catch (validationError) {
+      if (validationError instanceof StoryTimingLimitError) {
+        res.status(400).json({
+          success: false,
+          code: validationError.code,
+          message: validationError.message
+        })
+        return
+      }
       res.status(400).json({
         success: false,
         message: 'Invalid story data format.',

@@ -1,5 +1,6 @@
 import type { SnippetData } from '../../../common/types/Story'
 import { snippetBlocksTimeline } from '../../../common/export/snippetSemantics'
+import { MAX_STORY_DURATION_MS } from '../../../common/export/timingLimits'
 import { calculateTalkDurationMs } from './TalkTiming'
 import { visibleTextLength } from '../../../common/official/text'
 import { hasSpeakableSpeechText } from '../../../common/tts/speechText'
@@ -22,6 +23,7 @@ import {
   MOVE_DURATION_NORMAL_MS,
   MOVE_DURATION_SLOW_MS,
   PLACE_INFO_TRANSITION_MS,
+  SCHEMA_MS_DURATION_SNIPPET_TYPES,
   SECONDS_DURATION_SNIPPET_TYPES,
   SEKAI_IN_PRE_DELAY_MS,
   SEKAI_OUT_PRE_DELAY_MS,
@@ -36,6 +38,7 @@ import {
   fullScreenTextSlots,
   normalizeEffectDurationMs,
   quantizeMsToFrame,
+  readSchemaDurationMs,
   resolveCharacterFadeMs
 } from '../../../common/official/timing'
 
@@ -76,6 +79,8 @@ export interface TimelineCalculationResult {
   totalTtsDurationMs: number
   validationSummary: TimelineValidationSummary
   traceLog: TimelineTraceRecord[]
+  /** 仅在触及总时长硬顶时返回；未触发时省略。 */
+  warnings?: string[]
 }
 
 export interface TimelineValidationSummary {
@@ -340,11 +345,7 @@ function calculatePathA_ContentBased(snippet: SnippetData): {
       }
     }
     case 'SepiaIn':
-    case 'SepiaOut':
-    case 'BlurIn':
-    case 'BlurOut':
-    case 'DollyZoom':
-    case 'ShakeWindow': {
+    case 'SepiaOut': {
       const dataDur = getSnippetDataField(snippet, 'duration')
       const def = SNIPPET_TYPE_DEFAULTS[snippet.type] ?? 300
       const ms = dataDur !== undefined ? normalizeEffectDurationMs(dataDur, def) : def
@@ -352,6 +353,19 @@ function calculatePathA_ContentBased(snippet: SnippetData): {
         durationMs: ms,
         source: 'data_duration',
         detail: `${snippet.type}: ${ms}ms`
+      }
+    }
+    case 'BlurIn':
+    case 'BlurOut':
+    case 'DollyZoom':
+    case 'ShakeWindow': {
+      const dataDur = getSnippetDataField(snippet, 'duration')
+      const def = SNIPPET_TYPE_DEFAULTS[snippet.type] ?? 300
+      const ms = dataDur !== undefined ? readSchemaDurationMs(dataDur, def) : def
+      return {
+        durationMs: ms,
+        source: 'data_duration',
+        detail: `${snippet.type}: ${ms}ms (schema ms)`
       }
     }
     case 'Movie': {
@@ -366,23 +380,39 @@ function calculatePathA_ContentBased(snippet: SnippetData): {
     }
     case 'BackgroundBlur': {
       const dataDur = getSnippetDataField(snippet, 'duration')
-      const ms =
-        typeof dataDur === 'number' && dataDur > 0 ? normalizeEffectDurationMs(dataDur, 1) : 1
+      const ms = typeof dataDur === 'number' && dataDur >= 0 ? readSchemaDurationMs(dataDur, 1) : 1
       return {
         durationMs: ms,
         source: 'data_duration',
         detail: `BackgroundBlur: ${ms}ms`
       }
     }
+    case 'FlashbackIn':
+    case 'FlashbackOut':
+    case 'CameraMove':
+    case 'CameraZoom': {
+      // Story.ts 明确声明 data.duration 为毫秒：直接按 ms 读取，不再做 <=10 秒猜测。
+      const dataDur = getSnippetDataField(snippet, 'duration')
+      if (typeof dataDur === 'number' && Number.isFinite(dataDur)) {
+        const ms = readSchemaDurationMs(dataDur)
+        return {
+          durationMs: ms,
+          source: 'data_duration',
+          detail: `${snippet.type}: data.duration=${dataDur}ms (schema ms)`
+        }
+      }
+      const def = SNIPPET_TYPE_DEFAULTS[snippet.type] ?? 600
+      return {
+        durationMs: def,
+        source: 'type_default',
+        detail: `${snippet.type}: no data.duration, type default=${def}ms`
+      }
+    }
     case 'BlackOut':
     case 'BlackIn':
     case 'ShakeScreen':
-    case 'FlashbackIn':
-    case 'FlashbackOut':
-    case 'Wipe':
     case 'SideFade':
-    case 'CameraMove':
-    case 'CameraZoom': {
+    case 'Wipe': {
       const dataDur = getSnippetDataField(snippet, 'duration')
       if (dataDur === 0) {
         return {
@@ -392,8 +422,7 @@ function calculatePathA_ContentBased(snippet: SnippetData): {
         }
       }
       if (dataDur !== undefined && dataDur > 0) {
-        // 官方 scenario 的 Duration 是秒（0.1/0.5/2），本项目 Story 用毫秒（100/500/2000）。
-        // 以 10 为界：>=10 视为毫秒，<10 视为秒。
+        // 仅这几个遗留类型在 Story.ts/历史契约中仍允许秒（如 0.5/2）或毫秒混用。
         const ms = normalizeEffectDurationMs(dataDur)
         return {
           durationMs: ms,
@@ -697,6 +726,7 @@ export function calculateTimeline(
   // TalkWindow 初始关闭；closeWindowOnFinish 在台词结束 0.2s 后才真正关闭。
   let windowOpen = false
   let windowClosesAtMs: number | null = null
+  let hitDurationCap = false
   // 官方 Appear/Hide 分支依赖角色当前是否在场：已在场 Appear 只滑 0.2s，
   // 未在场 Clear 直接 onFinished。时间线必须和运行时使用同一份在场状态。
   const visibleModels = new Set<number>()
@@ -734,13 +764,16 @@ export function calculateTimeline(
     // 先等所有正在运行的后台任务结束；之后立即推进到下一条（Now 同帧并发）。
     const blocking = snippetBlocksTimeline(snippet)
     if (blocking) {
-      cursorMs = Math.max(cursorMs, runningFenceEndMs)
+      cursorMs = Math.min(MAX_STORY_DURATION_MS, Math.max(cursorMs, runningFenceEndMs))
     }
 
-    const delaySeconds = Math.max(0, Number(snippet.delay) || 0)
-    const delayMs = framesToMs(framesForSeconds(delaySeconds))
-    const delayStartTimeMs = cursorMs
-    const startTimeMs = delayStartTimeMs + delayMs
+    const rawDelaySeconds = Number(snippet.delay)
+    const delaySeconds =
+      Number.isFinite(rawDelaySeconds) && rawDelaySeconds > 0 ? rawDelaySeconds : 0
+    const delayMs = Math.min(MAX_STORY_DURATION_MS, framesToMs(framesForSeconds(delaySeconds)))
+    const delayStartTimeMs = Math.min(cursorMs, MAX_STORY_DURATION_MS)
+    const startTimeMs = Math.min(MAX_STORY_DURATION_MS, delayStartTimeMs + delayMs)
+    if (delayStartTimeMs + delayMs > MAX_STORY_DURATION_MS) hitDurationCap = true
 
     const pathA = calculatePathA_ContentBased(snippet)
     const pathB = calculatePathB_DelayBased(snippet)
@@ -899,17 +932,28 @@ export function calculateTimeline(
       fstDurationMs = framesToMs(frames.totalFrames)
     }
     const baseDurationMs = fstDurationMs ?? layoutDurationMs ?? crossResult.finalDurationMs
-    // 秒数驱动的效果/等待按参考 f32 `frames_for` 计时；已帧量化的时长仍走
-    // quantizeMsToFrame，避免 766.667ms 被 f32 累加算成 47 帧。
-    const finalDurationMs =
-      baseDurationMs > 0 && baseDurationMs < FRAME_MS
+    activeLayoutEndMs = Math.min(activeLayoutEndMs, MAX_STORY_DURATION_MS)
+    // f32 `frames_for(durationMs / 1000)` 量化的类型（含全部 schema-ms 显式 duration 与 Wait）
+    // 与 bakeStoryPlan 逐帧对齐；合成 1ms 状态标记（如 BackgroundBlur 无 duration）不占帧。
+    const explicitDuration = getSnippetDataField(snippet, 'duration')
+    const useF32FramesForEffect =
+      snippet.type === 'Wait' ||
+      (SCHEMA_MS_DURATION_SNIPPET_TYPES.has(snippet.type) &&
+        typeof explicitDuration === 'number') ||
+      (SECONDS_DURATION_SNIPPET_TYPES.has(snippet.type) && baseDurationMs >= FRAME_MS)
+    const rawFinalDurationMs = useF32FramesForEffect
+      ? framesToMs(framesForSeconds(Math.max(0, baseDurationMs) / 1000))
+      : baseDurationMs > 0 && baseDurationMs < FRAME_MS
         ? baseDurationMs
-        : SECONDS_DURATION_SNIPPET_TYPES.has(snippet.type)
-          ? framesToMs(framesForSeconds(baseDurationMs / 1000))
-          : baseDurationMs >= 30
-            ? quantizeMsToFrame(baseDurationMs)
-            : baseDurationMs
-    const endTimeMs = startTimeMs + finalDurationMs
+        : baseDurationMs >= 30
+          ? quantizeMsToFrame(baseDurationMs)
+          : baseDurationMs
+    const finalDurationMs = Math.max(
+      0,
+      Math.min(rawFinalDurationMs, MAX_STORY_DURATION_MS - startTimeMs)
+    )
+    if (rawFinalDurationMs !== finalDurationMs) hitDurationCap = true
+    const endTimeMs = Math.min(MAX_STORY_DURATION_MS, startTimeMs + finalDurationMs)
     if (isTalk && snippet.data.closeWindowOnFinish === true) {
       windowClosesAtMs = endTimeMs + TALK_WINDOW_OPEN_CLOSE_MS
     }
@@ -955,12 +999,16 @@ export function calculateTimeline(
     // 参考 PlayCore：任务在 endTime 结束，下一条 WaitFinished 下一帧才启动；
     // 有 delay 或实际时长的任务都算“跑过”，零等待同步片段可以同帧串行。
     if (delayMs > 0 || finalDurationMs > 0) {
-      runningFenceEndMs = Math.max(runningFenceEndMs, endTimeMs + FRAME_MS)
+      runningFenceEndMs = Math.min(
+        MAX_STORY_DURATION_MS,
+        Math.max(runningFenceEndMs, endTimeMs + FRAME_MS)
+      )
     }
   }
 
   const crossValidationPassed = errorCount === 0
-  const totalDurationMs = Math.max(cursorMs, runningEndMs)
+  const totalDurationMs = Math.min(MAX_STORY_DURATION_MS, Math.max(cursorMs, runningEndMs))
+  if (totalDurationMs < Math.max(cursorMs, runningEndMs)) hitDurationCap = true
 
   return {
     entries,
@@ -976,7 +1024,14 @@ export function calculateTimeline(
       crossValidationPassed,
       anomaliesDetected: anomalies
     },
-    traceLog
+    traceLog,
+    ...(hitDurationCap
+      ? {
+          warnings: [
+            `Timeline total duration exceeded the hard cap of ${MAX_STORY_DURATION_MS}ms (15 min); entry times and totalDurationMs were clamped.`
+          ]
+        }
+      : {})
   }
 }
 

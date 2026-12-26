@@ -102,8 +102,16 @@ test('framesForSeconds follows Unity f32 accumulation, not a 1e-3 ceil', () => {
   assert.equal(timing.framesForSeconds(3.05), 184)
   assert.equal(timing.framesForSeconds(0), 0)
   assert.equal(timing.framesForSeconds(-1), 0)
-  assert.equal(timing.framesForSeconds(Number.NaN), 0)
-  assert.equal(timing.framesForSeconds(Number.POSITIVE_INFINITY), 0xffffffff)
+  // timing.ts 运行在 vm realm，抛出的 RangeError 原型来自该 realm，按 name 判定
+  const isRangeError = (err) => Boolean(err) && err.name === 'RangeError'
+  assert.throws(() => timing.framesForSeconds(Number.NaN), isRangeError)
+  assert.throws(() => timing.framesForSeconds(Number.POSITIVE_INFINITY), isRangeError)
+  assert.throws(() => timing.framesForSeconds(Number.NEGATIVE_INFINITY), isRangeError)
+  // 有限超大秒数硬顶 MAX_STORY_FRAMES（54,000 帧 = 15 分钟 @ 60Hz），绝不返回数十亿帧。
+  assert.equal(timing.MAX_STORY_FRAMES, 54000)
+  assert.equal(timing.framesForSeconds(1e12), timing.MAX_STORY_FRAMES)
+  assert.equal(timing.framesForSeconds(1e6), timing.MAX_STORY_FRAMES)
+  assert.ok(timing.framesForSeconds(900) <= timing.MAX_STORY_FRAMES)
   assert.equal(round(timing.framesToMs(4)), 66.667)
   assert.equal(timing.WORD_INTERVAL_FRAMES, 4)
   assert.equal(timing.APPEAR_FADE_TOTAL_FRAMES, 7)
