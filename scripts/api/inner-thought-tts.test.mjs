@@ -23,7 +23,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const renderer = path.join(root, 'src/renderer/src')
 const nodeRequire = createRequire(import.meta.url)
 
-function makeLoader(t) {
+function makeLoader() {
   const synthCalls = []
   const translateCalls = []
   class MockTTSService {
@@ -365,9 +365,9 @@ test('host ensureJapaneseTtsText and collectTtsTargets skip inner thoughts and p
   assert.equal(translatorCalled, 0)
 })
 
-test('ConcurrentExportPipeline skips thinking synthesis while resolving ready signals immediately as non_verbal_skip', async (t) => {
+test('ConcurrentExportPipeline skips thinking synthesis while resolving ready signals immediately as non_verbal_skip', async () => {
   const snippets = makeStorySnippets()
-  const m = makeLoader(t)
+  const m = makeLoader()
   const { ConcurrentExportPipeline } = m.loadAbs(
     path.join(renderer, 'managers/video-export/ConcurrentExportPipeline.ts')
   )
