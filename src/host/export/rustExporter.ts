@@ -277,7 +277,7 @@ interface NativeNapiBindings {
   ): Promise<number>
   repeatPipeFrameAsync(sessionId: number, count: number): Promise<number>
   finishPipeSessionAsync(sessionId: number): Promise<string>
-  abortPipeSession(sessionId: number): void
+  abortPipeSession(sessionId: number): boolean
   startBridgeServer(optionsJson: string): string
   getBridgeServerInfo(): string | null
   stopBridgeServer(): void
@@ -1054,7 +1054,14 @@ export class RustFramesPipeSession {
   private readonly frameBytes: number
   private stderr = ''
   private error: Error | null = null
+  /** True terminal completion/failure (or CLI child close); never used to gate abort() away. */
   private settled = false
+  private abortRequested = false
+  /** Underlying native/CLI finish operation promise (settles when native actually finishes/aborts). */
+  private finishPromise: Promise<void> | null = null
+  private finishCallPromise: Promise<string> | null = null
+  private abortPromise: Promise<void> | null = null
+  private nativeAbortCalled = false
   private eofSent = false
   private queue: Promise<void> = Promise.resolve()
   private frames = 0
@@ -1212,6 +1219,9 @@ export class RustFramesPipeSession {
     framesInChunk?: number,
     options?: { repeatCount?: number; dedup?: boolean }
   ): Promise<void> {
+    if (this.abortRequested || this.settled || this.finishCallPromise) {
+      return Promise.reject(this.error ?? new Error('mss-export-rs pipe closed'))
+    }
     if (this.frameBytes > 0 && chunk.length % this.frameBytes !== 0) {
       return Promise.reject(
         new ExportValidationError(
@@ -1226,7 +1236,9 @@ export class RustFramesPipeSession {
     }
     const repeat = Math.max(1, Math.floor(options?.repeatCount ?? 1))
     const task = this.queue.then(async () => {
-      if (this.settled) throw this.error ?? new Error('mss-export-rs pipe closed')
+      if (this.settled || this.abortRequested) {
+        throw this.error ?? new Error('mss-export-rs pipe closed')
+      }
       if (this.error) throw this.error
       if (!chunk.length) return
 
@@ -1257,8 +1269,13 @@ export class RustFramesPipeSession {
   repeatLastFrame(count = 1): Promise<void> {
     const repeat = Math.max(0, Math.floor(count))
     if (repeat === 0) return Promise.resolve()
+    if (this.abortRequested || this.settled || this.finishCallPromise) {
+      return Promise.reject(this.error ?? new Error('mss-export-rs pipe closed'))
+    }
     const task = this.queue.then(async () => {
-      if (this.settled) throw this.error ?? new Error('mss-export-rs pipe closed')
+      if (this.settled || this.abortRequested) {
+        throw this.error ?? new Error('mss-export-rs pipe closed')
+      }
       if (this.error) throw this.error
       if (this.napiMod && this.sessionId !== null) {
         this.frames = await this.napiMod.repeatPipeFrameAsync(this.sessionId, repeat)
@@ -1292,54 +1309,130 @@ export class RustFramesPipeSession {
     })
   }
 
-  async finish(timeoutMs = 300_000): Promise<string> {
-    await this.queue
-    if (this.error) throw this.error
-
-    if (this.napiMod && this.sessionId !== null) {
-      if (!this.settled) {
-        this.settled = true
-        await this.napiMod.finishPipeSessionAsync(this.sessionId)
-      }
-      return this.outputPath
+  finish(timeoutMs = 300_000): Promise<string> {
+    if (!this.finishCallPromise) {
+      this.finishCallPromise = this.runFinish(timeoutMs)
     }
-
-    let finishTimer: ReturnType<typeof setTimeout> | null = null
-    if (!this.settled) {
-      this.eofSent = true
-      finishTimer = setTimeout(() => {
-        void this.abort(new Error('mss-export-rs pipe finish timeout'))
-      }, timeoutMs)
-      finishTimer.unref?.()
-      this.child?.stdin?.end()
-    }
-    try {
-      await this.done
-    } finally {
-      if (finishTimer) clearTimeout(finishTimer)
-    }
-    return this.outputPath
+    return this.finishCallPromise
   }
 
-  async abort(reason = new Error('mss-export-rs pipe cancelled')): Promise<void> {
-    this.error ??= reason
-    if (this.napiMod && this.sessionId !== null) {
-      if (!this.settled) {
+  private startFinishTimer(timeoutMs: number, onTimeout: () => void): () => void {
+    const timer = setTimeout(onTimeout, Math.max(1, timeoutMs))
+    timer.unref?.()
+    return () => clearTimeout(timer)
+  }
+
+  /** Await `promise` up to `fallbackMs`, always clearing/unref-ing the fallback timer. */
+  private waitWithFallback(promise: Promise<unknown>, fallbackMs: number): Promise<void> {
+    return new Promise<void>((resolve) => {
+      const timer = setTimeout(() => resolve(), fallbackMs)
+      timer.unref?.()
+      const finish = (): void => {
+        clearTimeout(timer)
+        resolve()
+      }
+      void promise.then(finish, finish)
+    })
+  }
+
+  private async runFinish(timeoutMs: number): Promise<string> {
+    if (this.abortRequested) {
+      throw this.error ?? new Error('mss-export-rs pipe cancelled')
+    }
+    await this.queue
+    if (this.abortRequested) {
+      throw this.error ?? new Error('mss-export-rs pipe cancelled')
+    }
+    if (this.error) throw this.error
+
+    // 共享 finish 超时定时器：NAPI 与 CLI 分支同等超时语义；超时触发底层 abort 并拒绝 finish。
+    let rejectTimeout!: (err: Error) => void
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      rejectTimeout = reject
+    })
+    const stopTimer = this.startFinishTimer(timeoutMs, () => {
+      const timeoutError = new Error('mss-export-rs pipe finish timeout')
+      void this.abort(timeoutError)
+      rejectTimeout(timeoutError)
+    })
+
+    try {
+      if (this.napiMod && this.sessionId !== null) {
+        const underlying = Promise.resolve(
+          this.napiMod.finishPipeSessionAsync(this.sessionId)
+        ).then(
+          () => undefined,
+          (err: unknown) => {
+            throw err instanceof Error ? err : new Error(String(err))
+          }
+        )
+        this.finishPromise = underlying
+        void underlying.catch(() => {})
+        await Promise.race([underlying, timeoutPromise])
+        if (this.abortRequested) {
+          await fs.promises.rm(this.outputPath, { force: true }).catch(() => {})
+          throw this.error ?? new Error('mss-export-rs pipe aborted during finish')
+        }
         this.settled = true
+        return this.outputPath
+      }
+
+      if (!this.settled) {
+        this.eofSent = true
+        this.child?.stdin?.end()
+      }
+      this.finishPromise = this.done
+      void this.done.catch(() => {})
+      await Promise.race([this.done, timeoutPromise])
+      if (this.abortRequested) {
+        await fs.promises.rm(this.outputPath, { force: true }).catch(() => {})
+        throw this.error ?? new Error('mss-export-rs pipe aborted during finish')
+      }
+      return this.outputPath
+    } finally {
+      stopTimer()
+    }
+  }
+
+  abort(reason = new Error('mss-export-rs pipe cancelled')): Promise<void> {
+    this.abortRequested = true
+    this.error ??= reason
+    if (!this.abortPromise) {
+      this.abortPromise = this.runAbort()
+    }
+    return this.abortPromise
+  }
+
+  private async runAbort(): Promise<void> {
+    if (this.napiMod && this.sessionId !== null) {
+      // 无条件对 native 发 abort（native map.remove 消费句柄，天然幂等；nativeAbortCalled 防重复调用）。
+      if (!this.nativeAbortCalled) {
+        this.nativeAbortCalled = true
         try {
           this.napiMod.abortPipeSession(this.sessionId)
         } catch {
-          // ignore
+          // ignore best-effort native abort error
         }
       }
+      // 先等底层 finish 真正落定（最多兜底 5s），再最后删一次 outputPath，
+      // 保证最后一次 rm 发生在 native rename 之后，已取消的成品文件绝不会“复活”。
+      const underlyingSettled = this.finishPromise
+        ? this.finishPromise.catch(() => {})
+        : Promise.resolve()
+      await this.waitWithFallback(underlyingSettled, 5000)
+      this.settled = true
       await fs.promises.rm(this.outputPath, { force: true }).catch(() => {})
       return
     }
+
     if (!this.settled) {
       this.child?.stdin?.destroy()
       this.child?.kill('SIGKILL')
     }
-    await this.done.catch(() => {})
+    await this.waitWithFallback(
+      this.done.catch(() => {}),
+      5000
+    )
     await fs.promises.rm(this.outputPath, { force: true }).catch(() => {})
   }
 }

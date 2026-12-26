@@ -600,15 +600,30 @@ impl Task for FinishPipeSessionTask {
     type JsValue = String;
 
     fn compute(&mut self) -> Result<Self::Output> {
+        // Keep the entry in `pipe_sessions()` while finish runs so `abort_pipe_session`
+        // can always find it, set the atomic abort flag, and kill ffmpeg mid-finish.
+        // Map removal is handled idempotently by `Drop` (and by `abort_pipe_session`).
         let entry = {
-            let mut map = pipe_sessions().lock().map_err(to_napi_err)?;
-            map.remove(&self.session_id)
+            let map = pipe_sessions().lock().map_err(to_napi_err)?;
+            map.get(&self.session_id)
+                .cloned()
                 .ok_or_else(|| to_napi_err("pipe session not found"))?
         };
-        let mut guard = entry.session.lock().map_err(to_napi_err)?;
-        let session = guard
-            .take()
-            .ok_or_else(|| to_napi_err("pipe session already closed"))?;
+        if entry.abort.is_aborted() {
+            return Err(to_napi_err("pipe session aborted"));
+        }
+        // Take ownership of PipeSession without holding the session mutex across finish();
+        // concurrent abort_pipe_session then only touches the lock-free abort flag.
+        let session = {
+            let mut guard = entry.session.lock().map_err(to_napi_err)?;
+            guard
+                .take()
+                .ok_or_else(|| to_napi_err("pipe session already closed"))?
+        };
+        if entry.abort.is_aborted() {
+            // abort arrived right after take(); dropping `session` here cleans up without rename.
+            return Err(to_napi_err("pipe session aborted"));
+        }
         let res = session.finish().map_err(to_napi_err)?;
         serde_json::to_string(&res).map_err(to_napi_err)
     }
@@ -618,13 +633,21 @@ impl Task for FinishPipeSessionTask {
     }
 }
 
+impl Drop for FinishPipeSessionTask {
+    fn drop(&mut self) {
+        if let Ok(mut map) = pipe_sessions().lock() {
+            map.remove(&self.session_id);
+        }
+    }
+}
+
 #[napi]
 pub fn finish_pipe_session_async(session_id: u32) -> AsyncTask<FinishPipeSessionTask> {
     AsyncTask::new(FinishPipeSessionTask { session_id })
 }
 
 #[napi]
-pub fn abort_pipe_session(session_id: u32) -> Result<()> {
+pub fn abort_pipe_session(session_id: u32) -> Result<bool> {
     let entry = {
         let mut map = pipe_sessions().lock().map_err(to_napi_err)?;
         map.remove(&session_id)
@@ -632,14 +655,17 @@ pub fn abort_pipe_session(session_id: u32) -> Result<()> {
     if let Some(entry) = entry {
         // Kill FFmpeg + mark aborted immediately without blocking on session mutex
         // (WritePipeFrameTask/RepeatPipeFrameTask may be blocked in SyncSender::send).
+        // Safe to call repeatedly: second call sees map entry gone and returns Ok(false).
         entry.abort.abort_now();
         if let Ok(mut guard) = entry.session.try_lock()
             && let Some(session) = guard.take()
         {
             session.abort();
         }
+        Ok(true)
+    } else {
+        Ok(false)
     }
-    Ok(())
 }
 
 // ---- Local Rust binary WebSocket bridge server -------------------------------------------
@@ -704,9 +730,10 @@ mod tests {
         // Hold entry.session lock on the current thread to simulate blocked WritePipeFrameTask::compute.
         let _held_guard = entry.session.lock().unwrap();
         let started = Instant::now();
-        abort_pipe_session(id).unwrap();
+        assert!(abort_pipe_session(id).unwrap());
         assert!(started.elapsed() < Duration::from_secs(1));
         assert!(aborted.load(Ordering::Acquire));
         assert!(!pipe_sessions().lock().unwrap().contains_key(&id));
+        assert!(!abort_pipe_session(id).unwrap());
     }
 }
